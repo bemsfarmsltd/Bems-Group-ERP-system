@@ -419,13 +419,21 @@ export async function POST(req: Request) {
       const proposedBudgetMinor = BigInt(Math.round(Math.max(0, Number(body.proposedBudget || 0)) * 100));
       const initialStatus = body.submitForApproval ? 'SUBMITTED_FOR_APPROVAL' : 'DRAFT_PROPOSAL';
 
+      const parentProjectId = body.parentProjectId ? String(body.parentProjectId) : null;
+      const parentProject = parentProjectId
+        ? await prisma.project.findUnique({
+            where: { id: parentProjectId },
+            select: { id: true, portfolioId: true, goalId: true },
+          })
+        : null;
+
       const project = await prisma.project.create({
         data: {
           projectCode,
           organizationId,
           departmentId: body.departmentId ? String(body.departmentId) : null,
-          portfolioId: body.portfolioId ? String(body.portfolioId) : null,
-          goalId: body.goalId ? String(body.goalId) : null,
+          portfolioId: body.portfolioId ? String(body.portfolioId) : parentProject?.portfolioId || null,
+          goalId: body.goalId ? String(body.goalId) : parentProject?.goalId || null,
           templateKey: template?.key || null,
           title,
           description: body.description ? String(body.description).trim() : template?.description || null,
