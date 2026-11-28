@@ -109,6 +109,7 @@ export default function ProjectHubView({
   });
   const [submitting, setSubmitting] = useState(false);
   const [switchingMethodology, setSwitchingMethodology] = useState(false);
+  const [openMenu, setOpenMenu] = useState<'methodology' | 'status' | null>(null);
 
   // Reset to primary only when switching to a different project/methodology without an explicit URL view
   useEffect(() => {
@@ -333,71 +334,137 @@ export default function ProjectHubView({
 
   return (
     <div className="space-y-4">
-      {/* Hub Header */}
-      <div className="rounded-2xl border border-slate-200/90 bg-white shadow-sm overflow-hidden">
-        <div className="px-6 pt-5 pb-4 space-y-3">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="flex items-start gap-3.5 min-w-0">
-              <button
-                type="button"
-                onClick={onClose}
-                className="mt-1 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 shadow-2xs hover:bg-slate-50 hover:text-slate-900 transition"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" /> Back
-              </button>
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="font-mono text-[11px] font-bold tracking-tight text-orange-600">{project.projectCode}</span>
-                  <span className="text-slate-300">/</span>
-                  <span className="text-[11px] font-medium text-slate-500">{project.organization?.legalName}</span>
-                  {ancestorChain.length > 0 && (
-                    <span className="rounded-md bg-orange-50 border border-orange-200/80 px-2 py-0.5 text-[10px] font-bold text-orange-700">
-                      Level {currentDepth + 1} Sub-Project
-                    </span>
-                  )}
-                  <div className="relative inline-flex items-center">
-                    <select
-                      value={methodKey}
-                      disabled={switchingMethodology}
-                      onChange={(e) => void handleChangeMethodology(e.target.value)}
-                      title="Switch Project Methodology Interface"
-                      className={`appearance-none cursor-pointer rounded-md border pl-2.5 pr-6 py-0.5 text-[10px] font-bold uppercase tracking-wider outline-none transition ${
-                        METHODOLOGY_BADGE[methodKey] || METHODOLOGY_BADGE.SCRUM
-                      }`}
-                    >
+      {/* Hub Header (Linear / Jira Cloud Grade) */}
+      <div className="rounded-2xl border border-slate-200/90 bg-white shadow-sm">
+        <div className="px-6 pt-4 pb-3.5 space-y-2">
+          {/* Row 1: Compact Breadcrumb Trail */}
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-slate-500">
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex items-center gap-1 font-semibold text-slate-500 hover:text-slate-900 transition"
+            >
+              <ArrowLeft className="h-3 w-3" /> Projects
+            </button>
+            <span className="text-slate-300">/</span>
+            <span className="text-slate-500">{project.organization?.legalName}</span>
+            {ancestorChain.map((anc) => (
+              <React.Fragment key={anc.id}>
+                <span className="text-slate-300">/</span>
+                <button
+                  type="button"
+                  onClick={() => onOpenProjectHub?.(anc)}
+                  className="font-semibold text-slate-600 hover:text-orange-700 hover:underline"
+                >
+                  {anc.title}
+                </button>
+              </React.Fragment>
+            ))}
+            <span className="text-slate-300">/</span>
+            <span className="font-mono font-bold text-orange-600">{project.projectCode}</span>
+            {ancestorChain.length > 0 && (
+              <span className="ml-1 rounded bg-orange-50 border border-orange-200/80 px-1.5 py-0.2 text-[10px] font-bold text-orange-700">
+                Layer {currentDepth + 1}
+              </span>
+            )}
+          </div>
+
+          {/* Row 2: Flush-Left Title + Snug Custom Pills + Right Actions */}
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h2 className="text-xl font-extrabold tracking-tight text-slate-900">{project.title}</h2>
+
+                {/* Snug Custom Methodology Pill Dropdown */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    disabled={switchingMethodology}
+                    onClick={() => setOpenMenu(openMenu === 'methodology' ? null : 'methodology')}
+                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider transition ${
+                      METHODOLOGY_BADGE[methodKey] || METHODOLOGY_BADGE.SCRUM
+                    }`}
+                  >
+                    <span>{methodKey}</span>
+                    <ChevronDown className="h-3 w-3 opacity-70" />
+                  </button>
+                  {openMenu === 'methodology' && (
+                    <div className="absolute left-0 mt-1 w-36 rounded-xl border border-slate-200 bg-white p-1 shadow-xl z-40">
                       {['SCRUM', 'KANBAN', 'AGILE', 'WATERFALL', 'HYBRID'].map((m) => (
-                        <option key={m} value={m}>{m}</option>
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => {
+                            setOpenMenu(null);
+                            if (m !== methodKey) void handleChangeMethodology(m);
+                          }}
+                          className={`w-full text-left rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                            m === methodKey ? 'bg-orange-50 text-orange-700 font-bold' : 'text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          {m}
+                        </button>
                       ))}
-                    </select>
-                    <ChevronDown className="pointer-events-none h-3 w-3 absolute right-1.5 opacity-70" />
-                  </div>
-                  {onAdvanceStatus ? (
-                    <div className="relative inline-flex items-center">
-                      <select
-                        value={project.status}
-                        onChange={(e) => void onAdvanceStatus(project.id, e.target.value)}
-                        className="appearance-none cursor-pointer rounded-md border border-slate-200 bg-slate-50 pl-2.5 pr-6 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-700 hover:bg-slate-100 outline-none transition"
-                      >
-                        <option value="DRAFT_PROPOSAL">Draft</option>
-                        <option value="SUBMITTED_FOR_APPROVAL">Review</option>
-                        <option value="ACTIVE">Active</option>
-                        <option value="ON_HOLD">On Hold</option>
-                        <option value="DELIVERY_ACCEPTANCE">Acceptance</option>
-                        <option value="COMPLETED">Completed</option>
-                      </select>
-                      <ChevronDown className="pointer-events-none h-3 w-3 text-slate-500 absolute right-1.5" />
                     </div>
-                  ) : (
-                    <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
-                      {project.status}
-                    </span>
                   )}
                 </div>
-                <h2 className="text-xl font-extrabold tracking-tight text-slate-900 mt-1">{project.title}</h2>
-                {project.description && (
-                  <p className="text-xs text-slate-500 mt-0.5 max-w-3xl leading-relaxed">{project.description}</p>
+
+                {/* Snug Custom Status Pill Dropdown */}
+                {onAdvanceStatus ? (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setOpenMenu(openMenu === 'status' ? null : 'status')}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-700 hover:bg-slate-100 transition"
+                    >
+                      <span className={`h-1.5 w-1.5 rounded-full ${project.status === 'ACTIVE' ? 'bg-emerald-500' : project.status === 'COMPLETED' ? 'bg-blue-500' : 'bg-amber-500'}`} />
+                      <span>
+                        {({
+                          DRAFT_PROPOSAL: 'Draft',
+                          SUBMITTED_FOR_APPROVAL: 'Review',
+                          ACTIVE: 'Active',
+                          ON_HOLD: 'On Hold',
+                          DELIVERY_ACCEPTANCE: 'Acceptance',
+                          COMPLETED: 'Completed',
+                        } as Record<string, string>)[project.status] || project.status}
+                      </span>
+                      <ChevronDown className="h-3 w-3 text-slate-400" />
+                    </button>
+                    {openMenu === 'status' && (
+                      <div className="absolute left-0 mt-1 w-36 rounded-xl border border-slate-200 bg-white p-1 shadow-xl z-40">
+                        {[
+                          ['ACTIVE', 'Active'],
+                          ['ON_HOLD', 'On Hold'],
+                          ['DELIVERY_ACCEPTANCE', 'Acceptance'],
+                          ['COMPLETED', 'Completed'],
+                          ['DRAFT_PROPOSAL', 'Draft'],
+                        ].map(([val, lbl]) => (
+                          <button
+                            key={val}
+                            type="button"
+                            onClick={() => {
+                              setOpenMenu(null);
+                              if (val !== project.status) void onAdvanceStatus(project.id, val);
+                            }}
+                            className={`w-full text-left rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                              val === project.status ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-600 hover:bg-slate-50'
+                            }`}
+                          >
+                            {lbl}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                    {project.status}
+                  </span>
                 )}
               </div>
+              {project.description && (
+                <p className="text-xs text-slate-500 max-w-3xl leading-relaxed">{project.description}</p>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -427,41 +494,21 @@ export default function ProjectHubView({
                 onClick={() => setShowFundModal(true)}
                 className="inline-flex items-center gap-1.5 h-8 rounded-lg bg-orange-600 px-3.5 text-xs font-semibold text-white shadow-2xs hover:bg-orange-700 transition"
               >
-                <Plus className="h-3.5 w-3.5" /> Raise Project Fund Request
+                <Plus className="h-3.5 w-3.5" /> Raise Fund Request
               </button>
             </div>
           </div>
-
-          {/* Ancestor Breadcrumb Trail (for nested Sub-Projects up to 100 levels) */}
-          {ancestorChain.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 text-xs bg-slate-50 rounded-lg border border-slate-200/80 px-3 py-1.5">
-              <FolderTree className="h-3.5 w-3.5 text-orange-600 shrink-0" />
-              {ancestorChain.map((anc) => (
-                <React.Fragment key={anc.id}>
-                  <button
-                    type="button"
-                    onClick={() => onOpenProjectHub?.(anc)}
-                    className="font-semibold text-slate-600 hover:text-orange-700 hover:underline"
-                  >
-                    {anc.title}
-                  </button>
-                  <span className="text-slate-300">›</span>
-                </React.Fragment>
-              ))}
-              <span className="font-bold text-slate-900">{project.title}</span>
-            </div>
-          )}
         </div>
 
-        {/* Clean Jira / Linear-Style Underline Navigation Bar */}
-        <div className="flex items-center gap-1 overflow-x-auto border-t border-slate-100 bg-slate-50/40 px-6">
+        {/* Clean Jira / Linear-Style Underline Navigation Bar (100% Uniform Pill Counts) */}
+        <div className="flex items-center gap-1 overflow-x-auto border-t border-slate-100 bg-slate-50/40 px-6 rounded-b-2xl">
           {[
             ...methodologyTabs,
-            { id: 'subprojects', label: `Sub-Projects`, count: subProjects.length, icon: FolderTree },
-            { id: 'finance', label: `Finance & Burn`, count: projExpenditures.length, icon: DollarSign },
+            { id: 'subprojects', label: 'Sub-Projects', count: subProjects.length, icon: FolderTree },
+            { id: 'finance', label: 'Finance & Burn', count: projExpenditures.length, icon: DollarSign },
             { id: 'staff', label: 'Staff', icon: Users },
             { id: 'kpi', label: 'KPIs', icon: Award },
-            { id: 'dependencies', label: `Dependencies`, count: depEdges.length, icon: GitBranch },
+            { id: 'dependencies', label: 'Dependencies', count: depEdges.length, icon: GitBranch },
           ].map((t: any) => {
             const Icon = t.icon;
             const active = tab === t.id;

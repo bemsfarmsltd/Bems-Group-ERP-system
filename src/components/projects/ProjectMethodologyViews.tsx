@@ -44,35 +44,35 @@ export function getMethodologyTabs(methodology: string, counts: { issues: number
   if (m === 'SCRUM') {
     return [
       { id: 'primary', label: 'Active Sprint Board', icon: Flame },
-      { id: 'secondary', label: `Backlog & Epics (${counts.issues})`, icon: Layers },
-      { id: 'tertiary', label: `Burndown & Velocity (${counts.sprints})`, icon: BarChart3 },
+      { id: 'secondary', label: 'Backlog & Epics', count: counts.issues, icon: Layers },
+      { id: 'tertiary', label: 'Burndown & Velocity', count: counts.sprints, icon: BarChart3 },
     ];
   }
   if (m === 'KANBAN') {
     return [
-      { id: 'primary', label: `Kanban Board · WIP (${counts.issues})`, icon: Kanban },
+      { id: 'primary', label: 'Kanban Board', count: counts.issues, icon: Kanban },
       { id: 'secondary', label: 'Flow & Bulk Table', icon: Layers },
       { id: 'tertiary', label: 'Cumulative Flow & Aging', icon: Activity },
     ];
   }
   if (m === 'AGILE') {
     return [
-      { id: 'primary', label: `Releases & Epics (${counts.issues})`, icon: Sparkles },
+      { id: 'primary', label: 'Releases & Epics', count: counts.issues, icon: Sparkles },
       { id: 'secondary', label: 'Bulk Backlog', icon: Layers },
       { id: 'tertiary', label: 'Delivery Reports', icon: BarChart3 },
     ];
   }
   if (m === 'WATERFALL') {
     return [
-      { id: 'primary', label: `Gantt & WBS (${counts.milestones})`, icon: ShieldCheck },
-      { id: 'secondary', label: `Deliverables Register (${counts.issues})`, icon: Clock },
-      { id: 'tertiary', label: 'Earned Value (SPI/CPI)', icon: Gauge },
+      { id: 'primary', label: 'Gantt & WBS', count: counts.milestones, icon: ShieldCheck },
+      { id: 'secondary', label: 'Deliverables', count: counts.issues, icon: Clock },
+      { id: 'tertiary', label: 'Earned Value', icon: Gauge },
     ];
   }
   return [
-    { id: 'primary', label: `Hybrid Dual-Track (${counts.issues})`, icon: Flag },
-    { id: 'secondary', label: 'Backlog & Bulk Table', icon: Layers },
-    { id: 'tertiary', label: 'Executive EVM & Reports', icon: Gauge },
+    { id: 'primary', label: 'Hybrid Dual-Track', count: counts.issues, icon: Flag },
+    { id: 'secondary', label: 'Backlog & Table', icon: Layers },
+    { id: 'tertiary', label: 'Executive EVM', icon: Gauge },
   ];
 }
 
