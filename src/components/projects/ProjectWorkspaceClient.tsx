@@ -1629,51 +1629,29 @@ export default function ProjectWorkspaceClient() {
                     </select>
                   </div>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Portfolio Register (Optional)</label>
-                    <select
-                      value={projectForm.portfolioId}
-                      onChange={(e) => setProjectForm((p) => ({ ...p, portfolioId: e.target.value, goalId: '' }))}
-                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                    >
-                      <option value="">Standalone (No Portfolio)</option>
-                      {portfolios
-                        .filter((pf: any) =>
-                          activeSub && !activeSub.isHoldingCompany
-                            ? !pf.organizationId || pf.organizationId === activeSub.id
-                            : true
-                        )
-                        .map((pf: any) => (
-                          <option key={pf.id} value={pf.id}>{pf.name}</option>
-                        ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Linked Goal / OKR (Optional)</label>
-                    <select
-                      value={projectForm.goalId}
-                      onChange={(e) => setProjectForm((p) => ({ ...p, goalId: e.target.value }))}
-                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                    >
-                      <option value="">None (Link Later)</option>
-                      {goals
-                        .filter((g: any) => {
-                          if (activeSub && !activeSub.isHoldingCompany && g.organizationId && g.organizationId !== activeSub.id) {
-                            return false;
-                          }
-                          if (projectForm.portfolioId && g.portfolioId && g.portfolioId !== projectForm.portfolioId) {
-                            return false;
-                          }
-                          return true;
-                        })
-                        .map((g: any) => (
-                          <option key={g.id} value={g.id}>
-                            {g.title}{g.periodLabel ? ` (${g.periodLabel})` : ''}
-                          </option>
-                        ))}
-                    </select>
-                  </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Portfolio Register (Optional)</label>
+                  <select
+                    value={projectForm.portfolioId}
+                    onChange={(e) => setProjectForm((p) => ({ ...p, portfolioId: e.target.value, goalId: '' }))}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                  >
+                    <option value="">Standalone (No Portfolio)</option>
+                    {portfolios
+                      .filter((pf: any) =>
+                        activeSub && !activeSub.isHoldingCompany
+                          ? !pf.organizationId || pf.organizationId === activeSub.id
+                          : true
+                      )
+                      .map((pf: any) => (
+                        <option key={pf.id} value={pf.id}>{pf.name}</option>
+                      ))}
+                  </select>
+                  {projectForm.portfolioId && (
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Projects in this portfolio are automatically shared with all Goals / OKRs inside it.
+                    </p>
+                  )}
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
