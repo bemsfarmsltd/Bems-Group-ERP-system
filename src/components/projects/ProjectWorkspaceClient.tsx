@@ -2342,10 +2342,17 @@ export default function ProjectWorkspaceClient() {
           </div>
         )}
 
-        {/* Goal Modal */}
-        {showCreateGoalModal && (
+        {/* Goal Modal (always attached to a specific Portfolio) */}
+        {showCreateGoalModal && (() => {
+          const attachedPortfolio = portfolios.find((pf) => pf.id === goalForm.portfolioId) || null;
+          return (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
             <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+              {attachedPortfolio && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-orange-50 border border-orange-200 px-2.5 py-0.5 text-[10px] font-bold text-orange-700 mb-1.5">
+                  Portfolio: {attachedPortfolio.name}
+                </span>
+              )}
               <h3 className="text-lg font-bold text-slate-900 mb-3">Create Strategic Goal / OKR</h3>
               <form
                 onSubmit={async (e) => {
@@ -2355,7 +2362,7 @@ export default function ProjectWorkspaceClient() {
                     {
                       action: 'CREATE_GOAL',
                       ...goalForm,
-                      organizationId: goalForm.organizationId || selectedSubsidiaryId || undefined,
+                      organizationId: attachedPortfolio?.organizationId || goalForm.organizationId || selectedSubsidiaryId || undefined,
                     },
                     'Goal created.'
                   );
@@ -2376,21 +2383,6 @@ export default function ProjectWorkspaceClient() {
                 }}
                 className="space-y-3"
               >
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Parent Portfolio</label>
-                  <select
-                    value={goalForm.portfolioId}
-                    onChange={(e) => setGoalForm((p) => ({ ...p, portfolioId: e.target.value }))}
-                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-900"
-                  >
-                    <option value="">Select Portfolio Register (optional)...</option>
-                    {portfolios.map((pf) => (
-                      <option key={pf.id} value={pf.id}>
-                        {pf.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
                 <div>
                   <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Objective / Goal Title</label>
                   <input
@@ -2517,7 +2509,8 @@ export default function ProjectWorkspaceClient() {
               </form>
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* GMD-Only BEMi Ambient AI Bar */}
         {isAiAuthorized && (
