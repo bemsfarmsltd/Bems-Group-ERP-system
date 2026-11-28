@@ -401,12 +401,6 @@ export async function POST(req: Request) {
     const action = String(body.action || '');
 
     if (action === 'CREATE_PROJECT') {
-      if (!isExecutive) {
-        return NextResponse.json(
-          { error: 'Only GMD or Super Admin can create top-level projects or sub-projects.' },
-          { status: 403 }
-        );
-      }
       const title = String(body.title || '').trim();
       const organizationId = String(body.organizationId || defaultOrgId);
       if (!title || !organizationId) {
@@ -416,13 +410,23 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: 'Forbidden subsidiary.' }, { status: 403 });
       }
 
+      const parentProjectId = body.parentProjectId ? String(body.parentProjectId) : null;
+      if (parentProjectId) {
+        const subCount = await prisma.project.count({ where: { parentProjectId } });
+        if (subCount >= 100) {
+          return NextResponse.json(
+            { error: 'Maximum limit of 100 sub-projects reached for this parent project.' },
+            { status: 400 }
+          );
+        }
+      }
+
       const template = PROJECT_TEMPLATES.find((t) => t.key === body.templateKey);
       const count = await prisma.project.count();
       const projectCode = `BEMS-PM-${String(count + 1).padStart(3, '0')}`;
       const proposedBudgetMinor = BigInt(Math.round(Math.max(0, Number(body.proposedBudget || 0)) * 100));
-      const initialStatus = body.submitForApproval ? 'SUBMITTED_FOR_APPROVAL' : 'DRAFT_PROPOSAL';
+      const initialStatus = 'ACTIVE';
 
-      const parentProjectId = body.parentProjectId ? String(body.parentProjectId) : null;
       const parentProject = parentProjectId
         ? await prisma.project.findUnique({
             where: { id: parentProjectId },
@@ -511,19 +515,6 @@ export async function POST(req: Request) {
             },
           });
         }
-      }
-
-      if (initialStatus === 'SUBMITTED_FOR_APPROVAL') {
-        await prisma.projectApproval.create({
-          data: {
-            projectId: project.id,
-            category: 'PROJECT_AUTH',
-            title: `Project Authorization: ${project.projectCode} — ${project.title}`,
-            requestedById: actor.id,
-            status: 'PENDING',
-            snapshotJson: JSON.stringify({ proposedBudgetMinor: proposedBudgetMinor.toString(), targetDate: project.targetDate }),
-          },
-        });
       }
 
       await logProjectAudit({

@@ -1742,109 +1742,24 @@ export default function ProjectWorkspaceClient() {
                     <input type="date" value={projectForm.targetDate} onChange={(e) => setProjectForm((p) => ({ ...p, targetDate: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
                   </div>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Parent Project (Optional — for Sub-Projects)</label>
-                    <select
-                      value={projectForm.parentProjectId}
-                      onChange={(e) => {
-                        const parentId = e.target.value;
-                        const parent = projects.find((pr) => pr.id === parentId);
-                        setProjectForm((p) => ({
-                          ...p,
-                          parentProjectId: parentId,
-                          portfolioId: parent?.portfolioId || p.portfolioId,
-                          goalId: parent?.goalId || p.goalId,
-                          organizationId:
-                            activeSub && !activeSub.isHoldingCompany
-                              ? activeSub.id
-                              : parent?.organizationId || p.organizationId,
-                        }));
-                      }}
-                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                    >
-                      <option value="">None (Top-level Program / Project)</option>
-                      {projects.map((pr) => (
-                        <option key={pr.id} value={pr.id}>
-                          {pr.projectCode} · {pr.title}
-                        </option>
-                      ))}
-                    </select>
-                    {projectForm.parentProjectId && (
-                      <p className="mt-1 text-[11px] font-medium text-orange-700">
-                        Sub-Project mode: inherits Portfolio &amp; Subsidiary from parent project.
-                      </p>
-                    )}
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Project Team Leader</label>
-                    <select
-                      value={projectForm.teamLeadId}
-                      onChange={(e) => setProjectForm((p) => ({ ...p, teamLeadId: e.target.value }))}
-                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                    >
-                      <option value="">Select Team Leader...</option>
-                      {staffOptions.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.legalName} {s.jobTitle ? `(${s.jobTitle})` : ''}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Project Team Leader</label>
+                  <select
+                    value={projectForm.teamLeadId}
+                    onChange={(e) => setProjectForm((p) => ({ ...p, teamLeadId: e.target.value }))}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                  >
+                    <option value="">Select Team Leader...</option>
+                    {staffOptions.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.legalName} {s.jobTitle ? `(${s.jobTitle})` : ''}
+                      </option>
+                    ))}
+                  </select>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="sm:col-span-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-                      <label className="block text-xs font-semibold text-slate-700">GitHub Repository URL (Optional — Tech Projects)</label>
-                      {(() => {
-                        const parentProj = projectForm.parentProjectId
-                          ? projects.find((pr) => pr.id === projectForm.parentProjectId)
-                          : null;
-                        const repoProjects = projects.filter((pr) => Boolean(pr.githubRepoUrl));
-                        if (!parentProj?.githubRepoUrl && repoProjects.length === 0) return null;
-                        return (
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {parentProj?.githubRepoUrl && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setProjectForm((p) => ({
-                                    ...p,
-                                    githubRepoUrl: parentProj.githubRepoUrl || '',
-                                    githubBranch: parentProj.githubBranch || 'main',
-                                  }))
-                                }
-                                className="rounded-md border border-orange-200 bg-orange-50 px-2 py-0.5 text-[11px] font-semibold text-orange-700 hover:bg-orange-100"
-                              >
-                                Use Parent Repo
-                              </button>
-                            )}
-                            {repoProjects.length > 0 && (
-                              <select
-                                value=""
-                                onChange={(e) => {
-                                  const src = repoProjects.find((pr) => pr.id === e.target.value);
-                                  if (!src) return;
-                                  setProjectForm((p) => ({
-                                    ...p,
-                                    githubRepoUrl: src.githubRepoUrl || '',
-                                    githubBranch: src.githubBranch || 'main',
-                                  }));
-                                }}
-                                className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700"
-                              >
-                                <option value="">Share existing repo...</option>
-                                {repoProjects.map((pr) => (
-                                  <option key={pr.id} value={pr.id}>
-                                    {pr.title} ({pr.githubRepoUrl})
-                                  </option>
-                                ))}
-                              </select>
-                            )}
-                          </div>
-                        );
-                      })()}
-                    </div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">GitHub Repository URL (Optional — Tech Projects)</label>
                     <input
                       value={projectForm.githubRepoUrl}
                       onChange={(e) => setProjectForm((p) => ({ ...p, githubRepoUrl: e.target.value }))}
@@ -1871,14 +1786,6 @@ export default function ProjectWorkspaceClient() {
                     className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
                   />
                 </div>
-                <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={projectForm.submitForApproval}
-                    onChange={(e) => setProjectForm((p) => ({ ...p, submitForApproval: e.target.checked }))}
-                  />
-                  Submit immediately for Executive / GMD Approval
-                </label>
                 <div className="flex justify-end gap-2 pt-2">
                   <button type="button" onClick={() => setShowCreateProjectModal(false)} className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold">Cancel</button>
                   <button type="submit" disabled={submitting} className="rounded-lg px-4 py-2 text-xs font-bold text-white" style={{ background: activeBrandColor }}>
