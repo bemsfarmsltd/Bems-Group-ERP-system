@@ -161,6 +161,7 @@ export default function ProjectWorkspaceClient() {
   const [activeSection, setActiveSectionState] = useState<ProjectSectionId>('overview');
 
   const setActiveSection = useCallback((next: ProjectSectionId | ((prev: ProjectSectionId) => ProjectSectionId)) => {
+    setSelectedProjectDossier(null);
     setActiveSectionState((prev) => {
       const resolved = typeof next === 'function' ? next(prev) : next;
       if (typeof window !== 'undefined') {
@@ -179,6 +180,7 @@ export default function ProjectWorkspaceClient() {
   useEffect(() => {
     const syncFromUrl = () => {
       if (typeof window === 'undefined') return;
+      setSelectedProjectDossier(null);
       const tabParam = new URLSearchParams(window.location.search).get('tab') as ProjectSectionId | null;
       const valid = tabParam && ALL_NAV_ITEMS.some((i) => i.id === tabParam);
       setActiveSectionState(valid ? tabParam : 'overview');
