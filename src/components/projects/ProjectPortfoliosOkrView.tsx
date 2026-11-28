@@ -357,12 +357,61 @@ export default function ProjectPortfoliosOkrView({
 
                 {/* Body: 2-Column Operational Split (Left: Shared Projects Register | Right: Nested Operational Goals) */}
                 <div className="p-5 grid grid-cols-1 lg:grid-cols-12 gap-5">
-                  {/* Left: Shared Projects under this Portfolio */}
+                  {/* Left: Shared Projects under this Portfolio (Main Projects with nested Sub-Project tree) */}
                   <div className="lg:col-span-5 space-y-3">
+                    {(() => {
+                      const portfolioProjectIds = new Set(portfolioProjects.map((p) => p.id));
+                      const rootPortfolioProjects = portfolioProjects.filter(
+                        (p) => !p.parentProjectId || !portfolioProjectIds.has(p.parentProjectId)
+                      );
+                      const renderNestedSubBranch = (parentId: string, depth = 1): React.ReactNode => {
+                        if (depth > 100) return null;
+                        const kids = portfolioProjects.filter((c) => c.parentProjectId === parentId);
+                        if (kids.length === 0) return null;
+                        return (
+                          <div className="mt-2 ml-3 pl-3 border-l-2 border-orange-200/80 space-y-1.5">
+                            {kids.map((kid) => {
+                              const kPct = Math.round(
+                                typeof kid.progressPercent === 'number'
+                                  ? kid.progressPercent
+                                  : kid.stats?.completionPercent ?? 0
+                              );
+                              const kOpen = Number(kid.stats?.openItems ?? 0);
+                              return (
+                                <div key={kid.id}>
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenProjectHub(kid)}
+                                    className="w-full text-left rounded-lg border border-slate-200/80 bg-slate-50/70 hover:border-orange-300 hover:bg-white px-2.5 py-1.5 transition group"
+                                  >
+                                    <div className="flex items-center justify-between gap-2">
+                                      <div className="flex items-center gap-1.5 min-w-0">
+                                        <span className="rounded bg-orange-50 border border-orange-200/70 px-1.5 py-0.5 font-mono text-[9.5px] font-extrabold text-orange-700 shrink-0">
+                                          {kid.projectCode}
+                                        </span>
+                                        <span className="text-[11px] font-bold text-slate-800 group-hover:text-orange-700 truncate">
+                                          {kid.title}
+                                        </span>
+                                      </div>
+                                      <span className="text-[10px] font-semibold text-slate-500 shrink-0">
+                                        {kPct}% · {kOpen} open
+                                      </span>
+                                    </div>
+                                  </button>
+                                  {renderNestedSubBranch(kid.id, depth + 1)}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      };
+
+                      return (
+                        <>
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
                         <FolderKanban className="h-3.5 w-3.5 text-orange-600" />
-                        Registered Projects ({portfolioProjects.length})
+                        Registered Projects ({rootPortfolioProjects.length})
                       </span>
                       <div className="flex items-center gap-1.5">
                         <select
@@ -380,7 +429,7 @@ export default function ProjectPortfoliosOkrView({
                         >
                           <option value="">+ Attach Existing...</option>
                           {projects
-                            .filter((p) => p.portfolioId !== pf.id)
+                            .filter((p) => !p.parentProjectId && p.portfolioId !== pf.id)
                             .map((p) => (
                               <option key={p.id} value={p.id}>
                                 {p.projectCode} · {p.title}
@@ -399,13 +448,13 @@ export default function ProjectPortfoliosOkrView({
                       </div>
                     </div>
 
-                    {portfolioProjects.length === 0 ? (
+                    {rootPortfolioProjects.length === 0 ? (
                       <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-4 text-xs text-slate-500">
                         No projects attached to this portfolio yet. Create one in <strong>Projects &amp; Sub-Projects</strong> or click <strong>+ New</strong> above — all Goals inside this portfolio will share it automatically.
                       </div>
                     ) : (
-                      <div className="space-y-2">
-                        {portfolioProjects.map((proj) => {
+                      <div className="space-y-2.5">
+                        {rootPortfolioProjects.map((proj) => {
                           const pPct = Math.round(
                             typeof proj.progressPercent === 'number'
                               ? proj.progressPercent
@@ -414,6 +463,7 @@ export default function ProjectPortfoliosOkrView({
                           const openCount = Number(proj.stats?.openItems ?? 0);
                           const blockedCount = Number(proj.stats?.blockedItems ?? 0);
                           const projBudget = Number(proj.budgetMinor || 0) / 100;
+                          const directSubCount = portfolioProjects.filter((c) => c.parentProjectId === proj.id).length;
                           return (
                             <div
                               key={proj.id}
@@ -426,12 +476,17 @@ export default function ProjectPortfoliosOkrView({
                                   className="text-left min-w-0 flex-1 group"
                                 >
                                   <div className="flex items-center gap-1.5">
-                                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-extrabold text-slate-700">
+                                    <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-slate-700">
                                       {proj.projectCode}
                                     </span>
                                     <span className="text-xs font-extrabold text-slate-900 group-hover:text-orange-700 truncate">
                                       {proj.title}
                                     </span>
+                                    {directSubCount > 0 && (
+                                      <span className="rounded-full bg-orange-50 border border-orange-200 px-1.5 py-0.2 text-[9.5px] font-bold text-orange-700 shrink-0">
+                                        {directSubCount} sub
+                                      </span>
+                                    )}
                                     <ArrowUpRight className="h-3 w-3 text-slate-400 shrink-0" />
                                   </div>
                                   <div className="mt-1 flex flex-wrap items-center gap-2 text-[10.5px] text-slate-500">
@@ -471,11 +526,15 @@ export default function ProjectPortfoliosOkrView({
                                   style={{ width: `${Math.min(100, Math.max(0, pPct))}%` }}
                                 />
                               </div>
+                              {renderNestedSubBranch(proj.id, 1)}
                             </div>
                           );
                         })}
                       </div>
                     )}
+                        </>
+                      );
+                    })()}
                   </div>
 
                   {/* Right: Operational Goals / OKRs inside this Portfolio */}

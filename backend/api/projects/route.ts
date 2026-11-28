@@ -436,17 +436,35 @@ export async function POST(req: Request) {
       }
 
       const template = PROJECT_TEMPLATES.find((t) => t.key === body.templateKey);
-      const count = await prisma.project.count();
-      const projectCode = `BEMS-PM-${String(count + 1).padStart(3, '0')}`;
       const proposedBudgetMinor = BigInt(Math.round(Math.max(0, Number(body.proposedBudget || 0)) * 100));
       const initialStatus = 'ACTIVE';
 
       const parentProject = parentProjectId
         ? await prisma.project.findUnique({
             where: { id: parentProjectId },
-            select: { id: true, portfolioId: true, goalId: true },
+            select: { id: true, projectCode: true, portfolioId: true, goalId: true },
           })
         : null;
+
+      // Generate hierarchical tree code:
+      // Main projects: BEMS-PM-001, BEMS-PM-002...
+      // Sub-projects:  BEMS-PM-001.1, BEMS-PM-001.2, BEMS-PM-001.1.1...
+      let projectCode = '';
+      if (parentProject) {
+        let seq = (await prisma.project.count({ where: { parentProjectId: parentProject.id } })) + 1;
+        projectCode = `${parentProject.projectCode}.${seq}`;
+        while (await prisma.project.findUnique({ where: { projectCode }, select: { id: true } })) {
+          seq += 1;
+          projectCode = `${parentProject.projectCode}.${seq}`;
+        }
+      } else {
+        let seq = (await prisma.project.count({ where: { parentProjectId: null } })) + 1;
+        projectCode = `BEMS-PM-${String(seq).padStart(3, '0')}`;
+        while (await prisma.project.findUnique({ where: { projectCode }, select: { id: true } })) {
+          seq += 1;
+          projectCode = `BEMS-PM-${String(seq).padStart(3, '0')}`;
+        }
+      }
 
       const project = await prisma.project.create({
         data: {
