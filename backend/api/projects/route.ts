@@ -581,9 +581,18 @@ export async function POST(req: Request) {
     if (action === 'CREATE_PORTFOLIO') {
       const name = String(body.name || '').trim();
       const organizationId = String(body.organizationId || defaultOrgId);
+      const ownerId = body.ownerId ? String(body.ownerId).trim() : actor.id;
+      const rawStatus = String(body.status || 'ACTIVE').toUpperCase();
+      const status = ['ACTIVE', 'ON_HOLD', 'CLOSED'].includes(rawStatus) ? rawStatus : 'ACTIVE';
       if (!name) return NextResponse.json({ error: 'Portfolio name is required.' }, { status: 400 });
       const portfolio = await prisma.projectPortfolio.create({
-        data: { organizationId, name, description: body.description ? String(body.description) : null, ownerId: actor.id },
+        data: {
+          organizationId,
+          name,
+          description: body.description ? String(body.description) : null,
+          ownerId,
+          status,
+        },
       });
       return NextResponse.json({ success: true, portfolio });
     }

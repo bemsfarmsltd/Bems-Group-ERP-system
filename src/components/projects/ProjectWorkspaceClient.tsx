@@ -250,7 +250,13 @@ export default function ProjectWorkspaceClient() {
     capacityPoints: '40',
   });
 
-  const [portfolioForm, setPortfolioForm] = useState({ name: '', description: '' });
+  const [portfolioForm, setPortfolioForm] = useState({
+    name: '',
+    description: '',
+    organizationId: '',
+    ownerId: '',
+    status: 'ACTIVE',
+  });
   const [goalForm, setGoalForm] = useState({ title: '', measurementPeriod: 'Q4 2026', targetValue: '100', unit: '%' });
   const [commentText, setCommentText] = useState('');
   const [timeHours, setTimeHours] = useState('2');
@@ -2026,16 +2032,101 @@ export default function ProjectWorkspaceClient() {
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  const ok = await postAction('/api/projects', { action: 'CREATE_PORTFOLIO', ...portfolioForm }, 'Portfolio created.');
-                  if (ok) setShowCreatePortfolioModal(false);
+                  const ok = await postAction(
+                    '/api/projects',
+                    {
+                      action: 'CREATE_PORTFOLIO',
+                      ...portfolioForm,
+                      organizationId: portfolioForm.organizationId || selectedSubsidiaryId || undefined,
+                    },
+                    'Portfolio created.'
+                  );
+                  if (ok) {
+                    setShowCreatePortfolioModal(false);
+                    setPortfolioForm({ name: '', description: '', organizationId: '', ownerId: '', status: 'ACTIVE' });
+                  }
                 }}
                 className="space-y-3"
               >
-                <input required value={portfolioForm.name} onChange={(e) => setPortfolioForm((p) => ({ ...p, name: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" placeholder="Portfolio name" />
-                <textarea rows={2} value={portfolioForm.description} onChange={(e) => setPortfolioForm((p) => ({ ...p, description: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" placeholder="Description" />
-                <div className="flex justify-end gap-2">
-                  <button type="button" onClick={() => setShowCreatePortfolioModal(false)} className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold">Cancel</button>
-                  <button type="submit" className="rounded-lg px-4 py-2 text-xs font-bold text-white" style={{ background: activeBrandColor }}>Create</button>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Portfolio Name</label>
+                  <input
+                    required
+                    value={portfolioForm.name}
+                    onChange={(e) => setPortfolioForm((p) => ({ ...p, name: e.target.value }))}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
+                    placeholder="e.g. 2026 GovTech Expansion"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Subsidiary Scope</label>
+                    <select
+                      value={portfolioForm.organizationId || selectedSubsidiaryId || ''}
+                      onChange={(e) => setPortfolioForm((p) => ({ ...p, organizationId: e.target.value }))}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900"
+                    >
+                      <option value="">All / BEMS Group</option>
+                      {subsidiaries.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.legalName}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Portfolio Status</label>
+                    <select
+                      value={portfolioForm.status}
+                      onChange={(e) => setPortfolioForm((p) => ({ ...p, status: e.target.value }))}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900"
+                    >
+                      <option value="ACTIVE">Active</option>
+                      <option value="ON_HOLD">On Hold</option>
+                      <option value="CLOSED">Closed</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Portfolio Owner</label>
+                  <select
+                    value={portfolioForm.ownerId}
+                    onChange={(e) => setPortfolioForm((p) => ({ ...p, ownerId: e.target.value }))}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900"
+                  >
+                    <option value="">Current Signed-In Executive</option>
+                    {staffOptions.map((st) => (
+                      <option key={st.id} value={st.id}>
+                        {st.legalName} ({st.role})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Description</label>
+                  <textarea
+                    rows={2}
+                    value={portfolioForm.description}
+                    onChange={(e) => setPortfolioForm((p) => ({ ...p, description: e.target.value }))}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
+                    placeholder="Strategic scope and objectives..."
+                  />
+                </div>
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowCreatePortfolioModal(false)}
+                    className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="rounded-lg px-4 py-2 text-xs font-bold text-white"
+                    style={{ background: activeBrandColor }}
+                  >
+                    Create
+                  </button>
                 </div>
               </form>
             </div>
