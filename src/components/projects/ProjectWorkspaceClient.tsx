@@ -166,6 +166,8 @@ export default function ProjectWorkspaceClient() {
       const resolved = typeof next === 'function' ? next(prev) : next;
       if (typeof window !== 'undefined') {
         const url = new URL(window.location.href);
+        url.searchParams.delete('project');
+        url.searchParams.delete('view');
         if (resolved === 'overview') {
           url.searchParams.delete('tab');
         } else {
@@ -175,6 +177,20 @@ export default function ProjectWorkspaceClient() {
       }
       return resolved;
     });
+  }, []);
+
+  const openProjectHubByObj = useCallback((proj: any | null) => {
+    setSelectedProjectDossier(proj);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      if (proj?.id) {
+        url.searchParams.set('project', proj.id);
+      } else {
+        url.searchParams.delete('project');
+        url.searchParams.delete('view');
+      }
+      window.history.replaceState(null, '', url.toString());
+    }
   }, []);
 
   useEffect(() => {
@@ -308,6 +324,22 @@ export default function ProjectWorkspaceClient() {
   const [showCommandPalette, setShowCommandPalette] = useState(false);
 
   const loadWorkspace = useCallback(async () => {
+    const cacheKey = `bems_projects_ws_v1_${selectedSubsidiaryId || 'ALL'}`;
+    if (typeof window !== 'undefined') {
+      try {
+        const cached = sessionStorage.getItem(cacheKey);
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          setData((prev: any) => prev || parsed);
+          const urlProjId = new URLSearchParams(window.location.search).get('project');
+          if (urlProjId && parsed?.projects?.length) {
+            const found = parsed.projects.find((p: any) => p.id === urlProjId);
+            if (found) setSelectedProjectDossier((prev: any) => prev || found);
+          }
+        }
+      } catch {}
+    }
+
     setLoading(true);
     setError(null);
     try {
@@ -324,6 +356,16 @@ export default function ProjectWorkspaceClient() {
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to load Project Management workspace');
       setData(json);
+      if (typeof window !== 'undefined') {
+        try {
+          sessionStorage.setItem(cacheKey, JSON.stringify(json));
+        } catch {}
+        const urlProjId = new URLSearchParams(window.location.search).get('project');
+        if (urlProjId && json.projects?.length) {
+          const found = json.projects.find((p: any) => p.id === urlProjId);
+          if (found) setSelectedProjectDossier(found);
+        }
+      }
       if (json.subsidiaries?.length > 0 && !projectForm.organizationId) {
         setProjectForm((p) => ({ ...p, organizationId: selectedSubsidiaryId || json.subsidiaries[0].id }));
       }
@@ -1090,8 +1132,8 @@ export default function ProjectWorkspaceClient() {
                   savedViews={data?.savedViews || []}
                   automationRules={data?.automationRules || []}
                   ecosystem={ecosystemData}
-                  onClose={() => setSelectedProjectDossier(null)}
-                  onOpenProjectHub={(proj) => setSelectedProjectDossier(proj)}
+                  onClose={() => openProjectHubByObj(null)}
+                  onOpenProjectHub={(proj) => openProjectHubByObj(proj)}
                   onSelectWorkItem={(item) => setSelectedWorkItem(item)}
                   onPatchWorkItem={patchWorkItem}
                   onOpenNewIssue={(projectId, defaults) => {
@@ -1242,7 +1284,7 @@ export default function ProjectWorkspaceClient() {
                   projects={filteredProjects}
                   workItems={filteredWorkItems}
                   ecosystem={ecosystemData}
-                  onOpenProjectHub={(proj) => setSelectedProjectDossier(proj)}
+                  onOpenProjectHub={(proj) => openProjectHubByObj(proj)}
                   onPatchProject={patchProject}
                   onOpenNewProject={(parentId) => {
                     const parent = parentId ? projects.find((pr) => pr.id === parentId) : null;
@@ -1425,7 +1467,7 @@ export default function ProjectWorkspaceClient() {
                     if (portfolioId) setProjectForm((p) => ({ ...p, portfolioId }));
                     setShowCreateProjectModal(true);
                   }}
-                  onOpenProjectHub={(proj) => setSelectedProjectDossier(proj)}
+                  onOpenProjectHub={(proj) => openProjectHubByObj(proj)}
                   onRefresh={loadWorkspace}
                 />
               ) : activeSection === 'approvals' ? (
@@ -1578,7 +1620,7 @@ export default function ProjectWorkspaceClient() {
                 <ProjectEcosystemSection
                   ecosystem={ecosystemData}
                   projects={filteredProjects}
-                  onOpenProjectHub={(proj) => setSelectedProjectDossier(proj)}
+                  onOpenProjectHub={(proj) => openProjectHubByObj(proj)}
                   onFilterByAssignee={(empId) => {
                     setActiveViewPreset({ filters: { assigneeId: empId } });
                     setActiveSection('issues');

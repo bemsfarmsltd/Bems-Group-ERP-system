@@ -8,11 +8,24 @@ import {
   DEFAULT_WORKFLOWS,
 } from '@/lib/projectRouteHelper';
 
+const PROJECTS_WS_CACHE = new Map<string, { expiresAt: number; payload: any }>();
+const PROJECTS_WS_TTL_MS = 15_000;
+
+export function invalidateProjectsWorkspaceCache() {
+  PROJECTS_WS_CACHE.clear();
+}
+
 export async function GET(req: Request) {
   try {
     const ctx = await resolveProjectContext(req, true);
     if ('error' in ctx) return ctx.error;
     const { actor, isExecutive, allowedSubIds, useSubFilter } = ctx;
+
+    const cacheKey = `${actor.id}:${useSubFilter ? allowedSubIds.join(',') : 'ALL'}`;
+    const cached = PROJECTS_WS_CACHE.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return NextResponse.json(cached.payload, { headers: { 'X-Bems-Cache': 'HIT' } });
+    }
 
     const orgFilter = useSubFilter ? { organizationId: { in: allowedSubIds } } : {};
 
@@ -338,8 +351,7 @@ export async function GET(req: Request) {
       (w) => w.assigneeId === actor.id && !['DONE', 'ACCEPTED', 'ARCHIVED'].includes(w.status)
     ).length;
 
-    return NextResponse.json(
-      serializeBigInt({
+    const responsePayload = serializeBigInt({
         success: true,
         actor: {
           id: actor.id,
@@ -383,8 +395,9 @@ export async function GET(req: Request) {
           pendingApprovals: approvals.filter((a) => a.status === 'PENDING').length,
           openRisks: risks.filter((r) => ['OPEN', 'MITIGATING'].includes(r.status)).length,
         },
-      })
-    );
+      });
+    PROJECTS_WS_CACHE.set(cacheKey, { expiresAt: Date.now() + PROJECTS_WS_TTL_MS, payload: responsePayload });
+    return NextResponse.json(responsePayload, { headers: { 'X-Bems-Cache': 'MISS' } });
   } catch (error) {
     console.error('GET /api/projects error:', error);
     return NextResponse.json({ error: 'Failed to load project workspace data.' }, { status: 500 });
@@ -393,6 +406,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
+    invalidateProjectsWorkspaceCache();
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
     const { actor, isExecutive, allowedSubIds, defaultOrgId } = ctx;
@@ -899,6 +913,7 @@ export async function POST(req: Request) {
 
 export async function PATCH(req: Request) {
   try {
+    invalidateProjectsWorkspaceCache();
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
     const { actor } = ctx;

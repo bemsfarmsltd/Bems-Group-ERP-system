@@ -116,26 +116,27 @@ export default function ScrumWorkspace(props: DeepMethodologyProps) {
 
   return (
     <div className="space-y-4">
-      {/* Scrum Command Header */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1 rounded-full bg-orange-50 border border-orange-200 px-2.5 py-0.5 text-[11px] font-bold text-orange-700">
-                <Flame className="h-3 w-3" /> SCRUM SPRINT ENGINE
-              </span>
-              {currentSprint && (
+      {/* Compact Scrum Sprint Strip */}
+      <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-2xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+            <span className="inline-flex items-center gap-1 rounded-md bg-orange-50 border border-orange-200 px-2 py-0.5 text-[10px] font-bold text-orange-700 shrink-0">
+              <Flame className="h-3 w-3" /> SCRUM
+            </span>
+            {currentSprint ? (
+              <>
                 <select
                   value={currentSprint.id}
                   onChange={(e) => setSelectedSprintId(e.target.value)}
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-bold text-slate-800"
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-bold text-slate-800 outline-none"
                 >
                   {projSprints.map((sp) => (
                     <option key={sp.id} value={sp.id}>{sp.name} ({sp.status})</option>
                   ))}
                 </select>
-              )}
-              {currentSprint && (
+                <span className="text-xs text-slate-500 truncate">
+                  {completedPts}/{committedPts} pts ({pct}%) · {daysLeft === null ? '—' : daysLeft < 0 ? `${Math.abs(daysLeft)}d overdue` : `${daysLeft}d left`}
+                </span>
                 <button
                   type="button"
                   onClick={() => {
@@ -149,24 +150,22 @@ export default function ScrumWorkspace(props: DeepMethodologyProps) {
                     });
                     setShowSprintModal(true);
                   }}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] font-bold text-slate-600 hover:text-orange-700"
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-600 hover:text-orange-700"
                 >
-                  <Edit3 className="h-3 w-3" /> Edit Sprint
+                  <Edit3 className="h-3 w-3" /> Edit
                 </button>
-              )}
-            </div>
-            <h3 className="text-base font-black text-slate-900">
-              {currentSprint ? currentSprint.name : 'No Sprint Scheduled Yet'}
-            </h3>
-            <p className="text-xs text-slate-500">
-              {currentSprint ? currentSprint.goal || `${fmtDate(currentSprint.startDate)} → ${fmtDate(currentSprint.endDate)}` : 'Create a sprint to plan stories, track story points, and generate burndown & velocity charts.'}
-            </p>
+              </>
+            ) : (
+              <span className="text-xs font-semibold text-slate-600">
+                No active sprint yet — create one to track velocity &amp; burndown.
+              </span>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             {currentSprint?.status === 'PLANNED' && (
-              <button type="button" onClick={() => void startSprint(currentSprint.id)} className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700">
-                <Play className="h-3.5 w-3.5" /> Start Sprint
+              <button type="button" onClick={() => void startSprint(currentSprint.id)} className="inline-flex items-center gap-1 h-7 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-bold text-white hover:bg-emerald-700">
+                <Play className="h-3 w-3" /> Start Sprint
               </button>
             )}
             {currentSprint?.status === 'ACTIVE' && (
@@ -176,9 +175,9 @@ export default function ScrumWorkspace(props: DeepMethodologyProps) {
                   setRolloverSprint(currentSprint);
                   setRolloverTargetId(projSprints.find((s) => s.status === 'PLANNED' && s.id !== currentSprint.id)?.id || '');
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800"
+                className="inline-flex items-center gap-1 h-7 rounded-lg bg-slate-900 px-2.5 text-[11px] font-bold text-white hover:bg-slate-800"
               >
-                <CheckCircle2 className="h-3.5 w-3.5" /> Complete Sprint
+                <CheckCircle2 className="h-3 w-3" /> Complete Sprint
               </button>
             )}
             <button
@@ -194,46 +193,12 @@ export default function ScrumWorkspace(props: DeepMethodologyProps) {
                 });
                 setShowSprintModal(true);
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+              className="inline-flex items-center gap-1 h-7 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
             >
-              <Plus className="h-3.5 w-3.5" /> New Sprint
+              <Plus className="h-3 w-3" /> New Sprint
             </button>
           </div>
         </div>
-
-        {currentSprint && (
-          <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-3 border-t border-slate-100 pt-4">
-            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-              <div className="text-[10px] font-bold uppercase text-slate-500">Sprint Progress</div>
-              <div className="mt-1 flex items-baseline justify-between">
-                <span className="text-lg font-black text-slate-900">{pct}%</span>
-                <span className="text-[11px] font-semibold text-slate-500">{completedPts}/{committedPts} pts</span>
-              </div>
-              <div className="mt-1.5 h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
-                <div className="h-full rounded-full bg-orange-600" style={{ width: `${pct}%` }} />
-              </div>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-              <div className="text-[10px] font-bold uppercase text-slate-500">Capacity Load</div>
-              <div className="mt-1 text-lg font-black text-slate-900">{committedPts} / {currentSprint.capacityPoints || 40} pts</div>
-              <div className={`text-[10px] font-bold ${committedPts > (currentSprint.capacityPoints || 40) ? 'text-red-600' : 'text-emerald-700'}`}>
-                {committedPts > (currentSprint.capacityPoints || 40) ? 'Overcommitted' : 'Healthy load'}
-              </div>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-              <div className="text-[10px] font-bold uppercase text-slate-500">Time Remaining</div>
-              <div className="mt-1 text-lg font-black text-slate-900">
-                {daysLeft === null ? '—' : daysLeft < 0 ? `${Math.abs(daysLeft)}d overdue` : `${daysLeft}d left`}
-              </div>
-              <div className="text-[10px] text-slate-500">Ends {fmtDate(currentSprint.endDate)}</div>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-              <div className="text-[10px] font-bold uppercase text-slate-500">Scope</div>
-              <div className="mt-1 text-lg font-black text-slate-900">{sprintItems.length} issues</div>
-              <div className="text-[10px] text-slate-500">{backlogItems.length} in backlog · {epics.length} epics</div>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Sub-View 1: Active Sprint Board (Swimlanes + Custom Columns) */}

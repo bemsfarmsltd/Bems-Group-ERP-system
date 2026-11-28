@@ -68,7 +68,22 @@ export default function ProjectHubView({
   onAdvanceStatus,
   onRefresh,
 }: ProjectHubViewProps) {
-  const [tab, setTab] = useState<string>('primary');
+  const [tab, setTabState] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      return new URLSearchParams(window.location.search).get('view') || 'primary';
+    }
+    return 'primary';
+  });
+
+  const setTab = (nextTab: string) => {
+    setTabState(nextTab);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      if (nextTab === 'primary') url.searchParams.delete('view');
+      else url.searchParams.set('view', nextTab);
+      window.history.replaceState(null, '', url.toString());
+    }
+  };
   const [showFundModal, setShowFundModal] = useState(false);
   const [showSubProjectModal, setShowSubProjectModal] = useState(false);
   const [subProjectForm, setSubProjectForm] = useState({
@@ -95,9 +110,16 @@ export default function ProjectHubView({
   const [submitting, setSubmitting] = useState(false);
   const [switchingMethodology, setSwitchingMethodology] = useState(false);
 
-  // Reset to primary methodology view when switching projects or methodologies
+  // Reset to primary only when switching to a different project/methodology without an explicit URL view
   useEffect(() => {
-    setTab('primary');
+    if (typeof window !== 'undefined') {
+      const urlView = new URLSearchParams(window.location.search).get('view');
+      if (urlView) {
+        setTabState(urlView);
+        return;
+      }
+    }
+    setTabState('primary');
   }, [project.id, project.methodology]);
 
   const projItems = useMemo(
@@ -356,9 +378,12 @@ export default function ProjectHubView({
                         onChange={(e) => void onAdvanceStatus(project.id, e.target.value)}
                         className="appearance-none cursor-pointer rounded-md border border-slate-200 bg-slate-50 pl-2.5 pr-6 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-700 hover:bg-slate-100 outline-none transition"
                       >
-                        {['DRAFT_PROPOSAL', 'SUBMITTED_FOR_APPROVAL', 'ACTIVE', 'ON_HOLD', 'DELIVERY_ACCEPTANCE', 'COMPLETED'].map((st) => (
-                          <option key={st} value={st}>{st.replace(/_/g, ' ')}</option>
-                        ))}
+                        <option value="DRAFT_PROPOSAL">Draft</option>
+                        <option value="SUBMITTED_FOR_APPROVAL">Review</option>
+                        <option value="ACTIVE">Active</option>
+                        <option value="ON_HOLD">On Hold</option>
+                        <option value="DELIVERY_ACCEPTANCE">Acceptance</option>
+                        <option value="COMPLETED">Completed</option>
                       </select>
                       <ChevronDown className="pointer-events-none h-3 w-3 text-slate-500 absolute right-1.5" />
                     </div>
