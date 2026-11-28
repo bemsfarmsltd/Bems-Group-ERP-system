@@ -600,6 +600,9 @@ export async function POST(req: Request) {
     if (action === 'CREATE_GOAL') {
       const title = String(body.title || '').trim();
       const organizationId = String(body.organizationId || defaultOrgId);
+      const ownerId = body.ownerId ? String(body.ownerId).trim() : actor.id;
+      const rawStatus = String(body.status || 'ON_TRACK').toUpperCase();
+      const status = ['ON_TRACK', 'AT_RISK', 'OFF_TRACK', 'ACHIEVED'].includes(rawStatus) ? rawStatus : 'ON_TRACK';
       if (!title) return NextResponse.json({ error: 'Goal title is required.' }, { status: 400 });
       const goal = await prisma.projectGoal.create({
         data: {
@@ -609,7 +612,8 @@ export async function POST(req: Request) {
           measurementPeriod: String(body.measurementPeriod || 'Q4 2026'),
           targetValue: Number(body.targetValue || 100),
           unit: String(body.unit || '%'),
-          ownerId: actor.id,
+          ownerId,
+          status,
         },
       });
       return NextResponse.json({ success: true, goal });

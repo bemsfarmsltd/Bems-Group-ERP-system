@@ -285,7 +285,16 @@ export default function ProjectWorkspaceClient() {
     ownerId: '',
     status: 'ACTIVE',
   });
-  const [goalForm, setGoalForm] = useState({ title: '', measurementPeriod: 'Q4 2026', targetValue: '100', unit: '%' });
+  const [goalForm, setGoalForm] = useState({
+    title: '',
+    description: '',
+    organizationId: '',
+    ownerId: '',
+    measurementPeriod: 'Q4 2026',
+    targetValue: '100',
+    unit: '%',
+    status: 'ON_TRACK',
+  });
   const [commentText, setCommentText] = useState('');
   const [timeHours, setTimeHours] = useState('2');
   const [timeDesc, setTimeDesc] = useState('');
@@ -2164,21 +2173,152 @@ export default function ProjectWorkspaceClient() {
         {/* Goal Modal */}
         {showCreateGoalModal && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
-            <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+            <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
               <h3 className="text-lg font-bold text-slate-900 mb-3">Create Strategic Goal / OKR</h3>
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  const ok = await postAction('/api/projects', { action: 'CREATE_GOAL', ...goalForm }, 'Goal created.');
-                  if (ok) setShowCreateGoalModal(false);
+                  const ok = await postAction(
+                    '/api/projects',
+                    {
+                      action: 'CREATE_GOAL',
+                      ...goalForm,
+                      organizationId: goalForm.organizationId || selectedSubsidiaryId || undefined,
+                    },
+                    'Goal created.'
+                  );
+                  if (ok) {
+                    setShowCreateGoalModal(false);
+                    setGoalForm({
+                      title: '',
+                      description: '',
+                      organizationId: '',
+                      ownerId: '',
+                      measurementPeriod: 'Q4 2026',
+                      targetValue: '100',
+                      unit: '%',
+                      status: 'ON_TRACK',
+                    });
+                  }
                 }}
                 className="space-y-3"
               >
-                <input required value={goalForm.title} onChange={(e) => setGoalForm((p) => ({ ...p, title: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" placeholder="Goal title" />
-                <input value={goalForm.measurementPeriod} onChange={(e) => setGoalForm((p) => ({ ...p, measurementPeriod: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" placeholder="e.g. Q4 2026" />
-                <div className="flex justify-end gap-2">
-                  <button type="button" onClick={() => setShowCreateGoalModal(false)} className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold">Cancel</button>
-                  <button type="submit" className="rounded-lg px-4 py-2 text-xs font-bold text-white" style={{ background: activeBrandColor }}>Create</button>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Objective / Goal Title</label>
+                  <input
+                    required
+                    value={goalForm.title}
+                    onChange={(e) => setGoalForm((p) => ({ ...p, title: e.target.value }))}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
+                    placeholder="e.g. Deploy SmartAIRS Edo State Pilot & Biometric Ops"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Subsidiary Scope</label>
+                    <select
+                      value={goalForm.organizationId || selectedSubsidiaryId || ''}
+                      onChange={(e) => setGoalForm((p) => ({ ...p, organizationId: e.target.value }))}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900"
+                    >
+                      <option value="">All / BEMS Group</option>
+                      {subsidiaries.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.legalName}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Goal Owner</label>
+                    <select
+                      value={goalForm.ownerId}
+                      onChange={(e) => setGoalForm((p) => ({ ...p, ownerId: e.target.value }))}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900"
+                    >
+                      <option value="">Current Signed-In Executive</option>
+                      {staffOptions.map((st) => (
+                        <option key={st.id} value={st.id}>
+                          {st.legalName} ({st.role})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Period</label>
+                    <input
+                      value={goalForm.measurementPeriod}
+                      onChange={(e) => setGoalForm((p) => ({ ...p, measurementPeriod: e.target.value }))}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900"
+                      placeholder="Q4 2026"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Target Value</label>
+                    <input
+                      type="number"
+                      min="1"
+                      value={goalForm.targetValue}
+                      onChange={(e) => setGoalForm((p) => ({ ...p, targetValue: e.target.value }))}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900"
+                      placeholder="100"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Unit</label>
+                    <select
+                      value={goalForm.unit}
+                      onChange={(e) => setGoalForm((p) => ({ ...p, unit: e.target.value }))}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900"
+                    >
+                      <option value="%">% Completion</option>
+                      <option value="Sites">Sites</option>
+                      <option value="₦">₦ Naira</option>
+                      <option value="Users">Users</option>
+                      <option value="Tasks">Deliverables</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Health Status</label>
+                  <select
+                    value={goalForm.status}
+                    onChange={(e) => setGoalForm((p) => ({ ...p, status: e.target.value }))}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900"
+                  >
+                    <option value="ON_TRACK">On Track</option>
+                    <option value="AT_RISK">At Risk</option>
+                    <option value="OFF_TRACK">Off Track</option>
+                    <option value="ACHIEVED">Achieved</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Key Results & Success Criteria</label>
+                  <textarea
+                    rows={2}
+                    value={goalForm.description}
+                    onChange={(e) => setGoalForm((p) => ({ ...p, description: e.target.value }))}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
+                    placeholder="Define measurable key results, KPIs, or sign-off criteria..."
+                  />
+                </div>
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowCreateGoalModal(false)}
+                    className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="rounded-lg px-4 py-2 text-xs font-bold text-white"
+                    style={{ background: activeBrandColor }}
+                  >
+                    Create
+                  </button>
                 </div>
               </form>
             </div>
