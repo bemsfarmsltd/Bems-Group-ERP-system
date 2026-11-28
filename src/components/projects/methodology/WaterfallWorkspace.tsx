@@ -4,22 +4,45 @@ import React, { useMemo, useState } from 'react';
 import {
   ShieldCheck,
   Plus,
-  Calendar,
   ChevronDown,
   ChevronRight,
   AlertTriangle,
   GitBranch,
+  Flame,
+  CheckSquare,
   X,
 } from 'lucide-react';
-import { DeepMethodologyProps, MILESTONE_STATUS_STYLE, fmtDate } from './types';
+import { DeepMethodologyProps, MILESTONE_STATUS_STYLE, daysBetween, fmtDate } from './types';
 import { BulkWorkTable } from './JiraBoardEngine';
 import MethodologyReports from './MethodologyReports';
-import { IssueStatusIcon, PriorityBars } from '../pmUiPrimitives';
+import { IssueStatusIcon } from '../pmUiPrimitives';
 
 type ZoomLevel = 'DAY' | 'WEEK' | 'MONTH' | 'QUARTER';
 
+const GATE_EXIT_CRITERIA = [
+  'Technical / Scope Specification Approved',
+  'Budget & Resource Allocation Verified',
+  'QA / Deliverable Inspection Passed',
+  'Sponsor / GMD Formal Sign-Off',
+];
+
 export default function WaterfallWorkspace(props: DeepMethodologyProps) {
-  const { project, workItems, milestones, depEdges, columns, staffOptions, sprints, subView, projFinance, onSelectWorkItem, onPatchWorkItem, onQuickCreateInline, onBulkUpdate, onRefresh } = props;
+  const {
+    project,
+    workItems,
+    milestones,
+    depEdges,
+    columns,
+    staffOptions,
+    sprints,
+    subView,
+    projFinance,
+    onSelectWorkItem,
+    onPatchWorkItem,
+    onQuickCreateInline,
+    onBulkUpdate,
+    onRefresh,
+  } = props;
 
   const projMilestones = useMemo(
     () =>
@@ -30,9 +53,22 @@ export default function WaterfallWorkspace(props: DeepMethodologyProps) {
   );
 
   const [zoom, setZoom] = useState<ZoomLevel>('WEEK');
+  const [criticalPathOnly, setCriticalPathOnly] = useState(false);
   const [collapsedPhases, setCollapsedPhases] = useState<Record<string, boolean>>({});
   const [phaseDrafts, setPhaseDrafts] = useState<Record<string, string>>({});
   const [gateWarning, setGateWarning] = useState<{ milestone: any; openCount: number } | null>(null);
+  const [activeGateChecklistId, setActiveGateChecklistId] = useState<string | null>(null);
+  const gateCheckKey = `bems_waterfall_gate_checks_${project.id}`;
+  const [gateChecks, setGateChecks] = useState<Record<string, boolean[]>>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const s = localStorage.getItem(gateCheckKey);
+        if (s) return JSON.parse(s);
+      } catch {}
+    }
+    return {};
+  });
+
   const [showPhaseModal, setShowPhaseModal] = useState(false);
   const [phaseForm, setPhaseForm] = useState({
     title: '',
@@ -48,7 +84,19 @@ export default function WaterfallWorkspace(props: DeepMethodologyProps) {
     .reduce((s, m) => s + Number(m.weightPercent || 0), 0);
   const weightedPct = Math.min(100, Math.round((completedWeight / totalWeight) * 100));
 
-  // Gantt Calendar Window calculation
+  const isCriticalItem = (w: any) =>
+    w.priority === 'URGENT' ||
+    w.priority === 'HIGH' ||
+    w.status === 'BLOCKED' ||
+    (w.blocksLinks && w.blocksLinks.length > 0) ||
+    (w.blockedByLinks && w.blockedByLinks.length > 0);
+
+  const displayedItems = useMemo(
+    () => (criticalPathOnly ? workItems.filter(isCriticalItem) : workItems),
+    [workItems, criticalPathOnly]
+  );
+
+  // Gantt Calendar Window
   const ganttWindow = useMemo(() => {
     const dates: number[] = [];
     if (project.startDate) dates.push(new Date(project.startDate).getTime());
@@ -84,11 +132,21 @@ export default function WaterfallWorkspace(props: DeepMethodologyProps) {
     const toPct = (dateStr?: string | null, fallbackTs?: number) => {
       const ts = dateStr ? new Date(dateStr).getTime() : fallbackTs ?? now;
       if (Number.isNaN(ts)) return 50;
-      return Math.max(0, Math.min(100, ((ts - minTs) / spanMs) * 100));
+      return Math.max(2, Math.min(98, ((ts - minTs) / spanMs) * 100));
     };
 
-    return { minTs, maxTs, spanMs, ticks, todayPct, toPct };
+    return { ticks, todayPct, toPct };
   }, [project, projMilestones, workItems, zoom]);
+
+  const toggleGateCheck = (msId: string, idx: number) => {
+    const current = gateChecks[msId] || [false, false, false, false];
+    const nextArr = current.map((v, i) => (i === idx ? !v : v));
+    const next = { ...gateChecks, [msId]: nextArr };
+    setGateChecks(next);
+    try {
+      localStorage.setItem(gateCheckKey, JSON.stringify(next));
+    } catch {}
+  };
 
   const createPhase = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -138,105 +196,145 @@ export default function WaterfallWorkspace(props: DeepMethodologyProps) {
     void commitGateStatus(milestone.id, nextStatus);
   };
 
-  const unassignedDeliverables = workItems.filter((w) => !w.milestoneId);
+  const unassignedDeliverables = displayedItems.filter((w) => !w.milestoneId);
 
   return (
     <div className="space-y-4">
-      {/* Waterfall Stage-Gate Header */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
-              <ShieldCheck className="h-3 w-3" /> WATERFALL WBS, GANTT &amp; STAGE-GATES
-            </span>
-            <h3 className="text-base font-black text-slate-900 mt-1">Sequential Phase Gates &amp; Baseline Schedule</h3>
-            <p className="text-xs text-slate-500">
-              Baseline: {fmtDate(project.baselineStartDate || project.startDate)} → {fmtDate(project.baselineTargetDate || project.targetDate)} · Weighted Completion: <strong>{weightedPct}%</strong>
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Zoom Controls */}
-            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
-              {(['DAY', 'WEEK', 'MONTH', 'QUARTER'] as ZoomLevel[]).map((z) => (
-                <button
-                  key={z}
-                  type="button"
-                  onClick={() => setZoom(z)}
-                  className={`rounded-md px-2.5 py-1 transition ${
-                    zoom === z ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {z}
-                </button>
-              ))}
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowPhaseModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-orange-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-orange-700"
-            >
-              <Plus className="h-3.5 w-3.5" /> Add Phase / Gate
-            </button>
-          </div>
+      {/* Waterfall MS-Project Control Bar */}
+      <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-2xs flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 text-xs">
+          <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[10px] font-extrabold text-emerald-700">
+            <ShieldCheck className="h-3 w-3" /> WATERFALL MASTER WBS &amp; SPLIT-SCREEN GANTT
+          </span>
+          <span className="text-slate-600">
+            Baseline: <strong>{fmtDate(project.baselineStartDate || project.startDate)}</strong> →{' '}
+            <strong>{fmtDate(project.baselineTargetDate || project.targetDate)}</strong> · Stage-Gate Completion:{' '}
+            <strong className="text-emerald-700">{weightedPct}%</strong>
+          </span>
         </div>
 
-        {/* Stage-Gate Cards */}
-        {projMilestones.length > 0 && (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
-            {projMilestones.map((m, idx) => {
-              const linked = workItems.filter((w) => w.milestoneId === m.id);
-              const done = linked.filter((w) => w.status === 'DONE').length;
-              return (
-                <div
-                  key={m.id}
-                  className={`rounded-xl border p-3.5 flex flex-col justify-between gap-2 ${
-                    m.status === 'COMPLETED' ? 'border-emerald-200 bg-emerald-50/40' : 'border-slate-200 bg-slate-50/70'
-                  }`}
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-black uppercase text-slate-500">
-                        WBS {idx + 1}.0 · {m.weightPercent}%
-                      </span>
-                      <select
-                        value={m.status}
-                        onChange={(e) => handleGateChange(m, e.target.value)}
-                        className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                          MILESTONE_STATUS_STYLE[m.status] || MILESTONE_STATUS_STYLE.NOT_STARTED
-                        }`}
-                      >
-                        {['NOT_STARTED', 'IN_PROGRESS', 'IN_REVIEW', 'COMPLETED', 'DELAYED'].map((st) => (
-                          <option key={st} value={st}>{st.replace(/_/g, ' ')}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <h4 className="text-xs font-black text-slate-900 mt-1">{m.title}</h4>
-                    {m.deliverablesSummary && (
-                      <p className="text-[11px] text-slate-600 mt-1 line-clamp-2">{m.deliverablesSummary}</p>
-                    )}
-                  </div>
-                  <div className="flex items-center justify-between border-t border-slate-200/70 pt-2 text-[10px] text-slate-500">
-                    <span className="inline-flex items-center gap-1">
-                      <Calendar className="h-3 w-3" /> {fmtDate(m.dueDate)}
-                    </span>
-                    <span className="font-bold text-slate-700">{done}/{linked.length} done</span>
-                  </div>
-                </div>
-              );
-            })}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setCriticalPathOnly((v) => !v)}
+            className={`inline-flex items-center gap-1 h-7 rounded-lg border px-2.5 text-[11px] font-bold transition ${
+              criticalPathOnly
+                ? 'border-red-300 bg-red-600 text-white'
+                : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            <Flame className="h-3 w-3" /> {criticalPathOnly ? 'Critical Path Only: ON' : 'Highlight Critical Path'}
+          </button>
+          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
+            {(['DAY', 'WEEK', 'MONTH', 'QUARTER'] as ZoomLevel[]).map((z) => (
+              <button
+                key={z}
+                type="button"
+                onClick={() => setZoom(z)}
+                className={`rounded-md px-2 py-0.5 transition ${
+                  zoom === z ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {z}
+              </button>
+            ))}
           </div>
-        )}
+          <button
+            type="button"
+            onClick={() => setShowPhaseModal(true)}
+            className="inline-flex items-center gap-1 h-7 rounded-lg bg-orange-600 px-2.5 text-[11px] font-bold text-white hover:bg-orange-700"
+          >
+            <Plus className="h-3 w-3" /> + Add Phase Gate
+          </button>
+        </div>
       </div>
 
-      {/* Sub-View 1: Calendar-Scaled Zoomable Gantt + WBS Hierarchy */}
+      {/* Stage-Gate Pipeline with Exit Criteria Checklists */}
+      {projMilestones.length > 0 && (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+          {projMilestones.map((m, idx) => {
+            const linked = workItems.filter((w) => w.milestoneId === m.id);
+            const done = linked.filter((w) => w.status === 'DONE').length;
+            const checks = gateChecks[m.id] || [false, false, false, false];
+            const checksDone = checks.filter(Boolean).length;
+            return (
+              <div
+                key={m.id}
+                className={`rounded-xl border p-3.5 flex flex-col justify-between gap-2 bg-white shadow-2xs ${
+                  m.status === 'COMPLETED' ? 'border-emerald-300 bg-emerald-50/30' : 'border-slate-200'
+                }`}
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[10px] font-black uppercase text-emerald-700">
+                      ◆ GATE {idx + 1}.0 · {m.weightPercent}%
+                    </span>
+                    <select
+                      value={m.status}
+                      onChange={(e) => handleGateChange(m, e.target.value)}
+                      className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                        MILESTONE_STATUS_STYLE[m.status] || MILESTONE_STATUS_STYLE.NOT_STARTED
+                      }`}
+                    >
+                      {['NOT_STARTED', 'IN_PROGRESS', 'IN_REVIEW', 'COMPLETED', 'DELAYED'].map((st) => (
+                        <option key={st} value={st}>{st.replace(/_/g, ' ')}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <h4 className="text-xs font-black text-slate-900 mt-1">{m.title}</h4>
+                  {m.deliverablesSummary && (
+                    <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-2">{m.deliverablesSummary}</p>
+                  )}
+                </div>
+
+                <div className="space-y-2 border-t border-slate-100 pt-2 text-[10px]">
+                  <div className="flex items-center justify-between text-slate-500">
+                    <span>Due {fmtDate(m.dueDate)}</span>
+                    <span className="font-bold text-slate-700">{done}/{linked.length} deliverables</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveGateChecklistId(activeGateChecklistId === m.id ? null : m.id)}
+                    className="w-full flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-bold text-slate-700 hover:bg-slate-100"
+                  >
+                    <span className="inline-flex items-center gap-1">
+                      <CheckSquare className="h-3 w-3 text-emerald-600" /> Gate Sign-Off Criteria
+                    </span>
+                    <span>{checksDone}/4</span>
+                  </button>
+                  {activeGateChecklistId === m.id && (
+                    <div className="space-y-1 rounded-lg border border-slate-200 bg-white p-2">
+                      {GATE_EXIT_CRITERIA.map((crit, cIdx) => (
+                        <label key={cIdx} className="flex items-center gap-1.5 cursor-pointer text-[10px] text-slate-700">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(checks[cIdx])}
+                            onChange={() => toggleGateCheck(m.id, cIdx)}
+                          />
+                          <span className={checks[cIdx] ? 'line-through text-slate-400' : ''}>{crit}</span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Sub-View 1: MS Project Split-Screen WBS Grid + Calendar Gantt with Diamond Milestones */}
       {subView === 'primary' && (
         <div className="space-y-4">
           <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-x-auto">
-            {/* Gantt Header Row */}
-            <div className="grid grid-cols-12 border-b border-slate-200 bg-slate-50 text-[10px] font-extrabold uppercase text-slate-500 min-w-[820px]">
-              <div className="col-span-4 px-4 py-3 border-r border-slate-200">WBS Phase / Deliverable</div>
-              <div className="col-span-2 px-3 py-3 border-r border-slate-200">Dates &amp; Status</div>
-              <div className="col-span-6 relative px-3 py-3">
+            {/* Split-Screen Header */}
+            <div className="grid grid-cols-12 border-b border-slate-200 bg-slate-50 text-[10px] font-extrabold uppercase text-slate-500 min-w-[980px]">
+              <div className="col-span-3 px-3.5 py-3 border-r border-slate-200">WBS Code &amp; Task Name</div>
+              <div className="col-span-1 px-2 py-3 border-r border-slate-200 text-center">Dur.</div>
+              <div className="col-span-1 px-2 py-3 border-r border-slate-200">Finish</div>
+              <div className="col-span-1 px-2 py-3 border-r border-slate-200">Pred.</div>
+              <div className="col-span-1 px-2 py-3 border-r border-slate-200 text-center">% Done</div>
+              <div className="col-span-5 relative px-3 py-3">
                 <div className="relative h-4">
                   {ganttWindow.ticks.map((t, i) => (
                     <span
@@ -251,86 +349,135 @@ export default function WaterfallWorkspace(props: DeepMethodologyProps) {
               </div>
             </div>
 
-            {/* WBS Phases + Child Deliverables */}
-            <div className="divide-y divide-slate-100 min-w-[820px]">
+            <div className="divide-y divide-slate-100 min-w-[980px]">
               {projMilestones.map((m, pIdx) => {
-                const children = workItems.filter((w) => w.milestoneId === m.id);
+                const children = displayedItems.filter((w) => w.milestoneId === m.id);
                 const collapsed = Boolean(collapsedPhases[m.id]);
                 const phaseEndPct = ganttWindow.toPct(m.dueDate);
-                const prevEndPct = pIdx > 0 ? ganttWindow.toPct(projMilestones[pIdx - 1].dueDate) : ganttWindow.toPct(project.startDate);
+                const prevEndPct =
+                  pIdx > 0
+                    ? ganttWindow.toPct(projMilestones[pIdx - 1].dueDate)
+                    : ganttWindow.toPct(project.startDate);
                 const barLeft = Math.min(prevEndPct, phaseEndPct);
                 const barWidth = Math.max(4, Math.abs(phaseEndPct - prevEndPct));
+                const phaseDoneCount = children.filter((c) => c.status === 'DONE').length;
+                const phasePct = children.length > 0 ? Math.round((phaseDoneCount / children.length) * 100) : m.status === 'COMPLETED' ? 100 : 0;
 
                 return (
                   <React.Fragment key={m.id}>
-                    {/* Phase Summary Row */}
-                    <div className="grid grid-cols-12 items-center bg-slate-50/70 text-xs">
-                      <div className="col-span-4 px-4 py-2.5 border-r border-slate-200 flex items-center gap-2">
+                    {/* Phase Summary Row + Diamond Milestone Marker ◆ */}
+                    <div className="grid grid-cols-12 items-center bg-slate-50/90 text-xs font-bold">
+                      <div className="col-span-3 px-3.5 py-2.5 border-r border-slate-200 flex items-center gap-1.5 min-w-0">
                         <button type="button" onClick={() => setCollapsedPhases((p) => ({ ...p, [m.id]: !collapsed }))}>
-                          {collapsed ? <ChevronRight className="h-4 w-4 text-slate-400" /> : <ChevronDown className="h-4 w-4 text-slate-400" />}
+                          {collapsed ? <ChevronRight className="h-3.5 w-3.5 text-slate-400" /> : <ChevronDown className="h-3.5 w-3.5 text-slate-400" />}
                         </button>
                         <span className="font-mono text-[10px] font-black text-emerald-700">{pIdx + 1}.0</span>
-                        <span className="font-black text-slate-900 truncate">{m.title}</span>
+                        <span className="text-slate-900 truncate">{m.title}</span>
                       </div>
-                      <div className="col-span-2 px-3 py-2.5 border-r border-slate-200 text-[11px] font-semibold text-slate-600">
-                        Gate: {fmtDate(m.dueDate)}
+                      <div className="col-span-1 px-2 py-2.5 border-r border-slate-200 text-center text-[11px] text-slate-600">
+                        Gate
                       </div>
-                      <div className="col-span-6 relative h-10 px-3 flex items-center">
-                        {/* Today Line */}
-                        <div style={{ left: `${ganttWindow.todayPct}%` }} className="absolute top-0 bottom-0 w-px bg-orange-500/70 z-10" />
-                        {/* Phase Bar */}
+                      <div className="col-span-1 px-2 py-2.5 border-r border-slate-200 text-[10px] text-slate-600">
+                        {String(m.dueDate || '—').slice(5, 10)}
+                      </div>
+                      <div className="col-span-1 px-2 py-2.5 border-r border-slate-200 font-mono text-[10px] text-slate-500">
+                        {pIdx > 0 ? `${pIdx}.0 FS` : '—'}
+                      </div>
+                      <div className="col-span-1 px-2 py-2.5 border-r border-slate-200 text-center text-[11px] text-emerald-700">
+                        {phasePct}%
+                      </div>
+                      <div className="col-span-5 relative h-10 px-3 flex items-center">
+                        <div style={{ left: `${ganttWindow.todayPct}%` }} className="absolute top-0 bottom-0 w-px bg-orange-500/80 z-10" />
+                        {/* Summary Bracket Bar */}
                         <div
                           style={{ left: `${barLeft}%`, width: `${barWidth}%` }}
-                          className={`absolute h-4 rounded-md ${
-                            m.status === 'COMPLETED' ? 'bg-emerald-600' : m.status === 'DELAYED' ? 'bg-red-500' : 'bg-slate-800'
-                          } opacity-90 flex items-center justify-end pr-1.5`}
-                        >
-                          <span className="text-[9px] font-bold text-white">{m.weightPercent}%</span>
-                        </div>
+                          className="absolute h-2.5 rounded-xs bg-slate-800"
+                        />
+                        {/* Diamond Gate Marker ◆ at Phase End */}
+                        <div
+                          style={{ left: `${phaseEndPct}%` }}
+                          title={`Stage-Gate ${pIdx + 1}.0: ${m.title}`}
+                          className={`absolute -translate-x-1/2 h-3.5 w-3.5 rotate-45 border-2 border-white shadow ${
+                            m.status === 'COMPLETED' ? 'bg-emerald-600' : 'bg-orange-600'
+                          }`}
+                        />
                       </div>
                     </div>
 
-                    {/* Child Deliverables under Phase */}
+                    {/* Child WBS Deliverable Rows */}
                     {!collapsed &&
                       children.map((w, cIdx) => {
                         const startPct = ganttWindow.toPct(w.startDate || project.startDate);
                         const endPct = ganttWindow.toPct(w.dueDate || m.dueDate);
                         const wLeft = Math.min(startPct, endPct);
-                        const wWidth = Math.max(3, Math.abs(endPct - startPct));
-                        const overdue = w.dueDate && w.status !== 'DONE' && w.dueDate < new Date().toISOString().slice(0, 10);
+                        const wWidth = Math.max(4, Math.abs(endPct - startPct));
+                        const durDays = daysBetween(w.startDate || project.startDate, w.dueDate || m.dueDate) ?? 7;
+                        const preds = (w.blockedByLinks || []).map((l: any) => l.sourceItem?.itemKey).filter(Boolean).join(', ');
+                        const isCrit = isCriticalItem(w);
+                        const wPct =
+                          w.status === 'DONE'
+                            ? 100
+                            : w.status === 'QA_TESTING'
+                            ? 85
+                            : w.status === 'IN_REVIEW'
+                            ? 70
+                            : w.status === 'IN_PROGRESS'
+                            ? 45
+                            : 10;
+
                         return (
-                          <div key={w.id} className="grid grid-cols-12 items-center hover:bg-slate-50 text-xs">
+                          <div key={w.id} className={`grid grid-cols-12 items-center hover:bg-slate-50 text-xs ${isCrit ? 'bg-red-50/20' : ''}`}>
                             <div
                               onClick={() => onSelectWorkItem(w)}
-                              className="col-span-4 pl-10 pr-4 py-2 border-r border-slate-200 flex items-center gap-2 cursor-pointer"
+                              className="col-span-3 pl-8 pr-3 py-2 border-r border-slate-200 flex items-center gap-1.5 cursor-pointer min-w-0"
                             >
-                              <IssueStatusIcon status={w.status} size={13} />
+                              <IssueStatusIcon status={w.status} size={12} />
                               <span className="font-mono text-[10px] font-bold text-slate-400">{pIdx + 1}.{cIdx + 1}</span>
                               <span className="font-semibold text-slate-800 truncate">{w.title}</span>
                             </div>
-                            <div className="col-span-2 px-3 py-2 border-r border-slate-200 flex items-center justify-between gap-1 text-[10px]">
-                              <span className={overdue ? 'font-bold text-red-600' : 'text-slate-500'}>{fmtDate(w.dueDate)}</span>
-                              <PriorityBars priority={w.priority} />
+                            <div className="col-span-1 px-2 py-2 border-r border-slate-200 text-center text-[10px] text-slate-500">
+                              {Math.max(1, durDays)}d
                             </div>
-                            <div className="col-span-6 relative h-9 px-3 flex items-center">
-                              <div style={{ left: `${ganttWindow.todayPct}%` }} className="absolute top-0 bottom-0 w-px bg-orange-500/50" />
-                              {/* Baseline ghost bar */}
+                            <div className="col-span-1 px-2 py-2 border-r border-slate-200 text-[10px] text-slate-500">
+                              {String(w.dueDate || m.dueDate || '—').slice(5, 10)}
+                            </div>
+                            <div className="col-span-1 px-2 py-2 border-r border-slate-200 font-mono text-[10px] text-orange-700 truncate">
+                              {preds || `${pIdx + 1}.0`}
+                            </div>
+                            <div className="col-span-1 px-2 py-2 border-r border-slate-200 text-center text-[10px] font-bold text-slate-700">
+                              {wPct}%
+                            </div>
+                            <div className="col-span-5 relative h-9 px-3 flex items-center">
+                              <div style={{ left: `${ganttWindow.todayPct}%` }} className="absolute top-0 bottom-0 w-px bg-orange-500/40" />
+                              {/* Baseline Ghost Bar */}
                               <div
                                 style={{ left: `${wLeft}%`, width: `${wWidth}%` }}
-                                className={`absolute h-3 rounded-full ${
-                                  w.status === 'DONE'
-                                    ? 'bg-emerald-500'
-                                    : overdue || w.status === 'BLOCKED'
-                                    ? 'bg-red-500'
-                                    : 'bg-orange-500'
-                                }`}
+                                className="absolute top-2 h-1.5 rounded-full bg-slate-200"
                               />
+                              {/* Actual Progress Bar */}
+                              <div
+                                style={{ left: `${wLeft}%`, width: `${wWidth}%` }}
+                                className={`absolute bottom-2 h-3 rounded-full overflow-hidden ${
+                                  isCrit ? 'bg-red-100 border border-red-300' : 'bg-blue-100 border border-blue-300'
+                                }`}
+                              >
+                                <div
+                                  className={`h-full ${
+                                    w.status === 'DONE'
+                                      ? 'bg-emerald-600'
+                                      : isCrit
+                                      ? 'bg-red-600'
+                                      : 'bg-blue-600'
+                                  }`}
+                                  style={{ width: `${wPct}%` }}
+                                />
+                              </div>
                             </div>
                           </div>
                         );
                       })}
 
-                    {/* Inline Add Deliverable under this Phase */}
+                    {/* Inline Add WBS Deliverable under Phase */}
                     {!collapsed && (
                       <form
                         onSubmit={async (e) => {
@@ -342,18 +489,13 @@ export default function WaterfallWorkspace(props: DeepMethodologyProps) {
                         }}
                         className="grid grid-cols-12 bg-white text-xs"
                       >
-                        <div className="col-span-12 pl-10 pr-4 py-1.5 flex items-center gap-2">
+                        <div className="col-span-12 pl-8 pr-4 py-1.5 flex items-center gap-2">
                           <input
                             value={phaseDrafts[m.id] || ''}
                             onChange={(e) => setPhaseDrafts((p) => ({ ...p, [m.id]: e.target.value }))}
-                            placeholder={`+ Add deliverable under ${m.title} (press Enter)...`}
-                            className="flex-1 rounded-lg border border-transparent hover:border-slate-200 focus:border-orange-300 bg-slate-50/50 focus:bg-white px-2.5 py-1 text-[11px] outline-none"
+                            placeholder={`+ Add WBS deliverable under ${pIdx + 1}.0 ${m.title}...`}
+                            className="flex-1 rounded-md border border-transparent hover:border-slate-200 focus:border-orange-300 bg-slate-50/50 focus:bg-white px-2.5 py-1 text-[11px] outline-none"
                           />
-                          {(phaseDrafts[m.id] || '').trim() && (
-                            <button type="submit" className="rounded-lg bg-orange-600 px-2.5 py-1 text-[11px] font-bold text-white">
-                              Add
-                            </button>
-                          )}
                         </div>
                       </form>
                     )}
@@ -361,48 +503,41 @@ export default function WaterfallWorkspace(props: DeepMethodologyProps) {
                 );
               })}
 
-              {/* Unassigned Deliverables */}
-              {unassignedDeliverables.length > 0 && (
-                <>
-                  <div className="grid grid-cols-12 bg-slate-50/50 px-4 py-2 text-[11px] font-bold text-slate-500">
-                    Unassigned Deliverables (Not linked to a Phase yet — {unassignedDeliverables.length})
+              {/* Unassigned WBS Items */}
+              {unassignedDeliverables.map((w, uIdx) => (
+                <div key={w.id} className="grid grid-cols-12 items-center hover:bg-slate-50 text-xs">
+                  <div onClick={() => onSelectWorkItem(w)} className="col-span-3 px-3.5 py-2 border-r border-slate-200 flex items-center gap-1.5 cursor-pointer">
+                    <IssueStatusIcon status={w.status} size={12} />
+                    <span className="font-mono text-[10px] font-bold text-orange-700">0.{uIdx + 1}</span>
+                    <span className="font-semibold text-slate-800 truncate">{w.title}</span>
                   </div>
-                  {unassignedDeliverables.map((w) => (
-                    <div key={w.id} className="grid grid-cols-12 items-center hover:bg-slate-50 text-xs">
-                      <div onClick={() => onSelectWorkItem(w)} className="col-span-4 px-4 py-2 border-r border-slate-200 flex items-center gap-2 cursor-pointer">
-                        <IssueStatusIcon status={w.status} size={13} />
-                        <span className="font-mono font-bold text-orange-700">{w.itemKey}</span>
-                        <span className="font-semibold text-slate-800 truncate">{w.title}</span>
-                      </div>
-                      <div className="col-span-2 px-3 py-2 border-r border-slate-200 text-[10px] text-slate-500">
-                        {fmtDate(w.dueDate)}
-                      </div>
-                      <div className="col-span-6 px-3 py-2">
-                        {projMilestones.length > 0 && (
-                          <select
-                            value=""
-                            onChange={(e) => {
-                              if (e.target.value) void onPatchWorkItem(w.id, { milestoneId: e.target.value });
-                            }}
-                            className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-700"
-                          >
-                            <option value="">Assign to Phase →</option>
-                            {projMilestones.map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}
-                          </select>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </>
-              )}
+                  <div className="col-span-4 px-3 py-2 border-r border-slate-200">
+                    {projMilestones.length > 0 && (
+                      <select
+                        value=""
+                        onChange={(e) => {
+                          if (e.target.value) void onPatchWorkItem(w.id, { milestoneId: e.target.value });
+                        }}
+                        className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-700"
+                      >
+                        <option value="">Assign to WBS Phase →</option>
+                        {projMilestones.map((m, idx) => (
+                          <option key={m.id} value={m.id}>{idx + 1}.0 {m.title}</option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                  <div className="col-span-5 px-3 py-2 text-[10px] text-slate-400">Assign to a Phase Gate to schedule on Gantt</div>
+                </div>
+              ))}
             </div>
           </div>
 
-          {/* Critical Path Dependency Arrows Strip */}
+          {/* Finish-to-Start Dependency Chain Strip */}
           {depEdges.length > 0 && (
             <div className="rounded-2xl border border-red-200 bg-red-50/40 p-4 space-y-2">
               <div className="flex items-center gap-2 text-xs font-black text-red-800">
-                <GitBranch className="h-4 w-4" /> Critical-Path Dependencies ({depEdges.length})
+                <GitBranch className="h-4 w-4" /> Finish-to-Start Predecessor Chain ({depEdges.length})
               </div>
               <div className="flex flex-wrap gap-2">
                 {depEdges.map((edge, i) => (
@@ -420,7 +555,7 @@ export default function WaterfallWorkspace(props: DeepMethodologyProps) {
 
       {subView === 'secondary' && (
         <BulkWorkTable
-          items={workItems}
+          items={displayedItems}
           columns={columns}
           staffOptions={staffOptions}
           sprints={sprints}
@@ -448,11 +583,11 @@ export default function WaterfallWorkspace(props: DeepMethodologyProps) {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 p-4">
           <div className="w-full max-w-md rounded-2xl border border-amber-200 bg-white p-5 shadow-xl space-y-3 text-xs">
             <div className="flex items-center gap-2 text-amber-700 font-black text-sm">
-              <AlertTriangle className="h-4 w-4" /> Stage-Gate Sign-Off Warning
+              <AlertTriangle className="h-4 w-4" /> Stage-Gate Sign-Off Guardrail
             </div>
             <p className="text-slate-600">
               <strong>{gateWarning.milestone.title}</strong> still has{' '}
-              <strong className="text-red-600">{gateWarning.openCount} unfinished deliverable(s)</strong>. Are you sure you want to force-approve and close this Gate?
+              <strong className="text-red-600">{gateWarning.openCount} unfinished WBS deliverable(s)</strong>. Are you sure you want to force-approve and close this Gate?
             </p>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setGateWarning(null)} className="rounded-lg border border-slate-200 px-3 py-1.5 font-semibold">

@@ -107,6 +107,12 @@ export async function GET(req: Request) {
             orderBy: { createdAt: 'desc' },
           },
           documents: {
+            orderBy: { updatedAt: 'desc' },
+          },
+          decisions: {
+            orderBy: { createdAt: 'desc' },
+          },
+          changeRequests: {
             orderBy: { createdAt: 'desc' },
           },
           expenditureRequests: {
@@ -919,6 +925,222 @@ export async function POST(req: Request) {
       const dependencyId = String(body.dependencyId || '');
       if (!dependencyId) return NextResponse.json({ error: 'dependencyId is required.' }, { status: 400 });
       await prisma.projectDependency.delete({ where: { id: dependencyId } });
+      return NextResponse.json({ success: true });
+    }
+
+    if (action === 'CREATE_DOCUMENT') {
+      const projectId = String(body.projectId || '');
+      const title = String(body.title || '').trim();
+      if (!projectId || !title) {
+        return NextResponse.json({ error: 'projectId and document title are required.' }, { status: 400 });
+      }
+      const doc = await prisma.projectDocument.create({
+        data: {
+          projectId,
+          title,
+          category: String(body.category || 'PRD'),
+          assetKind: String(body.assetKind || 'DOCUMENT'),
+          contentMarkdown: body.contentMarkdown ? String(body.contentMarkdown) : '',
+          fileUrl: body.fileUrl ? String(body.fileUrl).trim() : null,
+          approvalStatus: String(body.approvalStatus || 'DRAFT'),
+          authorId: actor.id,
+        },
+      });
+      return NextResponse.json({ success: true, document: doc });
+    }
+
+    if (action === 'UPDATE_DOCUMENT') {
+      const docId = String(body.docId || '');
+      if (!docId) return NextResponse.json({ error: 'docId is required.' }, { status: 400 });
+      const doc = await prisma.projectDocument.update({
+        where: { id: docId },
+        data: {
+          ...(body.title ? { title: String(body.title).trim() } : {}),
+          ...(body.category ? { category: String(body.category) } : {}),
+          ...(body.contentMarkdown !== undefined ? { contentMarkdown: String(body.contentMarkdown) } : {}),
+          ...(body.fileUrl !== undefined ? { fileUrl: body.fileUrl ? String(body.fileUrl).trim() : null } : {}),
+          ...(body.approvalStatus ? { approvalStatus: String(body.approvalStatus) } : {}),
+          ...(body.bumpVersion ? { version: { increment: 1 } } : {}),
+        },
+      });
+      return NextResponse.json({ success: true, document: doc });
+    }
+
+    if (action === 'DELETE_DOCUMENT') {
+      const docId = String(body.docId || '');
+      if (!docId) return NextResponse.json({ error: 'docId is required.' }, { status: 400 });
+      await prisma.projectDocument.delete({ where: { id: docId } });
+      return NextResponse.json({ success: true });
+    }
+
+    if (action === 'GENERATE_BACKLOG_FROM_PRD') {
+      const projectId = String(body.projectId || '');
+      const lines: string[] = Array.isArray(body.lines)
+        ? body.lines.map((l: any) => String(l || '').trim()).filter(Boolean)
+        : [];
+      const itemType = String(body.itemType || 'STORY').toUpperCase();
+      if (!projectId || lines.length === 0) {
+        return NextResponse.json({ error: 'projectId and at least one requirement line are required.' }, { status: 400 });
+      }
+      const proj = await prisma.project.findUnique({ where: { id: projectId }, select: { id: true, organizationId: true } });
+      if (!proj) return NextResponse.json({ error: 'Project not found.' }, { status: 404 });
+      let baseSeq = (await prisma.projectWorkItem.count()) + 1;
+      const created: any[] = [];
+      for (const line of lines.slice(0, 25)) {
+        let itemKey = `BEMS-${baseSeq}`;
+        while (await prisma.projectWorkItem.findUnique({ where: { itemKey }, select: { id: true } })) {
+          baseSeq += 1;
+          itemKey = `BEMS-${baseSeq}`;
+        }
+        const wi = await prisma.projectWorkItem.create({
+          data: {
+            itemKey,
+            projectId: proj.id,
+            organizationId: proj.organizationId,
+            itemType,
+            title: line.replace(/^[-*•\d.)\s]+/, '').trim() || line,
+            status: 'BACKLOG',
+            priority: 'MEDIUM',
+            storyPoints: itemType === 'EPIC' ? 13 : 3,
+            reporterId: actor.id,
+          },
+        });
+        created.push(wi);
+        baseSeq += 1;
+      }
+      return NextResponse.json({ success: true, count: created.length });
+    }
+
+    if (action === 'CREATE_DECISION') {
+      const projectId = String(body.projectId || '');
+      const title = String(body.title || '').trim();
+      const decision = String(body.decision || '').trim();
+      if (!projectId || !title || !decision) {
+        return NextResponse.json({ error: 'Project, title, and decision are required.' }, { status: 400 });
+      }
+      const rec = await prisma.projectDecision.create({
+        data: {
+          projectId,
+          title,
+          decision,
+          reason: String(body.reason || 'Architectural / product alignment'),
+          alternatives: body.alternatives ? String(body.alternatives) : null,
+          impactSummary: body.impactSummary ? String(body.impactSummary) : null,
+          decisionMakerId: actor.id,
+        },
+      });
+      return NextResponse.json({ success: true, decision: rec });
+    }
+
+    if (action === 'CREATE_CHANGE_REQUEST') {
+      const projectId = String(body.projectId || '');
+      const title = String(body.title || '').trim();
+      const proposedChange = String(body.proposedChange || '').trim();
+      if (!projectId || !title || !proposedChange) {
+        return NextResponse.json({ error: 'Project, title, and proposed change are required.' }, { status: 400 });
+      }
+      const cnt = (await prisma.projectChangeRequest.count()) + 1;
+      const changeCode = `CR-${String(cnt).padStart(3, '0')}`;
+      const cr = await prisma.projectChangeRequest.create({
+        data: {
+          changeCode,
+          projectId,
+          title,
+          existingScope: String(body.existingScope || 'Baseline Scope'),
+          proposedChange,
+          reason: String(body.reason || 'Operational / product requirement'),
+          budgetImpactMinor: BigInt(Math.round(Number(body.budgetImpactNgn || 0) * 100)),
+          timelineImpactDays: Number(body.timelineImpactDays || 0),
+          riskImpact: body.riskImpact ? String(body.riskImpact) : null,
+          status: 'PENDING',
+          requestedById: actor.id,
+        },
+      });
+      return NextResponse.json({ success: true, changeRequest: serializeBigInt(cr) });
+    }
+
+    if (action === 'UPDATE_CHANGE_REQUEST_STATUS') {
+      const id = String(body.id || '');
+      const status = String(body.status || '').toUpperCase();
+      if (!id || !status) return NextResponse.json({ error: 'id and status are required.' }, { status: 400 });
+      const cr = await prisma.projectChangeRequest.update({
+        where: { id },
+        data: { status, approvedById: status === 'APPROVED' ? actor.id : undefined },
+      });
+      return NextResponse.json({ success: true, changeRequest: serializeBigInt(cr) });
+    }
+
+    if (action === 'CREATE_TEST_CASE') {
+      const projectId = String(body.projectId || '');
+      const title = String(body.title || '').trim();
+      if (!projectId || !title) {
+        return NextResponse.json({ error: 'Project and test case title are required.' }, { status: 400 });
+      }
+      const tc = await prisma.projectTestCase.create({
+        data: {
+          projectId,
+          workItemId: body.workItemId ? String(body.workItemId) : null,
+          title,
+          suiteName: String(body.suiteName || 'End-to-End Regression'),
+          steps: String(body.steps || '1. Execute scenario\n2. Verify output'),
+          expectedResult: String(body.expectedResult || 'Pass without errors'),
+          lastRunStatus: String(body.lastRunStatus || 'NOT_RUN'),
+        },
+      });
+      return NextResponse.json({ success: true, testCase: tc });
+    }
+
+    if (action === 'UPDATE_TEST_CASE_STATUS') {
+      const testCaseId = String(body.testCaseId || '');
+      const lastRunStatus = String(body.lastRunStatus || '').toUpperCase();
+      if (!testCaseId || !['NOT_RUN', 'PASS', 'FAIL', 'BLOCKED'].includes(lastRunStatus)) {
+        return NextResponse.json({ error: 'Valid testCaseId and lastRunStatus are required.' }, { status: 400 });
+      }
+      const tc = await prisma.projectTestCase.update({
+        where: { id: testCaseId },
+        data: { lastRunStatus, executedById: actor.id },
+      });
+      return NextResponse.json({ success: true, testCase: tc });
+    }
+
+    if (action === 'SAVE_EXTERNAL_CONNECTOR') {
+      const projectId = String(body.projectId || '');
+      const toolName = String(body.toolName || '').trim();
+      if (!projectId || !toolName) {
+        return NextResponse.json({ error: 'projectId and tool/system name are required.' }, { status: 400 });
+      }
+      const entry = await prisma.projectCredentialEntry.create({
+        data: {
+          projectId,
+          employeeId: actor.id,
+          toolName,
+          category: String(body.category || 'INTEGRATION'),
+          environment: String(body.environment || 'PRODUCTION'),
+          loginUrl: body.loginUrl ? String(body.loginUrl).trim() : null,
+          username: body.username ? String(body.username).trim() : 'system-connector',
+          encryptedSecret: '',
+          iv: '',
+          authTag: '',
+          notes: body.notes ? String(body.notes).trim() : null,
+        },
+      });
+      if (body.githubRepoUrl !== undefined) {
+        await prisma.project.update({
+          where: { id: projectId },
+          data: {
+            githubRepoUrl: body.githubRepoUrl ? String(body.githubRepoUrl).trim() : null,
+            githubBranch: body.githubBranch ? String(body.githubBranch).trim() : 'main',
+            githubSyncEnabled: Boolean(body.githubRepoUrl),
+          },
+        });
+      }
+      return NextResponse.json({ success: true, connector: entry });
+    }
+
+    if (action === 'DELETE_EXTERNAL_CONNECTOR') {
+      const id = String(body.id || '');
+      if (!id) return NextResponse.json({ error: 'Connector id is required.' }, { status: 400 });
+      await prisma.projectCredentialEntry.delete({ where: { id } });
       return NextResponse.json({ success: true });
     }
 

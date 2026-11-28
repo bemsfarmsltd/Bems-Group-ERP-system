@@ -12,9 +12,13 @@ import {
   FolderGit2,
   FolderTree,
   ChevronDown,
+  BookOpen,
+  Rocket,
 } from 'lucide-react';
 import { AssigneeAvatarChip } from './pmUiPrimitives';
 import ProjectMethodologyWorkspace, { getMethodologyTabs } from './ProjectMethodologyViews';
+import ProductDocsStudio from './methodology/ProductDocsStudio';
+import ProductionAndIntegrationsHub from './methodology/ProductionAndIntegrationsHub';
 
 interface ProjectHubViewProps {
   project: any;
@@ -23,6 +27,7 @@ interface ProjectHubViewProps {
   milestones: any[];
   sprints?: any[];
   releases?: any[];
+  testCases?: any[];
   staffOptions?: any[];
   timeEntries?: any[];
   savedViews?: any[];
@@ -55,6 +60,7 @@ export default function ProjectHubView({
   milestones,
   sprints = [],
   releases = [],
+  testCases = [],
   staffOptions = [],
   timeEntries = [],
   savedViews = [],
@@ -504,6 +510,20 @@ export default function ProjectHubView({
         <div className="flex items-center gap-1 overflow-x-auto border-t border-slate-100 bg-slate-50/40 px-6 rounded-b-2xl">
           {[
             ...methodologyTabs,
+            {
+              id: 'docs_product',
+              label: 'Docs, PRDs & RICE',
+              count: (project.documents || []).length,
+              icon: BookOpen,
+            },
+            {
+              id: 'production_ops',
+              label: 'QA, Releases & Integrations',
+              count:
+                releases.filter((r: any) => r.projectId === project.id || !r.projectId).length +
+                (project.credentialEntries || []).length,
+              icon: Rocket,
+            },
             { id: 'subprojects', label: 'Sub-Projects', count: subProjects.length, icon: FolderTree },
             { id: 'finance', label: 'Finance & Burn', count: projExpenditures.length, icon: DollarSign },
             { id: 'staff', label: 'Staff', icon: Users },
@@ -556,6 +576,26 @@ export default function ProjectHubView({
           onSelectWorkItem={onSelectWorkItem}
           onPatchWorkItem={onPatchWorkItem}
           onOpenNewIssue={(defaults) => onOpenNewIssue?.(project.id, defaults)}
+          onRefresh={onRefresh}
+        />
+      )}
+
+      {tab === 'docs_product' && (
+        <ProductDocsStudio
+          project={project}
+          workItems={projItems}
+          onPatchWorkItem={onPatchWorkItem}
+          onSelectWorkItem={onSelectWorkItem}
+          onRefresh={onRefresh}
+        />
+      )}
+
+      {tab === 'production_ops' && (
+        <ProductionAndIntegrationsHub
+          project={project}
+          workItems={projItems}
+          releases={releases.filter((r: any) => r.projectId === project.id || !r.projectId)}
+          testCases={testCases}
           onRefresh={onRefresh}
         />
       )}

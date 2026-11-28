@@ -1163,6 +1163,7 @@ export default function ProjectWorkspaceClient() {
                   milestones={milestones}
                   sprints={sprints}
                   releases={releases}
+                  testCases={data?.testCases || []}
                   staffOptions={staffOptions}
                   timeEntries={data?.timeEntries || []}
                   savedViews={data?.savedViews || []}
