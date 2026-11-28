@@ -11,6 +11,7 @@ import {
   ExternalLink,
   FolderGit2,
   FolderTree,
+  ChevronDown,
 } from 'lucide-react';
 import { AssigneeAvatarChip } from './pmUiPrimitives';
 import ProjectMethodologyWorkspace, { getMethodologyTabs } from './ProjectMethodologyViews';
@@ -311,135 +312,154 @@ export default function ProjectHubView({
   return (
     <div className="space-y-4">
       {/* Hub Header */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <button
-              type="button"
-              onClick={onClose}
-              className="mt-0.5 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" /> Back
-            </button>
-            <div>
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="font-mono font-bold text-orange-700">{project.projectCode}</span>
-                <span className="text-slate-300">·</span>
-                <span className="font-semibold text-slate-600">{project.organization?.legalName}</span>
-                {ancestorChain.length > 0 && (
-                  <span className="rounded-full bg-orange-50 border border-orange-200 px-2 py-0.5 text-[10px] font-extrabold text-orange-700">
-                    Level {currentDepth + 1} Sub-Project
-                  </span>
-                )}
-                <select
-                  value={methodKey}
-                  disabled={switchingMethodology}
-                  onChange={(e) => void handleChangeMethodology(e.target.value)}
-                  title="Switch Project Methodology Interface"
-                  className={`rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide ${
-                    METHODOLOGY_BADGE[methodKey] || METHODOLOGY_BADGE.SCRUM
-                  }`}
-                >
-                  {['SCRUM', 'KANBAN', 'AGILE', 'WATERFALL', 'HYBRID'].map((m) => (
-                    <option key={m} value={m}>{m} Mode</option>
-                  ))}
-                </select>
-                {onAdvanceStatus ? (
-                  <select
-                    value={project.status}
-                    onChange={(e) => void onAdvanceStatus(project.id, e.target.value)}
-                    className="rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold text-slate-700"
-                  >
-                    {['DRAFT_PROPOSAL', 'SUBMITTED_FOR_APPROVAL', 'ACTIVE', 'ON_HOLD', 'DELIVERY_ACCEPTANCE', 'COMPLETED'].map((st) => (
-                      <option key={st} value={st}>{st.replace(/_/g, ' ')}</option>
-                    ))}
-                  </select>
-                ) : (
-                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
-                    {project.status}
-                  </span>
+      <div className="rounded-2xl border border-slate-200/90 bg-white shadow-sm overflow-hidden">
+        <div className="px-6 pt-5 pb-4 space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="flex items-start gap-3.5 min-w-0">
+              <button
+                type="button"
+                onClick={onClose}
+                className="mt-1 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 shadow-2xs hover:bg-slate-50 hover:text-slate-900 transition"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" /> Back
+              </button>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="font-mono text-[11px] font-bold tracking-tight text-orange-600">{project.projectCode}</span>
+                  <span className="text-slate-300">/</span>
+                  <span className="text-[11px] font-medium text-slate-500">{project.organization?.legalName}</span>
+                  {ancestorChain.length > 0 && (
+                    <span className="rounded-md bg-orange-50 border border-orange-200/80 px-2 py-0.5 text-[10px] font-bold text-orange-700">
+                      Level {currentDepth + 1} Sub-Project
+                    </span>
+                  )}
+                  <div className="relative inline-flex items-center">
+                    <select
+                      value={methodKey}
+                      disabled={switchingMethodology}
+                      onChange={(e) => void handleChangeMethodology(e.target.value)}
+                      title="Switch Project Methodology Interface"
+                      className={`appearance-none cursor-pointer rounded-md border pl-2.5 pr-6 py-0.5 text-[10px] font-bold uppercase tracking-wider outline-none transition ${
+                        METHODOLOGY_BADGE[methodKey] || METHODOLOGY_BADGE.SCRUM
+                      }`}
+                    >
+                      {['SCRUM', 'KANBAN', 'AGILE', 'WATERFALL', 'HYBRID'].map((m) => (
+                        <option key={m} value={m}>{m}</option>
+                      ))}
+                    </select>
+                    <ChevronDown className="pointer-events-none h-3 w-3 absolute right-1.5 opacity-70" />
+                  </div>
+                  {onAdvanceStatus ? (
+                    <div className="relative inline-flex items-center">
+                      <select
+                        value={project.status}
+                        onChange={(e) => void onAdvanceStatus(project.id, e.target.value)}
+                        className="appearance-none cursor-pointer rounded-md border border-slate-200 bg-slate-50 pl-2.5 pr-6 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-700 hover:bg-slate-100 outline-none transition"
+                      >
+                        {['DRAFT_PROPOSAL', 'SUBMITTED_FOR_APPROVAL', 'ACTIVE', 'ON_HOLD', 'DELIVERY_ACCEPTANCE', 'COMPLETED'].map((st) => (
+                          <option key={st} value={st}>{st.replace(/_/g, ' ')}</option>
+                        ))}
+                      </select>
+                      <ChevronDown className="pointer-events-none h-3 w-3 text-slate-500 absolute right-1.5" />
+                    </div>
+                  ) : (
+                    <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                      {project.status}
+                    </span>
+                  )}
+                </div>
+                <h2 className="text-xl font-extrabold tracking-tight text-slate-900 mt-1">{project.title}</h2>
+                {project.description && (
+                  <p className="text-xs text-slate-500 mt-0.5 max-w-3xl leading-relaxed">{project.description}</p>
                 )}
               </div>
-              <h2 className="text-xl font-black text-slate-900 mt-1">{project.title}</h2>
-              {project.description && (
-                <p className="text-xs text-slate-500 mt-0.5 max-w-3xl">{project.description}</p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {project.githubRepoUrl && (
+                <a
+                  href={project.githubRepoUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 h-8 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
+                >
+                  <FolderGit2 className="h-3.5 w-3.5 text-slate-500" />
+                  <span>{project.githubBranch || 'main'}</span>
+                  <ExternalLink className="h-3 w-3 text-slate-400" />
+                </a>
               )}
+              {onOpenNewIssue && (
+                <button
+                  type="button"
+                  onClick={() => onOpenNewIssue(project.id)}
+                  className="inline-flex items-center gap-1.5 h-8 rounded-lg bg-slate-900 px-3.5 text-xs font-semibold text-white shadow-2xs hover:bg-slate-800 transition"
+                >
+                  <Plus className="h-3.5 w-3.5" /> New Issue
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowFundModal(true)}
+                className="inline-flex items-center gap-1.5 h-8 rounded-lg bg-orange-600 px-3.5 text-xs font-semibold text-white shadow-2xs hover:bg-orange-700 transition"
+              >
+                <Plus className="h-3.5 w-3.5" /> Raise Project Fund Request
+              </button>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {project.githubRepoUrl && (
-              <a
-                href={project.githubRepoUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
-              >
-                <FolderGit2 className="h-3.5 w-3.5 text-slate-500" />
-                <span>{project.githubBranch || 'main'}</span>
-                <ExternalLink className="h-3 w-3 text-slate-400" />
-              </a>
-            )}
-            {onOpenNewIssue && (
-              <button
-                type="button"
-                onClick={() => onOpenNewIssue(project.id)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-slate-800"
-              >
-                <Plus className="h-3.5 w-3.5" /> New Issue
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setShowFundModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-orange-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-orange-700"
-            >
-              <Plus className="h-3.5 w-3.5" /> Raise Project Fund Request
-            </button>
-          </div>
+          {/* Ancestor Breadcrumb Trail (for nested Sub-Projects up to 100 levels) */}
+          {ancestorChain.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-xs bg-slate-50 rounded-lg border border-slate-200/80 px-3 py-1.5">
+              <FolderTree className="h-3.5 w-3.5 text-orange-600 shrink-0" />
+              {ancestorChain.map((anc) => (
+                <React.Fragment key={anc.id}>
+                  <button
+                    type="button"
+                    onClick={() => onOpenProjectHub?.(anc)}
+                    className="font-semibold text-slate-600 hover:text-orange-700 hover:underline"
+                  >
+                    {anc.title}
+                  </button>
+                  <span className="text-slate-300">›</span>
+                </React.Fragment>
+              ))}
+              <span className="font-bold text-slate-900">{project.title}</span>
+            </div>
+          )}
         </div>
 
-        {/* Ancestor Breadcrumb Trail (for nested Sub-Projects up to 100 levels) */}
-        {ancestorChain.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 text-xs bg-slate-50/70 rounded-xl border border-slate-200 px-3 py-2">
-            <FolderTree className="h-3.5 w-3.5 text-orange-600 shrink-0" />
-            {ancestorChain.map((anc) => (
-              <React.Fragment key={anc.id}>
-                <button
-                  type="button"
-                  onClick={() => onOpenProjectHub?.(anc)}
-                  className="font-bold text-slate-600 hover:text-orange-700 hover:underline"
-                >
-                  {anc.title}
-                </button>
-                <span className="text-slate-400">›</span>
-              </React.Fragment>
-            ))}
-            <span className="font-black text-slate-900">{project.title}</span>
-          </div>
-        )}
-
-        {/* Adaptive Methodology + Sub-Projects + Enterprise Sub-Navigation Tabs */}
-        <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-3">
+        {/* Clean Jira / Linear-Style Underline Navigation Bar */}
+        <div className="flex items-center gap-1 overflow-x-auto border-t border-slate-100 bg-slate-50/40 px-6">
           {[
             ...methodologyTabs,
-            { id: 'subprojects', label: `Sub-Projects (${subProjects.length})`, icon: FolderTree },
-            { id: 'finance', label: `Finance & Burn (${projExpenditures.length})`, icon: DollarSign },
-            { id: 'staff', label: 'Staff & Availability', icon: Users },
-            { id: 'kpi', label: 'Performance & KPIs', icon: Award },
-            { id: 'dependencies', label: `Dependency Map (${depEdges.length})`, icon: GitBranch },
-          ].map((t) => {
+            { id: 'subprojects', label: `Sub-Projects`, count: subProjects.length, icon: FolderTree },
+            { id: 'finance', label: `Finance & Burn`, count: projExpenditures.length, icon: DollarSign },
+            { id: 'staff', label: 'Staff', icon: Users },
+            { id: 'kpi', label: 'KPIs', icon: Award },
+            { id: 'dependencies', label: `Dependencies`, count: depEdges.length, icon: GitBranch },
+          ].map((t: any) => {
             const Icon = t.icon;
+            const active = tab === t.id;
             return (
               <button
                 key={t.id}
                 type="button"
                 onClick={() => setTab(t.id)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
-                  tab === t.id ? 'bg-slate-900 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                className={`relative inline-flex items-center gap-1.5 whitespace-nowrap px-3 py-2.5 text-xs font-semibold transition border-b-2 ${
+                  active
+                    ? 'border-orange-600 text-slate-900'
+                    : 'border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5" /> {t.label}
+                <Icon className={`h-3.5 w-3.5 ${active ? 'text-orange-600' : 'text-slate-400'}`} />
+                <span>{t.label}</span>
+                {typeof t.count === 'number' && (
+                  <span className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold ${
+                    active ? 'bg-orange-100 text-orange-700' : 'bg-slate-200/70 text-slate-600'
+                  }`}>
+                    {t.count}
+                  </span>
+                )}
               </button>
             );
           })}

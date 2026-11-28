@@ -15,6 +15,7 @@ import {
   RotateCcw,
   Layers,
   CheckSquare,
+  ChevronDown,
 } from 'lucide-react';
 import {
   BoardFilterState,
@@ -260,34 +261,35 @@ export default function MethodologyToolbar({
 
         {/* Right Enterprise Controls */}
         <div className="flex flex-wrap items-center gap-1.5">
-          {/* Swimlane Selector */}
-          <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px]">
-            <Layers className="h-3 w-3 text-slate-500" />
-            <span className="text-slate-500 font-semibold">Group:</span>
+          {/* Swimlane Selector (flat custom select) */}
+          <div className="relative inline-flex items-center h-8 rounded-lg border border-slate-200 bg-white pl-2.5 pr-6 text-[11px] hover:bg-slate-50 transition">
+            <Layers className="h-3.5 w-3.5 text-slate-400 mr-1.5 shrink-0" />
+            <span className="text-slate-400 font-medium mr-1">Group:</span>
             <select
               value={swimlane}
               onChange={(e) => onChangeSwimlane(e.target.value as SwimlaneMode)}
-              className="bg-transparent font-bold text-slate-800 outline-none"
+              className="appearance-none bg-transparent font-semibold text-slate-800 outline-none cursor-pointer pr-1"
             >
               <option value="NONE">None</option>
               <option value="ASSIGNEE">Assignee</option>
-              <option value="PRIORITY">Priority (Expedite)</option>
+              <option value="PRIORITY">Priority</option>
               <option value="TYPE">Issue Type</option>
-              <option value="MILESTONE">Phase / Milestone</option>
+              <option value="MILESTONE">Phase</option>
             </select>
+            <ChevronDown className="pointer-events-none h-3 w-3 text-slate-400 absolute right-2" />
           </div>
 
           {/* Multi-Filter Toggle */}
           <button
             type="button"
             onClick={() => setShowFilters((v) => !v)}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold ${
+            className={`inline-flex items-center gap-1.5 h-8 rounded-lg border px-2.5 text-[11px] font-semibold transition ${
               showFilters || activeFilterCount > 0
                 ? 'border-orange-300 bg-orange-50 text-orange-700'
                 : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
             }`}
           >
-            <SlidersHorizontal className="h-3 w-3" /> Filters {activeFilterCount > 0 ? `(${activeFilterCount})` : ''}
+            <SlidersHorizontal className="h-3.5 w-3.5" /> Filters {activeFilterCount > 0 ? `(${activeFilterCount})` : ''}
           </button>
 
           {/* Card Density / Field Toggles */}
@@ -295,9 +297,9 @@ export default function MethodologyToolbar({
             <button
               type="button"
               onClick={() => setShowCardMenu((v) => !v)}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+              className="inline-flex items-center gap-1.5 h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 transition"
             >
-              <CheckSquare className="h-3 w-3" /> Cards
+              <CheckSquare className="h-3.5 w-3.5 text-slate-400" /> Cards
             </button>
             {showCardMenu && (
               <div className="absolute right-0 mt-1.5 w-56 rounded-xl border border-slate-200 bg-white p-3 shadow-xl z-40 space-y-2 text-xs">
@@ -345,42 +347,45 @@ export default function MethodologyToolbar({
               setDraftCols(columns);
               setShowColumnsModal(true);
             }}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 transition"
           >
-            <Columns3 className="h-3 w-3" /> Columns
+            <Columns3 className="h-3.5 w-3.5 text-slate-400" /> Columns
           </button>
 
           {/* Automation Rules */}
           <button
             type="button"
             onClick={() => setShowAutoDrawer(true)}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 transition"
           >
-            <Zap className="h-3 w-3 text-amber-500" /> Rules ({projRules.filter((r) => r.isActive).length})
+            <Zap className="h-3.5 w-3.5 text-amber-500" /> Rules ({projRules.filter((r) => r.isActive).length})
           </button>
 
-          {/* Saved Views */}
+          {/* Saved Views (flat custom select) */}
           <div className="inline-flex items-center gap-1">
-            <select
-              value=""
-              onChange={(e) => {
-                const v = savedViews.find((sv) => sv.id === e.target.value);
-                if (v) applySavedView(v);
-              }}
-              className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-bold text-slate-700"
-            >
-              <option value="">Saved Views ({savedViews.length})</option>
-              {savedViews.map((sv) => (
-                <option key={sv.id} value={sv.id}>
-                  ★ {sv.name}
-                </option>
-              ))}
-            </select>
+            <div className="relative inline-flex items-center h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 transition">
+              <select
+                value=""
+                onChange={(e) => {
+                  const v = savedViews.find((sv) => sv.id === e.target.value);
+                  if (v) applySavedView(v);
+                }}
+                className="appearance-none bg-transparent pl-2.5 pr-6 h-full text-[11px] font-semibold text-slate-700 outline-none cursor-pointer"
+              >
+                <option value="">Saved Views ({savedViews.length})</option>
+                {savedViews.map((sv) => (
+                  <option key={sv.id} value={sv.id}>
+                    ★ {sv.name}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none h-3 w-3 text-slate-400 absolute right-2" />
+            </div>
             <button
               type="button"
               onClick={() => setShowSaveViewModal(true)}
               title="Save current filter & view"
-              className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-orange-50 hover:text-orange-700 hover:border-orange-200"
+              className="inline-flex items-center justify-center h-8 w-8 rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-orange-50 hover:text-orange-600 hover:border-orange-200 transition"
             >
               <Bookmark className="h-3.5 w-3.5" />
             </button>
