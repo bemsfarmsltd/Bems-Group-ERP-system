@@ -288,6 +288,7 @@ export default function ProjectWorkspaceClient() {
   const [goalForm, setGoalForm] = useState({
     title: '',
     description: '',
+    portfolioId: '',
     organizationId: '',
     ownerId: '',
     measurementPeriod: 'Q4 2026',
@@ -1373,8 +1374,17 @@ export default function ProjectWorkspaceClient() {
                   portfolios={portfolios}
                   goals={goals}
                   projects={filteredProjects}
+                  subsidiaries={subsidiaries}
+                  staffOptions={staffOptions}
                   onOpenNewPortfolio={() => setShowCreatePortfolioModal(true)}
-                  onOpenNewGoal={() => setShowCreateGoalModal(true)}
+                  onOpenNewGoal={(portfolioId?: string) => {
+                    if (portfolioId) setGoalForm((p) => ({ ...p, portfolioId }));
+                    setShowCreateGoalModal(true);
+                  }}
+                  onOpenNewProject={(portfolioId?: string) => {
+                    if (portfolioId) setProjectForm((p) => ({ ...p, portfolioId }));
+                    setShowCreateProjectModal(true);
+                  }}
                   onOpenProjectHub={(proj) => setSelectedProjectDossier(proj)}
                   onRefresh={loadWorkspace}
                 />
@@ -2098,18 +2108,24 @@ export default function ProjectWorkspaceClient() {
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
                     <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Subsidiary Scope</label>
-                    <select
-                      value={portfolioForm.organizationId || selectedSubsidiaryId || ''}
-                      onChange={(e) => setPortfolioForm((p) => ({ ...p, organizationId: e.target.value }))}
-                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900"
-                    >
-                      <option value="">All / BEMS Group</option>
-                      {subsidiaries.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.legalName}
-                        </option>
-                      ))}
-                    </select>
+                    {activeSub && !activeSub.isHoldingCompany ? (
+                      <div className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-700 truncate">
+                        {activeSub.legalName}
+                      </div>
+                    ) : (
+                      <select
+                        value={portfolioForm.organizationId || selectedSubsidiaryId || ''}
+                        onChange={(e) => setPortfolioForm((p) => ({ ...p, organizationId: e.target.value }))}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900"
+                      >
+                        <option value="">All / BEMS Group</option>
+                        {subsidiaries.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.legalName}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                   </div>
                   <div>
                     <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Portfolio Status</label>
@@ -2192,6 +2208,7 @@ export default function ProjectWorkspaceClient() {
                     setGoalForm({
                       title: '',
                       description: '',
+                      portfolioId: '',
                       organizationId: '',
                       ownerId: '',
                       measurementPeriod: 'Q4 2026',
@@ -2203,6 +2220,21 @@ export default function ProjectWorkspaceClient() {
                 }}
                 className="space-y-3"
               >
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Parent Portfolio</label>
+                  <select
+                    value={goalForm.portfolioId}
+                    onChange={(e) => setGoalForm((p) => ({ ...p, portfolioId: e.target.value }))}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-900"
+                  >
+                    <option value="">Select Portfolio Register (optional)...</option>
+                    {portfolios.map((pf) => (
+                      <option key={pf.id} value={pf.id}>
+                        {pf.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 <div>
                   <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Objective / Goal Title</label>
                   <input
@@ -2216,18 +2248,24 @@ export default function ProjectWorkspaceClient() {
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
                     <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Subsidiary Scope</label>
-                    <select
-                      value={goalForm.organizationId || selectedSubsidiaryId || ''}
-                      onChange={(e) => setGoalForm((p) => ({ ...p, organizationId: e.target.value }))}
-                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900"
-                    >
-                      <option value="">All / BEMS Group</option>
-                      {subsidiaries.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.legalName}
-                        </option>
-                      ))}
-                    </select>
+                    {activeSub && !activeSub.isHoldingCompany ? (
+                      <div className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-700 truncate">
+                        {activeSub.legalName}
+                      </div>
+                    ) : (
+                      <select
+                        value={goalForm.organizationId || selectedSubsidiaryId || ''}
+                        onChange={(e) => setGoalForm((p) => ({ ...p, organizationId: e.target.value }))}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900"
+                      >
+                        <option value="">All / BEMS Group</option>
+                        {subsidiaries.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.legalName}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                   </div>
                   <div>
                     <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Goal Owner</label>

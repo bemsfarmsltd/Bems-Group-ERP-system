@@ -600,6 +600,7 @@ export async function POST(req: Request) {
     if (action === 'CREATE_GOAL') {
       const title = String(body.title || '').trim();
       const organizationId = String(body.organizationId || defaultOrgId);
+      const portfolioId = body.portfolioId ? String(body.portfolioId).trim() : null;
       const ownerId = body.ownerId ? String(body.ownerId).trim() : actor.id;
       const rawStatus = String(body.status || 'ON_TRACK').toUpperCase();
       const status = ['ON_TRACK', 'AT_RISK', 'OFF_TRACK', 'ACHIEVED'].includes(rawStatus) ? rawStatus : 'ON_TRACK';
@@ -607,6 +608,7 @@ export async function POST(req: Request) {
       const goal = await prisma.projectGoal.create({
         data: {
           organizationId,
+          portfolioId,
           title,
           description: body.description ? String(body.description) : null,
           measurementPeriod: String(body.measurementPeriod || 'Q4 2026'),

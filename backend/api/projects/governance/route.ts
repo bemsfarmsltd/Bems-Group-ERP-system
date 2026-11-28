@@ -126,14 +126,35 @@ export async function PATCH(req: Request) {
     if (action === 'UPDATE_GOAL') {
       const id = String(body.id || '');
       if (!id) return NextResponse.json({ error: 'Goal id is required.' }, { status: 400 });
+      const rawStatus = body.status ? String(body.status).toUpperCase() : undefined;
+      const status =
+        rawStatus && ['ON_TRACK', 'AT_RISK', 'OFF_TRACK', 'ACHIEVED'].includes(rawStatus)
+          ? rawStatus
+          : undefined;
       const goal = await prisma.projectGoal.update({
         where: { id },
         data: {
           currentValue: body.currentValue !== undefined ? Number(body.currentValue) : undefined,
           targetValue: body.targetValue !== undefined ? Number(body.targetValue) : undefined,
+          status,
+          portfolioId:
+            body.portfolioId !== undefined ? (body.portfolioId ? String(body.portfolioId) : null) : undefined,
         },
       });
       return NextResponse.json({ success: true, goal });
+    }
+
+    if (action === 'UPDATE_PORTFOLIO') {
+      const id = String(body.id || '');
+      if (!id) return NextResponse.json({ error: 'Portfolio id is required.' }, { status: 400 });
+      const rawStatus = body.status ? String(body.status).toUpperCase() : undefined;
+      const status =
+        rawStatus && ['ACTIVE', 'ON_HOLD', 'CLOSED'].includes(rawStatus) ? rawStatus : undefined;
+      const portfolio = await prisma.projectPortfolio.update({
+        where: { id },
+        data: { status },
+      });
+      return NextResponse.json({ success: true, portfolio });
     }
 
     if (action === 'LINK_PROJECT_GOAL') {
