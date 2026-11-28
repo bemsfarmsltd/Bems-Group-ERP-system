@@ -1077,13 +1077,34 @@ export default function ProjectWorkspaceClient() {
             <TabErrorBoundary>
               {selectedProjectDossier ? (
                 <ProjectHubView
-                  project={selectedProjectDossier}
+                  project={projects.find((p) => p.id === selectedProjectDossier.id) || selectedProjectDossier}
+                  allProjects={projects}
                   workItems={workItems}
                   milestones={milestones}
+                  sprints={sprints}
+                  releases={releases}
                   ecosystem={ecosystemData}
                   onClose={() => setSelectedProjectDossier(null)}
+                  onOpenProjectHub={(proj) => setSelectedProjectDossier(proj)}
                   onSelectWorkItem={(item) => setSelectedWorkItem(item)}
                   onPatchWorkItem={patchWorkItem}
+                  onOpenNewIssue={(projectId, defaults) => {
+                    setTaskForm((prev) => ({
+                      ...prev,
+                      projectId,
+                      status: defaults?.status || prev.status,
+                      sprintId: defaults?.sprintId ?? prev.sprintId,
+                    }));
+                    setQuickCreateDefaults({ status: defaults?.status });
+                    setShowCreateTaskModal(true);
+                  }}
+                  onAdvanceStatus={async (projectId, status) => {
+                    await postAction(
+                      '/api/projects',
+                      { action: 'ADVANCE_PROJECT_STATUS', projectId, status },
+                      `Project moved to ${status}`
+                    );
+                  }}
                   onRefresh={loadWorkspace}
                 />
               ) : activeSection === 'overview' ? (
@@ -2043,54 +2064,6 @@ export default function ProjectWorkspaceClient() {
                     Post
                   </button>
                 </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Project Dossier Drawer */}
-        {selectedProjectDossier && (
-          <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40">
-            <div className="w-full max-w-2xl bg-white h-full overflow-y-auto p-6 shadow-2xl space-y-5">
-              <div className="flex items-start justify-between">
-                <div>
-                  <div className="text-xs font-mono font-bold text-slate-500">{selectedProjectDossier.projectCode} · {selectedProjectDossier.methodology}</div>
-                  <h3 className="text-xl font-extrabold text-slate-900 mt-1">{selectedProjectDossier.title}</h3>
-                  <p className="text-xs text-slate-500">{selectedProjectDossier.organization?.legalName} · Status: {selectedProjectDossier.status}</p>
-                </div>
-                <button onClick={() => setSelectedProjectDossier(null)}><X className="h-5 w-5 text-slate-400" /></button>
-              </div>
-              <div className="grid grid-cols-3 gap-3">
-                <div className="rounded-xl border border-slate-200 p-3">
-                  <div className="text-[11px] font-semibold text-slate-500">Approved / Proposed</div>
-                  <div className="text-base font-bold text-slate-900">{formatNaira(selectedProjectDossier.approvedBudgetNgn || selectedProjectDossier.proposedBudgetNgn)}</div>
-                </div>
-                <div className="rounded-xl border border-slate-200 p-3">
-                  <div className="text-[11px] font-semibold text-slate-500">Committed Spend</div>
-                  <div className="text-base font-bold text-slate-900">{formatNaira(selectedProjectDossier.committedSpendNgn)}</div>
-                </div>
-                <div className="rounded-xl border border-slate-200 p-3">
-                  <div className="text-[11px] font-semibold text-slate-500">Available Budget</div>
-                  <div className="text-base font-bold text-emerald-700">{formatNaira(selectedProjectDossier.availableBudgetNgn)}</div>
-                </div>
-              </div>
-              {selectedProjectDossier.description && (
-                <p className="text-sm text-slate-700">{selectedProjectDossier.description}</p>
-              )}
-              <div className="flex flex-wrap gap-2">
-                {['ACTIVE', 'ON_HOLD', 'DELIVERY_ACCEPTANCE', 'COMPLETED'].map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={async () => {
-                      const ok = await postAction('/api/projects', { action: 'ADVANCE_PROJECT_STATUS', projectId: selectedProjectDossier.id, status: st }, `Project moved to ${st}`);
-                      if (ok) setSelectedProjectDossier(null);
-                    }}
-                    className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold hover:bg-slate-50"
-                  >
-                    Move → {st}
-                  </button>
-                ))}
               </div>
             </div>
           </div>

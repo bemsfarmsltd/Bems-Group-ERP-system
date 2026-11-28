@@ -1,42 +1,65 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   DollarSign,
   Users,
   Award,
   GitBranch,
-  Layers,
   Plus,
+  ExternalLink,
+  FolderGit2,
+  FolderTree,
 } from 'lucide-react';
-import { IssueStatusIcon, PriorityBars, AssigneeAvatarChip } from './pmUiPrimitives';
+import { AssigneeAvatarChip } from './pmUiPrimitives';
+import ProjectMethodologyWorkspace, { getMethodologyTabs } from './ProjectMethodologyViews';
 
 interface ProjectHubViewProps {
   project: any;
+  allProjects?: any[];
   workItems: any[];
   milestones: any[];
+  sprints?: any[];
+  releases?: any[];
   ecosystem: any;
   onClose: () => void;
+  onOpenProjectHub?: (project: any) => void;
   onSelectWorkItem: (item: any) => void;
   onPatchWorkItem: (id: string, patch: Record<string, any>) => Promise<void>;
+  onOpenNewIssue?: (projectId: string, defaults?: { status?: string; sprintId?: string; milestoneId?: string }) => void;
+  onAdvanceStatus?: (projectId: string, status: string) => Promise<void>;
   onRefresh: () => Promise<void>;
 }
 
 const fmtNgn = (n: number) =>
   `₦${Number(n || 0).toLocaleString('en-NG', { maximumFractionDigits: 0 })}`;
 
+const METHODOLOGY_BADGE: Record<string, string> = {
+  SCRUM: 'bg-orange-50 text-orange-700 border-orange-200',
+  KANBAN: 'bg-blue-50 text-blue-700 border-blue-200',
+  AGILE: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+  WATERFALL: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  HYBRID: 'bg-purple-50 text-purple-700 border-purple-200',
+};
+
 export default function ProjectHubView({
   project,
+  allProjects = [],
   workItems,
   milestones,
+  sprints = [],
+  releases = [],
   ecosystem,
   onClose,
+  onOpenProjectHub,
   onSelectWorkItem,
   onPatchWorkItem,
+  onOpenNewIssue,
+  onAdvanceStatus,
   onRefresh,
 }: ProjectHubViewProps) {
-  const [tab, setTab] = useState<'issues' | 'finance' | 'staff' | 'kpi' | 'dependencies'>('issues');
+  const [tab, setTab] = useState<string>('primary');
   const [showFundModal, setShowFundModal] = useState(false);
   const [fundForm, setFundForm] = useState({
     title: '',
@@ -46,10 +69,36 @@ export default function ProjectHubView({
     deliverable: '',
   });
   const [submitting, setSubmitting] = useState(false);
+  const [switchingMethodology, setSwitchingMethodology] = useState(false);
+
+  // Reset to primary methodology view when switching projects or methodologies
+  useEffect(() => {
+    setTab('primary');
+  }, [project.id, project.methodology]);
 
   const projItems = useMemo(
     () => workItems.filter((w) => w.projectId === project.id),
     [workItems, project.id]
+  );
+
+  const projMilestones = useMemo(
+    () => milestones.filter((m) => m.projectId === project.id),
+    [milestones, project.id]
+  );
+
+  const projSprints = useMemo(
+    () => sprints.filter((s) => !s.projectId || s.projectId === project.id),
+    [sprints, project.id]
+  );
+
+  const subProjects = useMemo(
+    () => allProjects.filter((p) => p.parentProjectId === project.id),
+    [allProjects, project.id]
+  );
+
+  const parentProject = useMemo(
+    () => (project.parentProjectId ? allProjects.find((p) => p.id === project.parentProjectId) || null : null),
+    [allProjects, project.parentProjectId]
   );
 
   const projFinance = useMemo(
@@ -63,7 +112,6 @@ export default function ProjectHubView({
   );
 
   const kpis: any[] = ecosystem?.kpis || [];
-  const staffScorecards: any[] = ecosystem?.staffScorecards || [];
   const leaves: any[] = ecosystem?.leaves || [];
   const attendanceToday: Record<string, any> = ecosystem?.attendanceToday || {};
 
@@ -85,6 +133,32 @@ export default function ProjectHubView({
     });
     return edges;
   }, [projItems]);
+
+  const methodologyTabs = useMemo(
+    () =>
+      getMethodologyTabs(project.methodology, {
+        issues: projItems.length,
+        sprints: projSprints.length,
+        milestones: projMilestones.length,
+      }),
+    [project.methodology, projItems.length, projSprints.length, projMilestones.length]
+  );
+
+  const handleChangeMethodology = async (nextMethodology: string) => {
+    setSwitchingMethodology(true);
+    try {
+      const res = await fetch('/api/projects', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: project.id, methodology: nextMethodology }),
+      });
+      if (res.ok) {
+        await onRefresh();
+      }
+    } finally {
+      setSwitchingMethodology(false);
+    }
+  };
 
   const raiseFundRequest = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -123,50 +197,138 @@ export default function ProjectHubView({
     await onRefresh();
   };
 
+  const methodKey = String(project.methodology || 'SCRUM').toUpperCase();
+
   return (
     <div className="space-y-4">
       {/* Hub Header */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
             <button
               type="button"
               onClick={onClose}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+              className="mt-0.5 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
             >
               <ArrowLeft className="h-3.5 w-3.5" /> Back
             </button>
             <div>
-              <div className="flex items-center gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
                 <span className="font-mono font-bold text-orange-700">{project.projectCode}</span>
-                <span className="text-slate-400">·</span>
+                <span className="text-slate-300">·</span>
                 <span className="font-semibold text-slate-600">{project.organization?.legalName}</span>
-                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
-                  {project.status}
-                </span>
+                {parentProject && onOpenProjectHub && (
+                  <>
+                    <span className="text-slate-300">·</span>
+                    <button
+                      type="button"
+                      onClick={() => onOpenProjectHub(parentProject)}
+                      className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-700 hover:border-orange-300 hover:text-orange-700"
+                    >
+                      <FolderTree className="h-3 w-3" /> Sub-Project of {parentProject.title}
+                    </button>
+                  </>
+                )}
+                <select
+                  value={methodKey}
+                  disabled={switchingMethodology}
+                  onChange={(e) => void handleChangeMethodology(e.target.value)}
+                  title="Switch Project Methodology Interface"
+                  className={`rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide ${
+                    METHODOLOGY_BADGE[methodKey] || METHODOLOGY_BADGE.SCRUM
+                  }`}
+                >
+                  {['SCRUM', 'KANBAN', 'AGILE', 'WATERFALL', 'HYBRID'].map((m) => (
+                    <option key={m} value={m}>{m} Mode</option>
+                  ))}
+                </select>
+                {onAdvanceStatus ? (
+                  <select
+                    value={project.status}
+                    onChange={(e) => void onAdvanceStatus(project.id, e.target.value)}
+                    className="rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold text-slate-700"
+                  >
+                    {['DRAFT_PROPOSAL', 'SUBMITTED_FOR_APPROVAL', 'ACTIVE', 'ON_HOLD', 'DELIVERY_ACCEPTANCE', 'COMPLETED'].map((st) => (
+                      <option key={st} value={st}>{st.replace(/_/g, ' ')}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                    {project.status}
+                  </span>
+                )}
               </div>
-              <h2 className="text-lg font-black text-slate-900 mt-0.5">{project.title}</h2>
+              <h2 className="text-xl font-black text-slate-900 mt-1">{project.title}</h2>
+              {project.description && (
+                <p className="text-xs text-slate-500 mt-0.5 max-w-3xl">{project.description}</p>
+              )}
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowFundModal(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-orange-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-orange-700"
-          >
-            <Plus className="h-3.5 w-3.5" /> Raise Project Fund Request
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {project.githubRepoUrl && (
+              <a
+                href={project.githubRepoUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
+              >
+                <FolderGit2 className="h-3.5 w-3.5 text-slate-500" />
+                <span>{project.githubBranch || 'main'}</span>
+                <ExternalLink className="h-3 w-3 text-slate-400" />
+              </a>
+            )}
+            {onOpenNewIssue && (
+              <button
+                type="button"
+                onClick={() => onOpenNewIssue(project.id)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-slate-800"
+              >
+                <Plus className="h-3.5 w-3.5" /> New Issue
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowFundModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-orange-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-orange-700"
+            >
+              <Plus className="h-3.5 w-3.5" /> Raise Project Fund Request
+            </button>
+          </div>
         </div>
 
-        {/* Sub-navigation Tabs */}
-        <div className="flex flex-wrap gap-1.5 border-t border-slate-100 pt-3">
-          {([
-            { id: 'issues', label: `Issues (${projItems.length})`, icon: Layers },
+        {/* Sub-Projects Quick-Jump Strip */}
+        {subProjects.length > 0 && onOpenProjectHub && (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wide text-slate-500">
+              <FolderTree className="h-3.5 w-3.5 text-orange-600" /> Sub-Projects ({subProjects.length}):
+            </span>
+            {subProjects.map((sp) => (
+              <button
+                key={sp.id}
+                type="button"
+                onClick={() => onOpenProjectHub(sp)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-slate-800 hover:border-orange-300 hover:text-orange-700"
+              >
+                <span className="font-mono text-[10px] text-orange-700">{sp.projectCode}</span>
+                <span>{sp.title}</span>
+                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-500">
+                  {sp.methodology}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Adaptive Methodology + Enterprise Sub-Navigation Tabs */}
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-3">
+          {[
+            ...methodologyTabs,
             { id: 'finance', label: `Finance & Burn (${projExpenditures.length})`, icon: DollarSign },
             { id: 'staff', label: 'Staff & Availability', icon: Users },
             { id: 'kpi', label: 'Performance & KPIs', icon: Award },
             { id: 'dependencies', label: `Dependency Map (${depEdges.length})`, icon: GitBranch },
-          ] as const).map((t) => {
+          ].map((t) => {
             const Icon = t.icon;
             return (
               <button
@@ -174,7 +336,7 @@ export default function ProjectHubView({
                 type="button"
                 onClick={() => setTab(t.id)}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
-                  tab === t.id ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  tab === t.id ? 'bg-slate-900 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" /> {t.label}
@@ -184,55 +346,21 @@ export default function ProjectHubView({
         </div>
       </div>
 
-      {tab === 'issues' && (
-        <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
-                <th className="py-2.5 px-4">Key</th>
-                <th className="py-2.5 px-4">Title</th>
-                <th className="py-2.5 px-4">Status</th>
-                <th className="py-2.5 px-4">Priority</th>
-                <th className="py-2.5 px-4">Assignee</th>
-                <th className="py-2.5 px-4">Due</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {projItems.map((w) => (
-                <tr key={w.id} className="hover:bg-slate-50">
-                  <td
-                    onClick={() => onSelectWorkItem(w)}
-                    className="py-2.5 px-4 font-mono font-bold text-orange-700 cursor-pointer"
-                  >
-                    {w.itemKey}
-                  </td>
-                  <td onClick={() => onSelectWorkItem(w)} className="py-2.5 px-4 font-semibold text-slate-900 cursor-pointer">
-                    {w.title}
-                  </td>
-                  <td className="py-2.5 px-4">
-                    <div className="inline-flex items-center gap-1.5">
-                      <IssueStatusIcon status={w.status} size={13} />
-                      <select
-                        value={w.status}
-                        onChange={(e) => onPatchWorkItem(w.id, { status: e.target.value })}
-                        className="bg-transparent text-xs font-semibold"
-                      >
-                        {['BACKLOG', 'TODO', 'IN_PROGRESS', 'IN_REVIEW', 'QA_TESTING', 'BLOCKED', 'DONE'].map((s) => (
-                          <option key={s} value={s}>{s}</option>
-                        ))}
-                      </select>
-                    </div>
-                  </td>
-                  <td className="py-2.5 px-4">
-                    <PriorityBars priority={w.priority} />
-                  </td>
-                  <td className="py-2.5 px-4 text-slate-700">{w.assignee?.legalName || 'Unassigned'}</td>
-                  <td className="py-2.5 px-4 text-slate-500">{w.dueDate || '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {/* Methodology-Specific Workspace Views */}
+      {(tab === 'primary' || tab === 'secondary' || tab === 'tertiary') && (
+        <ProjectMethodologyWorkspace
+          project={project}
+          workItems={projItems}
+          milestones={milestones}
+          sprints={sprints}
+          releases={releases}
+          depEdges={depEdges}
+          subView={tab}
+          onSelectWorkItem={onSelectWorkItem}
+          onPatchWorkItem={onPatchWorkItem}
+          onOpenNewIssue={(defaults) => onOpenNewIssue?.(project.id, defaults)}
+          onRefresh={onRefresh}
+        />
       )}
 
       {tab === 'finance' && (
@@ -240,7 +368,9 @@ export default function ProjectHubView({
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
               <div className="text-[11px] font-bold uppercase text-slate-500">Approved Budget</div>
-              <div className="mt-1 text-xl font-black text-slate-900">{fmtNgn(projFinance?.budgetNgn || 0)}</div>
+              <div className="mt-1 text-xl font-black text-slate-900">
+                {fmtNgn(projFinance?.budgetNgn || project.approvedBudgetNgn || project.proposedBudgetNgn || 0)}
+              </div>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
               <div className="text-[11px] font-bold uppercase text-slate-500">Committed Requests</div>
@@ -354,7 +484,7 @@ export default function ProjectHubView({
             </select>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            {milestones.filter((m) => m.projectId === project.id).map((m) => (
+            {projMilestones.map((m) => (
               <div key={m.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
                 <div className="font-bold text-slate-900">{m.title}</div>
                 <div className="text-slate-500 mt-0.5">Weight: {m.weightPercent}% · {m.status}</div>
@@ -456,4 +586,3 @@ export default function ProjectHubView({
     </div>
   );
 }
-

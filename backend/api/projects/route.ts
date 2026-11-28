@@ -671,6 +671,35 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: true, milestone });
     }
 
+    if (action === 'UPDATE_SPRINT_STATUS') {
+      const sprintId = String(body.sprintId || '');
+      const status = String(body.status || '').toUpperCase();
+      if (!sprintId || !['PLANNED', 'ACTIVE', 'COMPLETED'].includes(status)) {
+        return NextResponse.json({ error: 'Valid sprintId and status (PLANNED, ACTIVE, COMPLETED) are required.' }, { status: 400 });
+      }
+      const sprint = await prisma.projectSprint.update({
+        where: { id: sprintId },
+        data: { status },
+      });
+      return NextResponse.json({ success: true, sprint });
+    }
+
+    if (action === 'UPDATE_MILESTONE_STATUS') {
+      const milestoneId = String(body.milestoneId || '');
+      const status = String(body.status || '').toUpperCase();
+      if (!milestoneId || !['NOT_STARTED', 'IN_PROGRESS', 'IN_REVIEW', 'COMPLETED', 'DELAYED'].includes(status)) {
+        return NextResponse.json({ error: 'Valid milestoneId and status are required.' }, { status: 400 });
+      }
+      const milestone = await prisma.projectMilestone.update({
+        where: { id: milestoneId },
+        data: {
+          status,
+          completedAt: status === 'COMPLETED' ? new Date() : null,
+        },
+      });
+      return NextResponse.json({ success: true, milestone });
+    }
+
     return NextResponse.json({ error: 'Unsupported project action.' }, { status: 400 });
   } catch (error) {
     console.error('POST /api/projects error:', error);
@@ -695,6 +724,7 @@ export async function PATCH(req: Request) {
       where: { id },
       data: {
         title: body.title !== undefined ? String(body.title).trim() : existing.title,
+        methodology: body.methodology !== undefined ? String(body.methodology).toUpperCase() : existing.methodology,
         status: body.status !== undefined ? String(body.status) : existing.status,
         healthStatus: body.healthStatus !== undefined ? String(body.healthStatus) : existing.healthStatus,
         healthUpdateAt: body.healthStatus !== undefined ? new Date() : existing.healthUpdateAt,
