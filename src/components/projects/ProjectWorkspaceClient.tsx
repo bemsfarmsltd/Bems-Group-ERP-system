@@ -103,10 +103,7 @@ const NAV_GROUPS: { label: string; items: NavItemDef[] }[] = [
     items: [
       { id: 'inbox', label: 'Intake & Triage', subtitle: 'Incoming requests & triage queue', icon: '✉' },
       { id: 'project_chat', label: 'Project Chat (Teams)', subtitle: 'Department & group chats, threads & pins', icon: '💬' },
-      { id: 'backlog', label: 'Backlog & Blueprints', subtitle: 'Planned work & issue blueprints', icon: '◫' },
-      { id: 'sprints', label: 'Sprints & Cycles', subtitle: 'Cycle cockpit, capacity & velocity', icon: '↻' },
-      { id: 'issues', label: 'Issues, Board & Table', subtitle: 'Custom columns, WIP limits & custom fields', icon: '☷' },
-      { id: 'roadmaps', label: 'Timeline & Roadmap', subtitle: 'Interactive Gantt, milestones & health', icon: '▬' },
+      { id: 'issues', label: 'All-Projects Master View', subtitle: 'Cross-project Board, Sprints, Roadmap & Backlog', icon: '☷' },
     ],
   },
   {
@@ -198,7 +195,10 @@ export default function ProjectWorkspaceClient() {
       if (typeof window === 'undefined') return;
       setSelectedProjectDossier(null);
       const tabParam = new URLSearchParams(window.location.search).get('tab') as ProjectSectionId | null;
-      const valid = tabParam && ALL_NAV_ITEMS.some((i) => i.id === tabParam);
+      const valid =
+        tabParam &&
+        (ALL_NAV_ITEMS.some((i) => i.id === tabParam) ||
+          ['backlog', 'sprints', 'roadmaps'].includes(tabParam));
       setActiveSectionState(valid ? tabParam : 'overview');
     };
     syncFromUrl();
@@ -762,7 +762,9 @@ export default function ProjectWorkspaceClient() {
               <div className="nav-group" key={group.label}>
                 <p>{group.label}</p>
                 {items.map((item) => {
-                  const isActive = activeSection === item.id;
+                  const isActive =
+                    activeSection === item.id ||
+                    (item.id === 'issues' && ['backlog', 'sprints', 'roadmaps'].includes(activeSection));
                   return (
                     <button
                       key={item.id}
@@ -1115,6 +1117,40 @@ export default function ProjectWorkspaceClient() {
               <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-orange-200 bg-orange-50 px-3 py-1 text-xs font-semibold text-orange-700">
                 <RefreshCw className="h-3 w-3 animate-spin" />
                 <span>Syncing live workspace data...</span>
+              </div>
+            )}
+
+            {!selectedProjectDossier && ['issues', 'sprints', 'roadmaps', 'backlog'].includes(activeSection) && (
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 shadow-2xs">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Cross-Project Rollup:
+                </span>
+                <div className="flex flex-wrap items-center gap-1">
+                  {(
+                    [
+                      ['issues', 'Board & Issues'],
+                      ['sprints', 'Sprints & Cycles'],
+                      ['roadmaps', 'Timeline & Roadmap'],
+                      ['backlog', 'Backlog & Blueprints'],
+                    ] as const
+                  ).map(([secId, label]) => {
+                    const active = activeSection === secId;
+                    return (
+                      <button
+                        key={secId}
+                        type="button"
+                        onClick={() => setActiveSection(secId)}
+                        className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                          active
+                            ? 'bg-slate-900 text-white shadow-2xs'
+                            : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
 
