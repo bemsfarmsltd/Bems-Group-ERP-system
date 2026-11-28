@@ -118,10 +118,58 @@ export default function ProjectHubView({
     [allProjects, project.id]
   );
 
-  const parentProject = useMemo(
-    () => (project.parentProjectId ? allProjects.find((p) => p.id === project.parentProjectId) || null : null),
-    [allProjects, project.parentProjectId]
-  );
+  // Build full ancestor breadcrumb trail (supports up to 100 nested levels)
+  const ancestorChain = useMemo(() => {
+    const chain: any[] = [];
+    const seen = new Set<string>([project.id]);
+    let currParentId = project.parentProjectId;
+    while (currParentId && chain.length < 100) {
+      if (seen.has(currParentId)) break;
+      const found = allProjects.find((p) => p.id === currParentId);
+      if (!found) break;
+      seen.add(found.id);
+      chain.unshift(found);
+      currParentId = found.parentProjectId;
+    }
+    return chain;
+  }, [allProjects, project.id, project.parentProjectId]);
+
+  const currentDepth = ancestorChain.length; // 0 = Main Project, 1 = Sub-Project, 2 = Sub-Sub-Project...
+  const [showTreePanel, setShowTreePanel] = useState(false);
+
+  const renderTreeBranch = (parentId: string, level = 1): React.ReactNode => {
+    if (level > 100) return null;
+    const kids = allProjects.filter((p) => p.parentProjectId === parentId);
+    if (kids.length === 0) return null;
+    return (
+      <div className="space-y-1 pl-4 border-l border-slate-200 ml-2 mt-1">
+        {kids.map((kid) => {
+          const grandKidsCount = allProjects.filter((p) => p.parentProjectId === kid.id).length;
+          return (
+            <div key={kid.id}>
+              <button
+                type="button"
+                onClick={() => onOpenProjectHub?.(kid)}
+                className="w-full text-left flex items-center justify-between gap-2 rounded-lg border border-transparent hover:border-orange-200 hover:bg-orange-50/40 px-2.5 py-1.5 text-xs transition"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <span className="font-mono text-[10px] font-bold text-orange-700 shrink-0">{kid.projectCode}</span>
+                  <span className="font-bold text-slate-800 truncate">{kid.title}</span>
+                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-500">
+                    L{currentDepth + level + 1} · {kid.methodology}
+                  </span>
+                </span>
+                {grandKidsCount > 0 && (
+                  <span className="text-[10px] font-semibold text-slate-400 shrink-0">{grandKidsCount} sub</span>
+                )}
+              </button>
+              {grandKidsCount > 0 && renderTreeBranch(kid.id, level + 1)}
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
 
   const projFinance = useMemo(
     () => (ecosystem?.projectFinance || []).find((f: any) => f.projectId === project.id),
@@ -276,17 +324,10 @@ export default function ProjectHubView({
                 <span className="font-mono font-bold text-orange-700">{project.projectCode}</span>
                 <span className="text-slate-300">·</span>
                 <span className="font-semibold text-slate-600">{project.organization?.legalName}</span>
-                {parentProject && onOpenProjectHub && (
-                  <>
-                    <span className="text-slate-300">·</span>
-                    <button
-                      type="button"
-                      onClick={() => onOpenProjectHub(parentProject)}
-                      className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-700 hover:border-orange-300 hover:text-orange-700"
-                    >
-                      <FolderTree className="h-3 w-3" /> Sub-Project of {parentProject.title}
-                    </button>
-                  </>
+                {ancestorChain.length > 0 && (
+                  <span className="rounded-full bg-orange-50 border border-orange-200 px-2 py-0.5 text-[10px] font-extrabold text-orange-700">
+                    Level {currentDepth + 1} Sub-Project
+                  </span>
                 )}
                 <select
                   value={methodKey}
@@ -356,43 +397,91 @@ export default function ProjectHubView({
           </div>
         </div>
 
-        {/* Sub-Projects Quick-Jump & Creation Strip (Main Projects support up to 100 Sub-Projects) */}
-        {!project.parentProjectId && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+        {/* Ancestor Breadcrumb Trail (for nested Sub-Projects up to 100 levels) */}
+        {ancestorChain.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 text-xs bg-slate-50/70 rounded-xl border border-slate-200 px-3 py-2">
+            <FolderTree className="h-3.5 w-3.5 text-orange-600 shrink-0" />
+            {ancestorChain.map((anc) => (
+              <React.Fragment key={anc.id}>
+                <button
+                  type="button"
+                  onClick={() => onOpenProjectHub?.(anc)}
+                  className="font-bold text-slate-600 hover:text-orange-700 hover:underline"
+                >
+                  {anc.title}
+                </button>
+                <span className="text-slate-400">›</span>
+              </React.Fragment>
+            ))}
+            <span className="font-black text-slate-900">{project.title}</span>
+          </div>
+        )}
+
+        {/* Recursive Sub-Projects Tree & Creation Strip (supports up to 100 nested levels & 100 children per node) */}
+        <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wide text-slate-500">
                 <FolderTree className="h-3.5 w-3.5 text-orange-600" /> Sub-Projects ({subProjects.length}/100):
               </span>
               {subProjects.length === 0 ? (
-                <span className="text-xs text-slate-400">No sub-projects yet (e.g. Staff App, GMD App)</span>
+                <span className="text-xs text-slate-400">No child sub-projects at this level yet</span>
               ) : (
-                subProjects.map((sp) => (
-                  <button
-                    key={sp.id}
-                    type="button"
-                    onClick={() => onOpenProjectHub?.(sp)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-slate-800 hover:border-orange-300 hover:text-orange-700"
-                  >
-                    <span className="font-mono text-[10px] text-orange-700">{sp.projectCode}</span>
-                    <span>{sp.title}</span>
-                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-500">
-                      {sp.methodology}
-                    </span>
-                  </button>
-                ))
+                subProjects.map((sp) => {
+                  const nestedCount = allProjects.filter((p) => p.parentProjectId === sp.id).length;
+                  return (
+                    <button
+                      key={sp.id}
+                      type="button"
+                      onClick={() => onOpenProjectHub?.(sp)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-slate-800 hover:border-orange-300 hover:text-orange-700"
+                    >
+                      <span className="font-mono text-[10px] text-orange-700">{sp.projectCode}</span>
+                      <span>{sp.title}</span>
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-500">
+                        {sp.methodology}
+                      </span>
+                      {nestedCount > 0 && (
+                        <span className="rounded-full bg-orange-50 px-1.5 py-0.5 text-[9px] font-extrabold text-orange-700">
+                          +{nestedCount}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })
               )}
             </div>
-            {subProjects.length < 100 && (
-              <button
-                type="button"
-                onClick={() => setShowSubProjectModal(true)}
-                className="inline-flex items-center gap-1 rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1 text-xs font-bold text-orange-700 hover:bg-orange-100"
-              >
-                <Plus className="h-3.5 w-3.5" /> Add Sub-Project
-              </button>
-            )}
+            <div className="flex items-center gap-1.5">
+              {subProjects.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowTreePanel((v) => !v)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                >
+                  <FolderTree className="h-3.5 w-3.5 text-slate-500" /> {showTreePanel ? 'Hide Tree' : 'View Tree'}
+                </button>
+              )}
+              {currentDepth < 99 && subProjects.length < 100 && (
+                <button
+                  type="button"
+                  onClick={() => setShowSubProjectModal(true)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1 text-xs font-bold text-orange-700 hover:bg-orange-100"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add Sub-Project
+                </button>
+              )}
+            </div>
           </div>
-        )}
+
+          {showTreePanel && subProjects.length > 0 && (
+            <div className="rounded-xl border border-slate-200 bg-white p-3">
+              <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mb-1">
+                Project Hierarchy Tree · {project.title}
+              </div>
+              {renderTreeBranch(project.id, 1)}
+            </div>
+          )}
+        </div>
 
         {/* Adaptive Methodology + Enterprise Sub-Navigation Tabs */}
         <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-3">
