@@ -304,6 +304,19 @@ export async function POST(req: Request) {
       const project = await prisma.project.findUnique({ where: { id: projectId } });
       if (!project) return NextResponse.json({ error: 'Project not found.' }, { status: 404 });
 
+      const requestedByIdRaw = body.requestedById ? String(body.requestedById).trim() : '';
+      let finalRequestedById = actor.id;
+      if (requestedByIdRaw) {
+        const staffExists = await prisma.employee.findUnique({
+          where: { id: requestedByIdRaw },
+          select: { id: true },
+        });
+        if (!staffExists) {
+          return NextResponse.json({ error: 'Selected requesting staff member not found.' }, { status: 400 });
+        }
+        finalRequestedById = staffExists.id;
+      }
+
       const count = await prisma.expenditureRequest.count();
       const requestNumber = `REQ-${new Date().getFullYear()}-${String(count + 1001).padStart(4, '0')}`;
 
@@ -312,7 +325,7 @@ export async function POST(req: Request) {
           requestNumber,
           groupId: project.organizationId,
           subsidiaryId: project.organizationId,
-          requestedById: actor.id,
+          requestedById: finalRequestedById,
           projectId: project.id,
           workItemId: body.workItemId ? String(body.workItemId) : null,
           requestType: String(body.requestType || 'ORDINARY'),

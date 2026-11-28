@@ -85,6 +85,7 @@ export default function ProjectHubView({
   const [creatingSub, setCreatingSub] = useState(false);
   const [fundForm, setFundForm] = useState({
     title: '',
+    requestedById: '',
     amountNgn: '',
     category: 'OPERATIONS',
     justification: '',
@@ -246,7 +247,7 @@ export default function ProjectHubView({
       });
       if (res.ok) {
         setShowFundModal(false);
-        setFundForm({ title: '', amountNgn: '', category: 'OPERATIONS', justification: '', deliverable: '' });
+        setFundForm({ title: '', requestedById: '', amountNgn: '', category: 'OPERATIONS', justification: '', deliverable: '' });
         await onRefresh();
       }
     } finally {
@@ -847,6 +848,21 @@ export default function ProjectHubView({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 p-4">
           <form onSubmit={raiseFundRequest} className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-5 shadow-xl space-y-3">
             <h4 className="text-sm font-bold text-slate-900">Raise Project Fund Request ({project.projectCode})</h4>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">Requesting Staff / Fund Recipient</label>
+              <select
+                value={fundForm.requestedById}
+                onChange={(e) => setFundForm((p) => ({ ...p, requestedById: e.target.value }))}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-800"
+              >
+                <option value="">Myself (Current Signed-In User)</option>
+                {staffOptions.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.legalName}{s.jobTitle ? ` (${s.jobTitle})` : ''}{s.employeeNumber ? ` · ${s.employeeNumber}` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
             <input
               required
               value={fundForm.title}
