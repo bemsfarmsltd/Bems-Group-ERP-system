@@ -1083,6 +1083,10 @@ export default function ProjectWorkspaceClient() {
                   milestones={milestones}
                   sprints={sprints}
                   releases={releases}
+                  staffOptions={staffOptions}
+                  timeEntries={data?.timeEntries || []}
+                  savedViews={data?.savedViews || []}
+                  automationRules={data?.automationRules || []}
                   ecosystem={ecosystemData}
                   onClose={() => setSelectedProjectDossier(null)}
                   onOpenProjectHub={(proj) => setSelectedProjectDossier(proj)}

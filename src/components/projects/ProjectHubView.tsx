@@ -22,6 +22,10 @@ interface ProjectHubViewProps {
   milestones: any[];
   sprints?: any[];
   releases?: any[];
+  staffOptions?: any[];
+  timeEntries?: any[];
+  savedViews?: any[];
+  automationRules?: any[];
   ecosystem: any;
   onClose: () => void;
   onOpenProjectHub?: (project: any) => void;
@@ -50,6 +54,10 @@ export default function ProjectHubView({
   milestones,
   sprints = [],
   releases = [],
+  staffOptions = [],
+  timeEntries = [],
+  savedViews = [],
+  automationRules = [],
   ecosystem,
   onClose,
   onOpenProjectHub,
@@ -354,6 +362,11 @@ export default function ProjectHubView({
           milestones={milestones}
           sprints={sprints}
           releases={releases}
+          staffOptions={staffOptions}
+          timeEntries={timeEntries}
+          savedViews={savedViews}
+          automationRules={automationRules}
+          projFinance={projFinance}
           depEdges={depEdges}
           subView={tab}
           onSelectWorkItem={onSelectWorkItem}

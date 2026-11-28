@@ -99,6 +99,9 @@ export async function GET(req: Request) {
           expenditureRequests: {
             select: { id: true, requestNumber: true, title: true, amountMinor: true, approvalStatus: true },
           },
+          workflow: {
+            select: { id: true, name: true, statusesJson: true, transitionsJson: true },
+          },
           _count: {
             select: { workItems: true, milestones: true, risks: true, approvals: true },
           },
@@ -698,6 +701,202 @@ export async function POST(req: Request) {
         },
       });
       return NextResponse.json({ success: true, milestone });
+    }
+
+    if (action === 'UPDATE_SPRINT') {
+      const sprintId = String(body.sprintId || '');
+      if (!sprintId) return NextResponse.json({ error: 'sprintId is required.' }, { status: 400 });
+      const sprint = await prisma.projectSprint.update({
+        where: { id: sprintId },
+        data: {
+          ...(body.name ? { name: String(body.name).trim() } : {}),
+          ...(body.goal !== undefined ? { goal: body.goal ? String(body.goal).trim() : null } : {}),
+          ...(body.startDate ? { startDate: String(body.startDate) } : {}),
+          ...(body.endDate ? { endDate: String(body.endDate) } : {}),
+          ...(body.capacityPoints !== undefined ? { capacityPoints: Math.max(1, Number(body.capacityPoints || 40)) } : {}),
+        },
+      });
+      return NextResponse.json({ success: true, sprint });
+    }
+
+    if (action === 'COMPLETE_SPRINT_WITH_ROLLOVER') {
+      const sprintId = String(body.sprintId || '');
+      const targetSprintId = body.targetSprintId ? String(body.targetSprintId) : null;
+      if (!sprintId) return NextResponse.json({ error: 'sprintId is required.' }, { status: 400 });
+      await prisma.projectSprint.update({ where: { id: sprintId }, data: { status: 'COMPLETED' } });
+      const rolled = await prisma.projectWorkItem.updateMany({
+        where: { sprintId, status: { notIn: ['DONE', 'ACCEPTED', 'ARCHIVED'] } },
+        data: {
+          sprintId: targetSprintId,
+          ...(targetSprintId ? {} : { status: 'BACKLOG' }),
+        },
+      });
+      return NextResponse.json({ success: true, rolledOverCount: rolled.count });
+    }
+
+    if (action === 'SAVE_PROJECT_WORKFLOW') {
+      const projectId = String(body.projectId || '');
+      const columns = Array.isArray(body.columns) ? body.columns : [];
+      if (!projectId || columns.length === 0) {
+        return NextResponse.json({ error: 'projectId and at least one workflow column are required.' }, { status: 400 });
+      }
+      const proj = await prisma.project.findUnique({ where: { id: projectId }, select: { id: true, organizationId: true, workflowId: true, title: true } });
+      if (!proj) return NextResponse.json({ error: 'Project not found.' }, { status: 404 });
+      const statusesJson = JSON.stringify(columns);
+      let workflow;
+      if (proj.workflowId) {
+        workflow = await prisma.projectWorkflow.update({
+          where: { id: proj.workflowId },
+          data: { statusesJson, version: { increment: 1 } },
+        });
+      } else {
+        workflow = await prisma.projectWorkflow.create({
+          data: {
+            organizationId: proj.organizationId,
+            name: `${proj.title} Workflow`,
+            statusesJson,
+            transitionsJson: '{}',
+          },
+        });
+        await prisma.project.update({ where: { id: proj.id }, data: { workflowId: workflow.id } });
+      }
+      return NextResponse.json({ success: true, workflow });
+    }
+
+    if (action === 'CREATE_RELEASE') {
+      const projectId = String(body.projectId || '');
+      const versionTag = String(body.versionTag || '').trim();
+      const title = String(body.title || versionTag).trim();
+      if (!projectId || !versionTag) {
+        return NextResponse.json({ error: 'projectId and versionTag are required.' }, { status: 400 });
+      }
+      const release = await prisma.projectRelease.create({
+        data: {
+          projectId,
+          versionTag,
+          title,
+          environment: String(body.environment || 'PRODUCTION'),
+          plannedDate: body.plannedDate ? String(body.plannedDate) : null,
+          releaseNotes: body.releaseNotes ? String(body.releaseNotes) : null,
+          status: 'PLANNED',
+          ownerId: actor.id,
+        },
+      });
+      return NextResponse.json({ success: true, release });
+    }
+
+    if (action === 'UPDATE_RELEASE_STATUS') {
+      const releaseId = String(body.releaseId || '');
+      const status = String(body.status || '').toUpperCase();
+      if (!releaseId || !status) return NextResponse.json({ error: 'releaseId and status are required.' }, { status: 400 });
+      const release = await prisma.projectRelease.update({
+        where: { id: releaseId },
+        data: {
+          status,
+          deployedAt: status === 'DEPLOYED' ? new Date() : undefined,
+        },
+      });
+      return NextResponse.json({ success: true, release });
+    }
+
+    if (action === 'SAVE_VIEW') {
+      const name = String(body.name || '').trim();
+      const organizationId = String(body.organizationId || defaultOrgId);
+      if (!name || !organizationId) return NextResponse.json({ error: 'View name is required.' }, { status: 400 });
+      const view = await prisma.projectSavedView.create({
+        data: {
+          organizationId,
+          ownerId: actor.id,
+          name,
+          description: body.description ? String(body.description) : null,
+          visibility: String(body.visibility || 'WORKSPACE'),
+          filtersJson: typeof body.filtersJson === 'string' ? body.filtersJson : JSON.stringify(body.filters || {}),
+          displayJson: typeof body.displayJson === 'string' ? body.displayJson : JSON.stringify(body.display || {}),
+        },
+      });
+      return NextResponse.json({ success: true, view });
+    }
+
+    if (action === 'DELETE_VIEW') {
+      const viewId = String(body.viewId || '');
+      if (!viewId) return NextResponse.json({ error: 'viewId is required.' }, { status: 400 });
+      await prisma.projectSavedView.delete({ where: { id: viewId } });
+      return NextResponse.json({ success: true });
+    }
+
+    if (action === 'CREATE_AUTOMATION_RULE') {
+      const name = String(body.name || '').trim();
+      const organizationId = String(body.organizationId || defaultOrgId);
+      if (!name || !organizationId) return NextResponse.json({ error: 'Rule name is required.' }, { status: 400 });
+      const rule = await prisma.projectAutomationRule.create({
+        data: {
+          organizationId,
+          projectId: body.projectId ? String(body.projectId) : null,
+          name,
+          triggerType: String(body.triggerType || 'STATUS_CHANGED'),
+          conditionsJson: typeof body.conditionsJson === 'string' ? body.conditionsJson : JSON.stringify(body.conditions || {}),
+          actionType: String(body.actionType || 'NOTIFY_LEAD'),
+          actionConfigJson: typeof body.actionConfigJson === 'string' ? body.actionConfigJson : JSON.stringify(body.actionConfig || {}),
+          isActive: true,
+        },
+      });
+      return NextResponse.json({ success: true, rule });
+    }
+
+    if (action === 'TOGGLE_AUTOMATION_RULE') {
+      const ruleId = String(body.ruleId || '');
+      if (!ruleId) return NextResponse.json({ error: 'ruleId is required.' }, { status: 400 });
+      const rule = await prisma.projectAutomationRule.update({
+        where: { id: ruleId },
+        data: { isActive: Boolean(body.isActive) },
+      });
+      return NextResponse.json({ success: true, rule });
+    }
+
+    if (action === 'DELETE_AUTOMATION_RULE') {
+      const ruleId = String(body.ruleId || '');
+      if (!ruleId) return NextResponse.json({ error: 'ruleId is required.' }, { status: 400 });
+      await prisma.projectAutomationRule.delete({ where: { id: ruleId } });
+      return NextResponse.json({ success: true });
+    }
+
+    if (action === 'BULK_UPDATE_WORK_ITEMS') {
+      const ids = Array.isArray(body.ids) ? body.ids.map(String).filter(Boolean) : [];
+      const patch = body.patch || {};
+      if (ids.length === 0) return NextResponse.json({ error: 'No work items selected.' }, { status: 400 });
+      const data: Record<string, any> = {};
+      if (patch.status) {
+        data.status = String(patch.status);
+        data.completedAt = patch.status === 'DONE' ? new Date() : null;
+      }
+      if (patch.priority) data.priority = String(patch.priority);
+      if (patch.assigneeId !== undefined) data.assigneeId = patch.assigneeId ? String(patch.assigneeId) : null;
+      if (patch.sprintId !== undefined) data.sprintId = patch.sprintId ? String(patch.sprintId) : null;
+      if (patch.milestoneId !== undefined) data.milestoneId = patch.milestoneId ? String(patch.milestoneId) : null;
+      const result = await prisma.projectWorkItem.updateMany({ where: { id: { in: ids } }, data });
+      return NextResponse.json({ success: true, count: result.count });
+    }
+
+    if (action === 'ADD_DEPENDENCY') {
+      const sourceItemId = String(body.sourceItemId || '');
+      const targetItemId = String(body.targetItemId || '');
+      const dependencyType = String(body.dependencyType || 'BLOCKS').toUpperCase();
+      if (!sourceItemId || !targetItemId || sourceItemId === targetItemId) {
+        return NextResponse.json({ error: 'Two distinct work items are required.' }, { status: 400 });
+      }
+      const dep = await prisma.projectDependency.upsert({
+        where: { sourceItemId_targetItemId_dependencyType: { sourceItemId, targetItemId, dependencyType } },
+        create: { sourceItemId, targetItemId, dependencyType },
+        update: {},
+      });
+      return NextResponse.json({ success: true, dependency: dep });
+    }
+
+    if (action === 'REMOVE_DEPENDENCY') {
+      const dependencyId = String(body.dependencyId || '');
+      if (!dependencyId) return NextResponse.json({ error: 'dependencyId is required.' }, { status: 400 });
+      await prisma.projectDependency.delete({ where: { id: dependencyId } });
+      return NextResponse.json({ success: true });
     }
 
     return NextResponse.json({ error: 'Unsupported project action.' }, { status: 400 });
