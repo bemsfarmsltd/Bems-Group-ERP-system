@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import KioskAccessControlPanel from '@/components/attendance/KioskAccessControlPanel';
@@ -99,7 +99,35 @@ export default function AttendanceDeskPage() {
   const isEmbedded = typeof window !== 'undefined' && window.location.pathname.startsWith('/hr');
   const [authStatus, setAuthStatus] = useState<'checking' | 'authorized' | 'unauthorized'>(isEmbedded ? 'authorized' : 'checking');
   const [authenticatedUser, setAuthenticatedUser] = useState<any>(null);
-  const [activeTab, setActiveTab] = useState<'daily' | 'calendar' | 'live' | 'roster' | 'kiosks' | 'policy' | 'payroll'>('daily');
+  const [activeTab, setActiveTabState] = useState<'daily' | 'calendar' | 'live' | 'roster' | 'kiosks' | 'policy' | 'payroll'>('daily');
+
+  const setActiveTab = useCallback((next: 'daily' | 'calendar' | 'live' | 'roster' | 'kiosks' | 'policy' | 'payroll') => {
+    setActiveTabState(next);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      const paramKey = window.location.pathname.startsWith('/hr') ? 'subtab' : 'tab';
+      if (next === 'daily') {
+        url.searchParams.delete(paramKey);
+      } else {
+        url.searchParams.set(paramKey, next);
+      }
+      window.history.pushState(null, '', url.toString());
+    }
+  }, []);
+
+  useEffect(() => {
+    const syncFromUrl = () => {
+      if (typeof window === 'undefined') return;
+      const params = new URLSearchParams(window.location.search);
+      const paramKey = window.location.pathname.startsWith('/hr') ? 'subtab' : 'tab';
+      const val = params.get(paramKey);
+      const validTabs = ['daily', 'calendar', 'live', 'roster', 'face', 'kiosks', 'policy', 'payroll'];
+      setActiveTabState((val && validTabs.includes(val) ? val : 'daily') as any);
+    };
+    syncFromUrl();
+    window.addEventListener('popstate', syncFromUrl);
+    return () => window.removeEventListener('popstate', syncFromUrl);
+  }, []);
   const [showAdvancedStationCoords, setShowAdvancedStationCoords] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSaving, setIsSaving] = useState<boolean>(false);

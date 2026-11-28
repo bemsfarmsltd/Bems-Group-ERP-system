@@ -158,7 +158,35 @@ function formatNaira(amount: number) {
 }
 
 export default function ProjectWorkspaceClient() {
-  const [activeSection, setActiveSection] = useState<ProjectSectionId>('overview');
+  const [activeSection, setActiveSectionState] = useState<ProjectSectionId>('overview');
+
+  const setActiveSection = useCallback((next: ProjectSectionId | ((prev: ProjectSectionId) => ProjectSectionId)) => {
+    setActiveSectionState((prev) => {
+      const resolved = typeof next === 'function' ? next(prev) : next;
+      if (typeof window !== 'undefined') {
+        const url = new URL(window.location.href);
+        if (resolved === 'overview') {
+          url.searchParams.delete('tab');
+        } else {
+          url.searchParams.set('tab', resolved);
+        }
+        window.history.pushState(null, '', url.toString());
+      }
+      return resolved;
+    });
+  }, []);
+
+  useEffect(() => {
+    const syncFromUrl = () => {
+      if (typeof window === 'undefined') return;
+      const tabParam = new URLSearchParams(window.location.search).get('tab') as ProjectSectionId | null;
+      const valid = tabParam && ALL_NAV_ITEMS.some((i) => i.id === tabParam);
+      setActiveSectionState(valid ? tabParam : 'overview');
+    };
+    syncFromUrl();
+    window.addEventListener('popstate', syncFromUrl);
+    return () => window.removeEventListener('popstate', syncFromUrl);
+  }, []);
   const [selectedSubsidiaryId, setSelectedSubsidiaryId] = useState<string>('');
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(true);

@@ -1779,7 +1779,28 @@ function ExecutiveBriefingModule({business,setNotice,onNavigate}:{business:Busin
 }
 
 function RequestChannelsModule({business,setNotice,onNavigate}:{business:Business;setNotice:(x:string)=>void;onNavigate:(p:string)=>void}) {
-  const [activeTab, setActiveTab] = useState<'REQUESTS' | 'HELPDESK'>('REQUESTS');
+  const [activeTab, setActiveTabState] = useState<'REQUESTS' | 'HELPDESK'>('REQUESTS');
+
+  const setActiveTab = (next: 'REQUESTS' | 'HELPDESK') => {
+    setActiveTabState(next);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      if (next === 'REQUESTS') url.searchParams.delete('tab');
+      else url.searchParams.set('tab', next);
+      window.history.pushState(null, '', url.toString());
+    }
+  };
+
+  useEffect(() => {
+    const syncFromUrl = () => {
+      if (typeof window === 'undefined') return;
+      const t = new URLSearchParams(window.location.search).get('tab');
+      setActiveTabState(t === 'HELPDESK' ? 'HELPDESK' : 'REQUESTS');
+    };
+    syncFromUrl();
+    window.addEventListener('popstate', syncFromUrl);
+    return () => window.removeEventListener('popstate', syncFromUrl);
+  }, []);
   const [requests, setRequests] = useState<GmdRequest[]>([]);
   const [selectedChat, setSelectedChat] = useState<GmdRequest|null>(null);
   const [loadState, setLoadState] = useState<'loading'|'ready'|'error'>('loading');
