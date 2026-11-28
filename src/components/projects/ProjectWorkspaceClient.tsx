@@ -1243,7 +1243,18 @@ export default function ProjectWorkspaceClient() {
                   onOpenProjectHub={(proj) => setSelectedProjectDossier(proj)}
                   onPatchProject={patchProject}
                   onOpenNewProject={(parentId) => {
-                    setProjectForm((p) => ({ ...p, parentProjectId: parentId || '' }));
+                    const parent = parentId ? projects.find((pr) => pr.id === parentId) : null;
+                    setProjectForm((p) => ({
+                      ...p,
+                      title: '',
+                      description: '',
+                      githubRepoUrl: '',
+                      githubBranch: parent?.githubBranch || 'main',
+                      parentProjectId: parentId || '',
+                      organizationId: parent?.organizationId || p.organizationId,
+                      portfolioId: parent?.portfolioId || (parentId ? '' : p.portfolioId),
+                      teamLeadId: '',
+                    }));
                     setShowCreateProjectModal(true);
                   }}
                   onSeedStarter={seedStarterWorkspace}
@@ -1608,12 +1619,32 @@ export default function ProjectWorkspaceClient() {
           </div>
         </section>
 
-        {/* Create Project Modal */}
-        {showCreateProjectModal && (
+        {/* Create Project / Sub-Project Modal */}
+        {showCreateProjectModal && (() => {
+          const isSubProject = Boolean(projectForm.parentProjectId);
+          const parentProj = isSubProject ? projects.find((pr) => pr.id === projectForm.parentProjectId) || null : null;
+          const siblingRepos = isSubProject
+            ? projects.filter((pr) => pr.parentProjectId === projectForm.parentProjectId && pr.githubRepoUrl)
+            : [];
+          return (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
             <div className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-6 shadow-xl max-h-[90vh] overflow-y-auto">
               <div className="flex items-center justify-between mb-4">
-                <h3 className="text-lg font-bold text-slate-900">Create Project (Template-Driven)</h3>
+                <div>
+                  {isSubProject && parentProj && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-orange-50 border border-orange-200 px-2.5 py-0.5 text-[10px] font-bold text-orange-700 mb-1">
+                      Attached to {parentProj.projectCode} · {parentProj.title}
+                    </span>
+                  )}
+                  <h3 className="text-lg font-bold text-slate-900">
+                    {isSubProject ? 'Create Sub-Project' : 'Create Project (Template-Driven)'}
+                  </h3>
+                  {isSubProject && (
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Inherits Portfolio &amp; Owning Subsidiary automatically from the parent project.
+                    </p>
+                  )}
+                </div>
                 <button onClick={() => setShowCreateProjectModal(false)}><X className="h-5 w-5 text-slate-400" /></button>
               </div>
               <form
@@ -1621,63 +1652,80 @@ export default function ProjectWorkspaceClient() {
                   e.preventDefault();
                   const payload = {
                     ...projectForm,
-                    organizationId:
-                      activeSub && !activeSub.isHoldingCompany ? activeSub.id : projectForm.organizationId,
+                    organizationId: isSubProject && parentProj
+                      ? parentProj.organizationId
+                      : activeSub && !activeSub.isHoldingCompany
+                      ? activeSub.id
+                      : projectForm.organizationId,
+                    portfolioId: isSubProject && parentProj ? parentProj.portfolioId || '' : projectForm.portfolioId,
                   };
-                  const ok = await postAction('/api/projects', { action: 'CREATE_PROJECT', ...payload }, 'Project created!');
-                  if (ok) setShowCreateProjectModal(false);
+                  const ok = await postAction(
+                    '/api/projects',
+                    { action: 'CREATE_PROJECT', ...payload },
+                    isSubProject ? 'Sub-project created!' : 'Project created!'
+                  );
+                  if (ok) {
+                    setShowCreateProjectModal(false);
+                    setProjectForm((p) => ({ ...p, title: '', description: '', parentProjectId: '', githubRepoUrl: '' }));
+                  }
                 }}
                 className="space-y-4"
               >
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className={`grid grid-cols-1 ${isSubProject ? '' : 'sm:grid-cols-2'} gap-3`}>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Project Name</label>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {isSubProject ? 'Sub-Project Name' : 'Project Name'}
+                    </label>
                     <input
                       required
                       value={projectForm.title}
                       onChange={(e) => setProjectForm((p) => ({ ...p, title: e.target.value }))}
                       className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                      placeholder="e.g. Bems ERP or Staff App"
+                      placeholder={isSubProject ? 'e.g. Staff Mobile App or GMD App' : 'e.g. Bems ERP or Informal Sector'}
                     />
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Owning Subsidiary</label>
-                    <select
-                      value={activeSub && !activeSub.isHoldingCompany ? activeSub.id : projectForm.organizationId}
-                      disabled={Boolean(activeSub && !activeSub.isHoldingCompany)}
-                      onChange={(e) => setProjectForm((p) => ({ ...p, organizationId: e.target.value }))}
-                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm disabled:bg-slate-50 disabled:text-slate-600"
-                    >
-                      {(activeSub && !activeSub.isHoldingCompany ? [activeSub] : subsidiaries).map((s) => (
-                        <option key={s.id} value={s.id}>{s.legalName}</option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Portfolio Register (Optional)</label>
-                  <select
-                    value={projectForm.portfolioId}
-                    onChange={(e) => setProjectForm((p) => ({ ...p, portfolioId: e.target.value, goalId: '' }))}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                  >
-                    <option value="">Standalone (No Portfolio)</option>
-                    {portfolios
-                      .filter((pf: any) =>
-                        activeSub && !activeSub.isHoldingCompany
-                          ? !pf.organizationId || pf.organizationId === activeSub.id
-                          : true
-                      )
-                      .map((pf: any) => (
-                        <option key={pf.id} value={pf.id}>{pf.name}</option>
-                      ))}
-                  </select>
-                  {projectForm.portfolioId && (
-                    <p className="mt-1 text-[11px] text-slate-500">
-                      Projects in this portfolio are automatically shared with all Goals / OKRs inside it.
-                    </p>
+                  {!isSubProject && (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">Owning Subsidiary</label>
+                      <select
+                        value={activeSub && !activeSub.isHoldingCompany ? activeSub.id : projectForm.organizationId}
+                        disabled={Boolean(activeSub && !activeSub.isHoldingCompany)}
+                        onChange={(e) => setProjectForm((p) => ({ ...p, organizationId: e.target.value }))}
+                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm disabled:bg-slate-50 disabled:text-slate-600"
+                      >
+                        {(activeSub && !activeSub.isHoldingCompany ? [activeSub] : subsidiaries).map((s) => (
+                          <option key={s.id} value={s.id}>{s.legalName}</option>
+                        ))}
+                      </select>
+                    </div>
                   )}
                 </div>
+                {!isSubProject && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Portfolio Register (Optional)</label>
+                    <select
+                      value={projectForm.portfolioId}
+                      onChange={(e) => setProjectForm((p) => ({ ...p, portfolioId: e.target.value, goalId: '' }))}
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                    >
+                      <option value="">Standalone (No Portfolio)</option>
+                      {portfolios
+                        .filter((pf: any) =>
+                          activeSub && !activeSub.isHoldingCompany
+                            ? !pf.organizationId || pf.organizationId === activeSub.id
+                            : true
+                        )
+                        .map((pf: any) => (
+                          <option key={pf.id} value={pf.id}>{pf.name}</option>
+                        ))}
+                    </select>
+                    {projectForm.portfolioId && (
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        Projects in this portfolio are automatically shared with all Goals / OKRs inside it.
+                      </p>
+                    )}
+                  </div>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">Template</label>
@@ -1743,13 +1791,15 @@ export default function ProjectWorkspaceClient() {
                   </div>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Project Team Leader</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {isSubProject ? 'Sub-Project Lead' : 'Project Team Leader'}
+                  </label>
                   <select
                     value={projectForm.teamLeadId}
                     onChange={(e) => setProjectForm((p) => ({ ...p, teamLeadId: e.target.value }))}
                     className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
                   >
-                    <option value="">Select Team Leader...</option>
+                    <option value="">{isSubProject ? 'Select Sub-Project Lead...' : 'Select Team Leader...'}</option>
                     {staffOptions.map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.legalName} {s.jobTitle ? `(${s.jobTitle})` : ''}
@@ -1759,7 +1809,48 @@ export default function ProjectWorkspaceClient() {
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="sm:col-span-2">
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">GitHub Repository URL (Optional — Tech Projects)</label>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                      <label className="block text-xs font-semibold text-slate-700">GitHub Repository URL (Optional — Tech Projects)</label>
+                      {isSubProject && (parentProj?.githubRepoUrl || siblingRepos.length > 0) && (
+                        <div className="flex items-center gap-1.5">
+                          {parentProj?.githubRepoUrl && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setProjectForm((p) => ({
+                                  ...p,
+                                  githubRepoUrl: parentProj.githubRepoUrl || '',
+                                  githubBranch: parentProj.githubBranch || 'main',
+                                }))
+                              }
+                              className="rounded border border-orange-200 bg-orange-50 px-2 py-0.5 text-[10px] font-bold text-orange-700 hover:bg-orange-100"
+                            >
+                              Use Parent Repo
+                            </button>
+                          )}
+                          {siblingRepos.length > 0 && (
+                            <select
+                              value=""
+                              onChange={(e) => {
+                                const src = siblingRepos.find((sr) => sr.id === e.target.value);
+                                if (!src) return;
+                                setProjectForm((p) => ({
+                                  ...p,
+                                  githubRepoUrl: src.githubRepoUrl || '',
+                                  githubBranch: src.githubBranch || 'main',
+                                }));
+                              }}
+                              className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700"
+                            >
+                              <option value="">Share sibling repo...</option>
+                              {siblingRepos.map((sr) => (
+                                <option key={sr.id} value={sr.id}>{sr.title}</option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
+                      )}
+                    </div>
                     <input
                       value={projectForm.githubRepoUrl}
                       onChange={(e) => setProjectForm((p) => ({ ...p, githubRepoUrl: e.target.value }))}
@@ -1789,13 +1880,14 @@ export default function ProjectWorkspaceClient() {
                 <div className="flex justify-end gap-2 pt-2">
                   <button type="button" onClick={() => setShowCreateProjectModal(false)} className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold">Cancel</button>
                   <button type="submit" disabled={submitting} className="rounded-lg px-4 py-2 text-xs font-bold text-white" style={{ background: activeBrandColor }}>
-                    {submitting ? 'Creating...' : 'Create Project'}
+                    {submitting ? 'Creating...' : isSubProject ? 'Create Sub-Project' : 'Create Project'}
                   </button>
                 </div>
               </form>
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* Global Cmd+K Command Palette */}
         <CommandPaletteModal

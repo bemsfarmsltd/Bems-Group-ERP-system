@@ -136,7 +136,8 @@ export default function ProjectHubView({
   }, [allProjects, project.id, project.parentProjectId]);
 
   const currentDepth = ancestorChain.length; // 0 = Main Project, 1 = Sub-Project, 2 = Sub-Sub-Project...
-  const [showTreePanel, setShowTreePanel] = useState(false);
+  const [subViewMode, setSubViewMode] = useState<'cards' | 'tree'>('cards');
+  const [subSearch, setSubSearch] = useState('');
 
   const renderTreeBranch = (parentId: string, level = 1): React.ReactNode => {
     if (level > 100) return null;
@@ -418,76 +419,11 @@ export default function ProjectHubView({
           </div>
         )}
 
-        {/* Recursive Sub-Projects Tree & Creation Strip (supports up to 100 nested levels & 100 children per node) */}
-        <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wide text-slate-500">
-                <FolderTree className="h-3.5 w-3.5 text-orange-600" /> Sub-Projects ({subProjects.length}/100):
-              </span>
-              {subProjects.length === 0 ? (
-                <span className="text-xs text-slate-400">No child sub-projects at this level yet</span>
-              ) : (
-                subProjects.map((sp) => {
-                  const nestedCount = allProjects.filter((p) => p.parentProjectId === sp.id).length;
-                  return (
-                    <button
-                      key={sp.id}
-                      type="button"
-                      onClick={() => onOpenProjectHub?.(sp)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-slate-800 hover:border-orange-300 hover:text-orange-700"
-                    >
-                      <span className="font-mono text-[10px] text-orange-700">{sp.projectCode}</span>
-                      <span>{sp.title}</span>
-                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-500">
-                        {sp.methodology}
-                      </span>
-                      {nestedCount > 0 && (
-                        <span className="rounded-full bg-orange-50 px-1.5 py-0.5 text-[9px] font-extrabold text-orange-700">
-                          +{nestedCount}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })
-              )}
-            </div>
-            <div className="flex items-center gap-1.5">
-              {subProjects.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setShowTreePanel((v) => !v)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-50"
-                >
-                  <FolderTree className="h-3.5 w-3.5 text-slate-500" /> {showTreePanel ? 'Hide Tree' : 'View Tree'}
-                </button>
-              )}
-              {currentDepth < 99 && subProjects.length < 100 && (
-                <button
-                  type="button"
-                  onClick={() => setShowSubProjectModal(true)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1 text-xs font-bold text-orange-700 hover:bg-orange-100"
-                >
-                  <Plus className="h-3.5 w-3.5" /> Add Sub-Project
-                </button>
-              )}
-            </div>
-          </div>
-
-          {showTreePanel && subProjects.length > 0 && (
-            <div className="rounded-xl border border-slate-200 bg-white p-3">
-              <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mb-1">
-                Project Hierarchy Tree · {project.title}
-              </div>
-              {renderTreeBranch(project.id, 1)}
-            </div>
-          )}
-        </div>
-
-        {/* Adaptive Methodology + Enterprise Sub-Navigation Tabs */}
+        {/* Adaptive Methodology + Sub-Projects + Enterprise Sub-Navigation Tabs */}
         <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-3">
           {[
             ...methodologyTabs,
+            { id: 'subprojects', label: `Sub-Projects (${subProjects.length})`, icon: FolderTree },
             { id: 'finance', label: `Finance & Burn (${projExpenditures.length})`, icon: DollarSign },
             { id: 'staff', label: 'Staff & Availability', icon: Users },
             { id: 'kpi', label: 'Performance & KPIs', icon: Award },
@@ -530,6 +466,138 @@ export default function ProjectHubView({
           onOpenNewIssue={(defaults) => onOpenNewIssue?.(project.id, defaults)}
           onRefresh={onRefresh}
         />
+      )}
+
+      {tab === 'subprojects' && (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <span className="inline-flex items-center gap-1 rounded-full bg-orange-50 border border-orange-200 px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-orange-700">
+                <FolderTree className="h-3 w-3" /> Level {currentDepth + 1} · {subProjects.length}/100 Direct Sub-Projects
+              </span>
+              <h3 className="text-base font-black text-slate-900 mt-1">Sub-Projects under {project.title}</h3>
+              <p className="text-xs text-slate-500">
+                Create up to 100 sub-projects per level and nest up to 100 layers deep (each with its own methodology &amp; repo).
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                value={subSearch}
+                onChange={(e) => setSubSearch(e.target.value)}
+                placeholder="Search sub-projects..."
+                className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs"
+              />
+              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setSubViewMode('cards')}
+                  className={`rounded-md px-2.5 py-1 ${subViewMode === 'cards' ? 'bg-slate-900 text-white' : 'text-slate-600'}`}
+                >
+                  Cards
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSubViewMode('tree')}
+                  className={`rounded-md px-2.5 py-1 ${subViewMode === 'tree' ? 'bg-slate-900 text-white' : 'text-slate-600'}`}
+                >
+                  Tree
+                </button>
+              </div>
+              {currentDepth < 99 && subProjects.length < 100 && (
+                <button
+                  type="button"
+                  onClick={() => setShowSubProjectModal(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-orange-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-orange-700"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add Sub-Project
+                </button>
+              )}
+            </div>
+          </div>
+
+          {subProjects.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center space-y-2">
+              <FolderTree className="h-8 w-8 text-slate-300 mx-auto" />
+              <div className="text-sm font-black text-slate-800">No Sub-Projects Yet</div>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
+                Break <strong>{project.title}</strong> into dedicated sub-projects (e.g. Staff App, GMD App, Backend API) — each with its own Sub-Project Lead, methodology, and GitHub repo.
+              </p>
+              {currentDepth < 99 && (
+                <button
+                  type="button"
+                  onClick={() => setShowSubProjectModal(true)}
+                  className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-700"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Create First Sub-Project
+                </button>
+              )}
+            </div>
+          ) : subViewMode === 'tree' ? (
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 mb-2">
+                Recursive Project Tree · {project.projectCode} {project.title}
+              </div>
+              {renderTreeBranch(project.id, 1)}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              {subProjects
+                .filter((sp) =>
+                  !subSearch.trim() ||
+                  String(sp.title || '').toLowerCase().includes(subSearch.toLowerCase()) ||
+                  String(sp.projectCode || '').toLowerCase().includes(subSearch.toLowerCase())
+                )
+                .map((sp) => {
+                  const spItems = workItems.filter((w) => w.projectId === sp.id);
+                  const spDone = spItems.filter((w) => w.status === 'DONE').length;
+                  const spPct = spItems.length > 0 ? Math.round((spDone / spItems.length) * 100) : 0;
+                  const nestedCount = allProjects.filter((p) => p.parentProjectId === sp.id).length;
+                  return (
+                    <div
+                      key={sp.id}
+                      onClick={() => onOpenProjectHub?.(sp)}
+                      className="cursor-pointer rounded-2xl border border-slate-200 bg-white p-5 shadow-sm hover:border-orange-300 hover:shadow-md transition flex flex-col justify-between gap-3"
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[11px] font-bold text-orange-700">{sp.projectCode}</span>
+                          <span className={`rounded-full border px-2 py-0.5 text-[10px] font-extrabold ${METHODOLOGY_BADGE[String(sp.methodology || 'SCRUM').toUpperCase()] || METHODOLOGY_BADGE.SCRUM}`}>
+                            {sp.methodology}
+                          </span>
+                        </div>
+                        <h4 className="text-sm font-black text-slate-900">{sp.title}</h4>
+                        {sp.description && <p className="text-xs text-slate-500 line-clamp-2">{sp.description}</p>}
+                      </div>
+                      <div className="space-y-2 border-t border-slate-100 pt-3 text-xs">
+                        <div className="flex items-center justify-between text-[11px] text-slate-600">
+                          <span>Lead: <strong className="text-slate-800">{sp.teamLead?.legalName || 'Unassigned'}</strong></span>
+                          {nestedCount > 0 && (
+                            <span className="rounded-full bg-orange-50 border border-orange-200 px-2 py-0.5 text-[10px] font-bold text-orange-700">
+                              {nestedCount} nested
+                            </span>
+                          )}
+                        </div>
+                        {sp.githubRepoUrl && (
+                          <div className="inline-flex items-center gap-1 text-[10px] font-mono text-slate-500 truncate max-w-full">
+                            <FolderGit2 className="h-3 w-3 shrink-0" /> {sp.githubRepoUrl}
+                          </div>
+                        )}
+                        <div>
+                          <div className="flex justify-between text-[10px] font-bold text-slate-500 mb-1">
+                            <span>Delivery ({spDone}/{spItems.length} issues)</span>
+                            <span>{spPct}%</span>
+                          </div>
+                          <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                            <div className="h-full rounded-full bg-orange-600" style={{ width: `${spPct}%` }} />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+          )}
+        </div>
       )}
 
       {tab === 'finance' && (
@@ -750,13 +818,13 @@ export default function ProjectHubView({
                 />
               </div>
               <div>
-                <label className="block font-bold text-slate-700 mb-1">Team Leader</label>
+                <label className="block font-bold text-slate-700 mb-1">Sub-Project Lead</label>
                 <select
                   value={subProjectForm.teamLeadId}
                   onChange={(e) => setSubProjectForm((p) => ({ ...p, teamLeadId: e.target.value }))}
                   className="w-full rounded-lg border border-slate-200 px-2.5 py-2"
                 >
-                  <option value="">Select Lead...</option>
+                  <option value="">Select Sub-Project Lead...</option>
                   {staffOptions.map((s) => <option key={s.id} value={s.id}>{s.legalName}</option>)}
                 </select>
               </div>
