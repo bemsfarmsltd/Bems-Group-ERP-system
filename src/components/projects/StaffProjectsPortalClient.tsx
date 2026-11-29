@@ -272,8 +272,21 @@ export default function StaffProjectsPortalClient() {
 
   const activeNav = navGroups.flatMap((g) => g.items).find((i) => i.id === section) || navGroups[0].items[0];
 
+  const activeSub = (data?.subsidiaries || [])[0] || null;
+  const activeBrandColor = String(activeSub?.brandColor || '#ea580c');
+  const activeBrandLogo = String(activeSub?.logoUrl || '/bems-group-logo.png?v=20261024');
+  const activeBrandName = String(activeSub?.legalName || 'BEMS GROUP');
+
   return (
-    <div className="min-h-screen flex bg-[#f8fafc] text-slate-900">
+    <div
+      className="min-h-screen flex bg-[#f8fafc] text-slate-900"
+      data-subsidiary-branded={activeBrandColor.toLowerCase() !== '#ea580c' ? 'true' : undefined}
+      style={{
+        ['--brand-accent' as any]: activeBrandColor,
+        ['--brand-accent-soft' as any]: `${activeBrandColor}14`,
+        ['--brand-accent-border' as any]: `${activeBrandColor}44`,
+      }}
+    >
       {/* =====================================================================
           DARK LEFT SIDEBAR (EXACT IMAGE 2 DESKTOP SHELL FOR STAFF)
          ===================================================================== */}
@@ -285,13 +298,13 @@ export default function StaffProjectsPortalClient() {
         <div className="px-4 py-4 flex items-center justify-between border-b border-slate-800/80">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
-              src="/bems-group-logo.png?v=20261024"
-              alt="BEMS"
+              src={activeBrandLogo}
+              alt={activeBrandName}
               className="h-8 w-8 rounded-lg bg-white p-0.5 object-contain shrink-0"
             />
             {!sidebarCollapsed && (
               <div className="min-w-0">
-                <div className="text-xs font-extrabold tracking-wide text-white truncate">BEMS GROUP</div>
+                <div className="text-xs font-extrabold tracking-wide text-white truncate">{activeBrandName}</div>
                 <div className="text-[10px] font-semibold text-orange-400 truncate">Staff Project Portal</div>
               </div>
             )}

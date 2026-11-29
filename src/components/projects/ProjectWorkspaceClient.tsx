@@ -723,7 +723,14 @@ export default function ProjectWorkspaceClient() {
     >
       <main
         className={collapsed && !sidebarHovered ? 'app-shell collapsed' : 'app-shell'}
-        style={{ background: '#f8fafc', minHeight: '100vh' }}
+        data-subsidiary-branded={activeBrandColor.toLowerCase() !== '#ea580c' ? 'true' : undefined}
+        style={{
+          background: '#f8fafc',
+          minHeight: '100vh',
+          ['--brand-accent' as any]: activeBrandColor,
+          ['--brand-accent-soft' as any]: `${activeBrandColor}14`,
+          ['--brand-accent-border' as any]: `${activeBrandColor}44`,
+        }}
       >
         <style>{`
           :root {

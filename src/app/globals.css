@@ -49,3 +49,33 @@ body {
 .sypher-card:hover {
   border-color: #e2e8f0;
 }
+
+/* Dynamic Subsidiary Workspace Branding */
+[data-subsidiary-branded="true"] .bg-orange-600,
+[data-subsidiary-branded="true"] .bg-orange-500 {
+  background-color: var(--brand-accent) !important;
+}
+[data-subsidiary-branded="true"] .hover\:bg-orange-700:hover,
+[data-subsidiary-branded="true"] .hover\:bg-orange-600:hover {
+  background-color: var(--brand-accent) !important;
+  filter: brightness(0.92);
+}
+[data-subsidiary-branded="true"] .text-orange-600,
+[data-subsidiary-branded="true"] .text-orange-700,
+[data-subsidiary-branded="true"] .text-orange-400 {
+  color: var(--brand-accent) !important;
+}
+[data-subsidiary-branded="true"] .border-orange-600,
+[data-subsidiary-branded="true"] .border-orange-500,
+[data-subsidiary-branded="true"] .border-orange-300,
+[data-subsidiary-branded="true"] .border-orange-200 {
+  border-color: var(--brand-accent-border) !important;
+}
+[data-subsidiary-branded="true"] .bg-orange-50,
+[data-subsidiary-branded="true"] .bg-orange-50\/70,
+[data-subsidiary-branded="true"] .bg-orange-50\/60,
+[data-subsidiary-branded="true"] .bg-orange-50\/50,
+[data-subsidiary-branded="true"] .bg-orange-50\/40,
+[data-subsidiary-branded="true"] .hover\:bg-orange-50:hover {
+  background-color: var(--brand-accent-soft) !important;
+}
