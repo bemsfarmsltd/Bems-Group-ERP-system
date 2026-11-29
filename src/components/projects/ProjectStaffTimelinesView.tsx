@@ -145,11 +145,16 @@ export default function ProjectStaffTimelinesView({
     const total = members.length;
     const overdue = members.filter((m: any) => {
       const mTasks = tasksByEmployee[m.employeeId] || [];
-      const hasTaskOverdue = mTasks.some((t) => getTaskGraceState(t, graceDays).pastGrace);
-      return m.slaStatus === 'OVERDUE' || m.slaStatus === 'COMPLETED_LATE' || hasTaskOverdue;
+      return mTasks.some((t) => getTaskGraceState(t, graceDays).pastGrace);
     }).length;
-    const completed = members.filter((m: any) => String(m.slaStatus).startsWith('COMPLETED')).length;
-    const flagged = members.filter((m: any) => m.salaryDeductionFlagged).length;
+    const completed = members.filter((m: any) => {
+      const mTasks = tasksByEmployee[m.employeeId] || [];
+      return mTasks.length > 0 && mTasks.every((t) => getTaskGraceState(t, graceDays).done);
+    }).length;
+    const flagged = members.filter((m: any) => {
+      const mTasks = tasksByEmployee[m.employeeId] || [];
+      return m.salaryDeductionFlagged || mTasks.some((t) => t.slaPenaltyApplied);
+    }).length;
     const pendingExcuses = projectTasks.filter((t) => t.excuseStatus === 'PENDING').length;
     return { total, overdue, completed, flagged, pendingExcuses };
   }, [members, tasksByEmployee, graceDays, projectTasks]);
@@ -443,83 +448,16 @@ export default function ProjectStaffTimelinesView({
         </form>
       )}
 
-      {/* Optional Compact Add Member Bar */}
-      {activeProject && showAddMember && (
-        <form
-          onSubmit={async (e) => {
-            await handleAssignStaff(e);
-            setShowAddMember(false);
-          }}
-          className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm flex flex-wrap items-end gap-3"
-        >
-          <div className="flex-1 min-w-[220px]">
-            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Staff Member</label>
-            <select
-              required
-              value={assignEmpId}
-              onChange={(e) => setAssignEmpId(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800"
-            >
-              <option value="">Select staff...</option>
-              {staffOptions.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.legalName} {s.jobTitle ? `(${s.jobTitle})` : ''}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="w-52">
-            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Project Role</label>
-            <select
-              value={assignRole}
-              onChange={(e) => setAssignRole(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800"
-            >
-              {ROLE_OPTIONS.map((r) => (
-                <option key={r} value={r}>
-                  {r.replace(/_/g, ' ')}
-                </option>
-              ))}
-            </select>
-          </div>
-          <button
-            type="submit"
-            disabled={busy}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-700 disabled:opacity-50"
-          >
-            <Plus className="h-3.5 w-3.5" /> Add to Project
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowAddMember(false)}
-            className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50"
-          >
-            Cancel
-          </button>
-        </form>
-      )}
-
       {/* Staff Timelines & SLA Accountability Table */}
       <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
         <div className="border-b border-slate-100 bg-slate-50/70 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] font-bold text-slate-600">
-            Click any staff row to open their full Task, Deadline, Excuse &amp; Penalty Review Modal
+            Click any staff row to open their full Task, Deadline, Excuse &amp; Penalty Review Modal (Completion is automated from task status)
           </span>
-          <div className="flex items-center gap-3">
-            <span className="text-[11px] font-semibold text-slate-500">
-              Active Policy: <strong className="text-slate-800">{penaltyPct}% penalty</strong> after{' '}
-              <strong className="text-slate-800">{graceDays} grace day(s)</strong>
-            </span>
-            {activeProject && (
-              <button
-                type="button"
-                onClick={() => setShowAddMember((v) => !v)}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-800 hover:border-orange-300 hover:bg-orange-50"
-              >
-                <Plus className="h-3 w-3 text-orange-600" /> Add Member
-              </button>
-            )}
-          </div>
+          <span className="text-[11px] font-semibold text-slate-500">
+            Active Policy: <strong className="text-slate-800">{penaltyPct}% penalty</strong> after{' '}
+            <strong className="text-slate-800">{graceDays} grace day(s)</strong>
+          </span>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
@@ -641,15 +579,16 @@ export default function ProjectStaffTimelinesView({
                     </td>
                     <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
                       <div className="inline-flex items-center gap-1.5">
-                        {!String(m.slaStatus).startsWith('COMPLETED') && (
-                          <button
-                            type="button"
-                            onClick={() => void handleUpdateTimeline(m.id, { action: 'MARK_COMPLETED' })}
-                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100"
-                          >
-                            <UserCheck className="h-3 w-3" /> Done
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setInspectedMember(m);
+                            setExpandedTaskId(mTasks[0]?.id || null);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:border-orange-300 hover:bg-orange-50"
+                        >
+                          Inspect Tasks
+                        </button>
                         {isExecutive && (
                           <button
                             type="button"
@@ -665,14 +604,6 @@ export default function ProjectStaffTimelinesView({
                             <DollarSign className="h-3 w-3" /> SLA Penalty
                           </button>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => void handleRemoveMember(m.id)}
-                          className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                          title="Remove from project"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
                       </div>
                     </td>
                   </tr>
@@ -680,8 +611,8 @@ export default function ProjectStaffTimelinesView({
               })}
               {members.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-xs text-slate-400">
-                    No staff assigned to this project yet. Use the bar above to assign staff and deadlines.
+                  <td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-400">
+                    No staff assigned to this project yet. Staff are automatically listed here when added to the project or assigned tasks.
                   </td>
                 </tr>
               )}
