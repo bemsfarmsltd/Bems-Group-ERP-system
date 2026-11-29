@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuthenticatedStation } from '@/lib/attendance/station-auth';
-import { getLagosTime, serializeAttendanceRecord, validateCheckInTimeWindow } from '@/lib/attendance/token';
+import { getLagosTime, isWeeklyOffDay, serializeAttendanceRecord, validateCheckInTimeWindow } from '@/lib/attendance/token';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter';
 import { computeMonthlyDeductionMinor, getEmployeeMonthlyGrossMinor } from '@/lib/services/attendance-absence-sweeper';
 import { notifyGmdStaffClockIn } from '@/lib/notifications/attendance';
@@ -254,6 +254,24 @@ export async function POST(request: Request) {
     const now = new Date();
     const { workDate, currentTimeStr, hours, minutes } = getLagosTime(now);
     const minutesSinceMidnight = hours * 60 + minutes;
+
+    const matchedEmpSchedule = await prisma.employee.findUnique({
+      where: { id: matched.id },
+      select: { workSchedule: { select: { weeklyOffDays: true } } },
+    });
+    const { isOffDay, dayName } = isWeeklyOffDay(matchedEmpSchedule?.workSchedule?.weeklyOffDays, now);
+    if (isOffDay) {
+      return NextResponse.json(
+        {
+          error: `Attendance rejected: Today (${dayName}) is ${matched.legalName}'s scheduled day off. Staff cannot sign in or out on their day off.`,
+          employeeName: matched.legalName,
+          employeeNumber: matched.employeeNumber,
+          avatarUrl: matched.avatarUrl || null,
+          confidencePercent: matchResult.confidencePercent,
+        },
+        { status: 403 }
+      );
+    }
 
     const policy =
       (await prisma.attendancePolicy.findUnique({ where: { organizationId: station.organizationId } })) ||

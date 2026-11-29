@@ -290,3 +290,47 @@ export function validateCheckInTimeWindow(
   }
   return { allowed: true };
 }
+
+const WEEKDAY_INDEX: Record<string, number> = {
+  Sun: 0,
+  Mon: 1,
+  Tue: 2,
+  Wed: 3,
+  Thu: 4,
+  Fri: 5,
+  Sat: 6,
+};
+
+const WEEKDAY_FULL: Record<string, string> = {
+  Sun: 'Sunday',
+  Mon: 'Monday',
+  Tue: 'Tuesday',
+  Wed: 'Wednesday',
+  Thu: 'Thursday',
+  Fri: 'Friday',
+  Sat: 'Saturday',
+};
+
+/**
+ * Checks if a date (in Africa/Lagos timezone) falls on the employee's scheduled weekly off-days (default '0,6' = Sun/Sat).
+ */
+export function isWeeklyOffDay(
+  weeklyOffDays?: string | null,
+  date: Date = new Date()
+): { isOffDay: boolean; dayName: string; dayIndex: number } {
+  const shortDay = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Africa/Lagos',
+    weekday: 'short',
+  }).format(date);
+  const dayIndex = WEEKDAY_INDEX[shortDay] ?? date.getDay();
+  const dayName = WEEKDAY_FULL[shortDay] || shortDay;
+  const offDayIndices = (weeklyOffDays && weeklyOffDays.trim() ? weeklyOffDays : '0,6')
+    .split(',')
+    .map((s) => parseInt(s.trim(), 10))
+    .filter((n) => !Number.isNaN(n));
+  return {
+    isOffDay: offDayIndices.includes(dayIndex),
+    dayName,
+    dayIndex,
+  };
+}
