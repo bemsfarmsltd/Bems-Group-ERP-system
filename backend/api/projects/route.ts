@@ -1960,6 +1960,344 @@ export async function POST(req: Request) {
       }));
     }
 
+    if (action === 'SAVE_PROJECT_AS_TEMPLATE') {
+      const projectId = String(body.projectId || '');
+      const templateName = String(body.templateName || '').trim();
+      if (!projectId) return NextResponse.json({ error: 'projectId is required.' }, { status: 400 });
+
+      const src = await prisma.project.findUnique({
+        where: { id: projectId },
+        include: {
+          workflow: true,
+          subProjects: { select: { title: true, projectType: true, methodology: true, description: true } },
+          milestones: { select: { title: true, description: true, deliverablesSummary: true, weightPercent: true } },
+          sprints: { select: { name: true, goal: true, capacityPoints: true } },
+          workItems: {
+            where: { parentId: null },
+            orderBy: { createdAt: 'asc' },
+            take: 60,
+            include: { subtasks: { select: { title: true, itemType: true, priority: true } } },
+          },
+          documents: { select: { title: true, category: true, contentMarkdown: true } },
+          testCases: { select: { title: true, suiteName: true, steps: true, expectedResult: true } },
+          members: { select: { projectRole: true, raciRole: true, allocationPercent: true } },
+        },
+      });
+      if (!src) return NextResponse.json({ error: 'Source project not found.' }, { status: 404 });
+
+      const blueprintPayload = {
+        kind: 'FULL_PROJECT_SYSTEM_TEMPLATE',
+        sourceProjectCode: src.projectCode,
+        sourceProjectTitle: src.title,
+        methodology: src.methodology,
+        projectType: src.projectType,
+        priority: src.priority,
+        description: body.description ? String(body.description).trim() : src.description,
+        objectives: src.objectives,
+        deliverablesSummary: src.deliverablesSummary,
+        workflowStatusesJson: src.workflow?.statusesJson || null,
+        subProjects: src.subProjects.map((sp) => ({
+          title: sp.title,
+          projectType: sp.projectType,
+          methodology: sp.methodology,
+          description: sp.description,
+        })),
+        milestones: src.milestones.map((m) => ({
+          title: m.title,
+          description: m.description,
+          deliverablesSummary: m.deliverablesSummary,
+          weightPercent: m.weightPercent,
+        })),
+        sprints: src.sprints.map((s) => ({
+          name: s.name,
+          goal: s.goal,
+          capacityPoints: s.capacityPoints,
+        })),
+        workItems: src.workItems.map((w) => ({
+          title: w.title,
+          itemType: w.itemType,
+          priority: w.priority,
+          status: w.status === 'DONE' ? 'TODO' : w.status,
+          storyPoints: w.storyPoints,
+          estimatedHours: w.estimatedHours,
+          description: w.description,
+          acceptanceCriteria: w.acceptanceCriteria,
+          customFieldsJson: w.customFieldsJson,
+          subtasks: (w.subtasks || []).map((st) => st.title),
+        })),
+        documents: src.documents.map((d) => ({
+          title: d.title,
+          category: d.category,
+          contentMarkdown: d.contentMarkdown,
+        })),
+        testCases: src.testCases.map((tc) => ({
+          title: tc.title,
+          suiteName: tc.suiteName,
+          steps: tc.steps,
+          expectedResult: tc.expectedResult,
+        })),
+        raciRoles: src.members.map((m) => ({
+          projectRole: m.projectRole,
+          raciRole: m.raciRole,
+          allocationPercent: m.allocationPercent,
+        })),
+      };
+
+      const saved = await prisma.projectIssueTemplate.create({
+        data: {
+          organizationId: src.organizationId,
+          name: templateName || `${src.title} (${src.methodology} System Blueprint)`,
+          projectType: `FULL_PROJECT::${src.projectType}::${src.methodology}`,
+          defaultPriority: src.priority || 'HIGH',
+          defaultLabelsJson: JSON.stringify({
+            methodology: src.methodology,
+            projectType: src.projectType,
+            subProjectsCount: blueprintPayload.subProjects.length,
+            milestonesCount: blueprintPayload.milestones.length,
+            sprintsCount: blueprintPayload.sprints.length,
+            workItemsCount: blueprintPayload.workItems.length,
+            documentsCount: blueprintPayload.documents.length,
+            testCasesCount: blueprintPayload.testCases.length,
+          }),
+          subtasksJson: JSON.stringify(blueprintPayload),
+          createdById: actor.id,
+        },
+      });
+      return NextResponse.json({ success: true, template: saved });
+    }
+
+    if (action === 'CLONE_PROJECT_FROM_TEMPLATE') {
+      const templateId = String(body.templateId || '');
+      const title = String(body.title || '').trim();
+      const organizationId = String(body.organizationId || defaultOrgId);
+      if (!templateId || !title) {
+        return NextResponse.json({ error: 'Template and new project title are required.' }, { status: 400 });
+      }
+      const tplRow = await prisma.projectIssueTemplate.findUnique({ where: { id: templateId } });
+      if (!tplRow) return NextResponse.json({ error: 'Saved project template not found.' }, { status: 404 });
+
+      let bp: any = {};
+      try {
+        bp = JSON.parse(tplRow.subtasksJson || '{}');
+      } catch {}
+
+      let seq = (await prisma.project.count({ where: { parentProjectId: null } })) + 1;
+      let projectCode = `BEMS-PM-${String(seq).padStart(3, '0')}`;
+      while (await prisma.project.findUnique({ where: { projectCode }, select: { id: true } })) {
+        seq += 1;
+        projectCode = `BEMS-PM-${String(seq).padStart(3, '0')}`;
+      }
+
+      let workflowId: string | null = null;
+      if (bp.workflowStatusesJson) {
+        const wf = await prisma.projectWorkflow.create({
+          data: {
+            organizationId,
+            name: `${title} Workflow`,
+            statusesJson: String(bp.workflowStatusesJson),
+            transitionsJson: '{}',
+          },
+        });
+        workflowId = wf.id;
+      }
+
+      const proposedBudgetMinor = BigInt(Math.round(Math.max(0, Number(body.proposedBudget || 0)) * 100));
+      const todayIso = new Date().toISOString().split('T')[0];
+      const next30Iso = new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0];
+
+      const newProj = await prisma.project.create({
+        data: {
+          projectCode,
+          organizationId,
+          portfolioId: body.portfolioId ? String(body.portfolioId) : null,
+          workflowId,
+          title,
+          description: body.description ? String(body.description).trim() : bp.description || null,
+          objectives: bp.objectives || null,
+          deliverablesSummary: bp.deliverablesSummary || null,
+          projectType: String(bp.projectType || 'SOFTWARE'),
+          methodology: String(bp.methodology || 'SCRUM'),
+          status: 'ACTIVE',
+          priority: String(body.priority || bp.priority || 'HIGH'),
+          healthStatus: 'ON_TRACK',
+          managerId: actor.id,
+          teamLeadId: body.teamLeadId ? String(body.teamLeadId) : actor.id,
+          startDate: body.startDate ? String(body.startDate) : todayIso,
+          targetDate: body.targetDate ? String(body.targetDate) : next30Iso,
+          baselineStartDate: body.startDate ? String(body.startDate) : todayIso,
+          baselineTargetDate: body.targetDate ? String(body.targetDate) : next30Iso,
+          proposedBudgetMinor,
+          approvedBudgetMinor: proposedBudgetMinor,
+          createdById: actor.id,
+        },
+      });
+
+      await prisma.projectMember.create({
+        data: {
+          projectId: newProj.id,
+          employeeId: body.teamLeadId ? String(body.teamLeadId) : actor.id,
+          projectRole: 'TEAM_LEAD',
+          raciRole: 'A',
+          allocationPercent: 100,
+        },
+      });
+
+      // 1. Clone Sub-Projects structure with dotted hierarchical codes
+      if (Array.isArray(bp.subProjects)) {
+        let subIdx = 1;
+        for (const sp of bp.subProjects) {
+          const subCode = `${projectCode}.${subIdx}`;
+          subIdx += 1;
+          await prisma.project.create({
+            data: {
+              projectCode: subCode,
+              organizationId,
+              portfolioId: newProj.portfolioId,
+              parentProjectId: newProj.id,
+              title: `${title} — ${sp.title}`,
+              description: sp.description || null,
+              projectType: sp.projectType || newProj.projectType,
+              methodology: sp.methodology || newProj.methodology,
+              status: 'ACTIVE',
+              priority: newProj.priority,
+              managerId: actor.id,
+              teamLeadId: newProj.teamLeadId,
+              startDate: newProj.startDate,
+              targetDate: newProj.targetDate,
+              createdById: actor.id,
+            },
+          });
+        }
+      }
+
+      // 2. Clone Milestones / Stage Gates
+      if (Array.isArray(bp.milestones)) {
+        for (const m of bp.milestones) {
+          await prisma.projectMilestone.create({
+            data: {
+              projectId: newProj.id,
+              title: m.title,
+              description: m.description || null,
+              deliverablesSummary: m.deliverablesSummary || null,
+              weightPercent: Number(m.weightPercent || 25),
+              dueDate: newProj.targetDate,
+              ownerId: actor.id,
+            },
+          });
+        }
+      }
+
+      // 3. Clone Sprints / Cycles
+      let firstSprintId: string | null = null;
+      if (Array.isArray(bp.sprints)) {
+        for (let i = 0; i < bp.sprints.length; i++) {
+          const sp = bp.sprints[i];
+          const createdSp = await prisma.projectSprint.create({
+            data: {
+              organizationId,
+              projectId: newProj.id,
+              cycleNumber: i + 1,
+              name: sp.name || `Sprint ${i + 1}`,
+              goal: sp.goal || null,
+              startDate: todayIso,
+              endDate: new Date(Date.now() + 14 * 86400000).toISOString().split('T')[0],
+              capacityPoints: Number(sp.capacityPoints || 40),
+              status: i === 0 ? 'ACTIVE' : 'PLANNED',
+            },
+          });
+          if (i === 0) firstSprintId = createdSp.id;
+        }
+      }
+
+      // 4. Clone Work Items, User Stories & Subtasks
+      if (Array.isArray(bp.workItems)) {
+        let wiSeq = (await prisma.projectWorkItem.count()) + 101;
+        for (const w of bp.workItems) {
+          let itemKey = `BEMS-${wiSeq}`;
+          while (await prisma.projectWorkItem.findUnique({ where: { itemKey }, select: { id: true } })) {
+            wiSeq += 1;
+            itemKey = `BEMS-${wiSeq}`;
+          }
+          wiSeq += 1;
+          const parentItem = await prisma.projectWorkItem.create({
+            data: {
+              itemKey,
+              projectId: newProj.id,
+              organizationId,
+              sprintId: firstSprintId,
+              itemType: w.itemType || 'STORY',
+              title: w.title,
+              description: w.description || null,
+              acceptanceCriteria: w.acceptanceCriteria || null,
+              customFieldsJson: w.customFieldsJson || null,
+              status: 'TODO',
+              priority: w.priority || 'MEDIUM',
+              storyPoints: w.storyPoints ?? 3,
+              estimatedHours: w.estimatedHours ?? null,
+              reporterId: actor.id,
+            },
+          });
+          if (Array.isArray(w.subtasks)) {
+            for (const subTitle of w.subtasks) {
+              let subKey = `BEMS-${wiSeq}`;
+              while (await prisma.projectWorkItem.findUnique({ where: { itemKey: subKey }, select: { id: true } })) {
+                wiSeq += 1;
+                subKey = `BEMS-${wiSeq}`;
+              }
+              wiSeq += 1;
+              await prisma.projectWorkItem.create({
+                data: {
+                  itemKey: subKey,
+                  projectId: newProj.id,
+                  organizationId,
+                  parentId: parentItem.id,
+                  itemType: 'SUBTASK',
+                  title: String(subTitle),
+                  status: 'TODO',
+                  priority: w.priority || 'MEDIUM',
+                  reporterId: actor.id,
+                },
+              });
+            }
+          }
+        }
+      }
+
+      // 5. Clone Document / PRD / Runbook Templates
+      if (Array.isArray(bp.documents)) {
+        for (const d of bp.documents) {
+          await prisma.projectDocument.create({
+            data: {
+              projectId: newProj.id,
+              title: String(d.title || 'Project Spec').replace(bp.sourceProjectTitle || '', title),
+              category: d.category || 'PRD_14',
+              contentMarkdown: d.contentMarkdown || '',
+              approvalStatus: 'DRAFT',
+              authorId: actor.id,
+            },
+          });
+        }
+      }
+
+      // 6. Clone QA Test Suite
+      if (Array.isArray(bp.testCases)) {
+        for (const tc of bp.testCases) {
+          await prisma.projectTestCase.create({
+            data: {
+              projectId: newProj.id,
+              title: tc.title,
+              suiteName: tc.suiteName || 'Regression',
+              steps: tc.steps || '1. Run verification',
+              expectedResult: tc.expectedResult || 'Pass',
+              lastRunStatus: 'NOT_RUN',
+            },
+          });
+        }
+      }
+
+      return NextResponse.json(serializeBigInt({ success: true, project: newProj }));
+    }
+
     return NextResponse.json({ error: 'Unsupported project action.' }, { status: 400 });
   } catch (error) {
     console.error('POST /api/projects error:', error);

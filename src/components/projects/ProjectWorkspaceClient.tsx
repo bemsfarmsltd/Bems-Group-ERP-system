@@ -83,9 +83,7 @@ const NAV_GROUPS: { label: string; items: NavItemDef[] }[] = [
     label: 'WORKSPACE VIEWS',
     items: [
       { id: 'overview', label: 'Overview', subtitle: 'Customizable project & portfolio dashboard', icon: '⌂' },
-      { id: 'my_work', label: 'My Issues', subtitle: 'Assigned, created, subscribed & activity', icon: '✓' },
-      { id: 'views', label: 'Saved Views', subtitle: 'Custom filtered views & boards', icon: '◧' },
-      { id: 'templates', label: 'Templates', subtitle: 'Template-driven project creation', icon: '✦' },
+      { id: 'templates', label: 'Templates', subtitle: 'Saved project systems & industry blueprints', icon: '✦' },
     ],
   },
   {
@@ -231,6 +229,19 @@ export default function ProjectWorkspaceClient() {
   const [showCreateSprintModal, setShowCreateSprintModal] = useState(false);
   const [showCreatePortfolioModal, setShowCreatePortfolioModal] = useState(false);
   const [showCreateGoalModal, setShowCreateGoalModal] = useState(false);
+  const [saveAsTemplateSourceId, setSaveAsTemplateSourceId] = useState('');
+  const [saveAsTemplateName, setSaveAsTemplateName] = useState('');
+  const [cloneModalTemplate, setCloneModalTemplate] = useState<any | null>(null);
+  const [cloneForm, setCloneForm] = useState({
+    title: '',
+    organizationId: '',
+    portfolioId: '',
+    teamLeadId: '',
+    proposedBudget: '0',
+    startDate: new Date().toISOString().split('T')[0],
+    targetDate: new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0],
+    description: '',
+  });
 
   const [pinnedWidgets, setPinnedWidgets] = useState<string[]>([
     'subprojects',
@@ -1662,35 +1673,231 @@ export default function ProjectWorkspaceClient() {
                   onPatchWorkItem={patchWorkItem}
                   onSelectWorkItem={(item) => setSelectedWorkItem(item)}
                 />
-              ) : activeSection === 'templates' ? (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {templates.map((tpl) => (
-                    <div key={tpl.key} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm flex flex-col justify-between gap-3">
+              ) : activeSection === 'templates' ? (() => {
+                const savedProjectTemplates = (data?.issueTemplates || []).filter((it: any) =>
+                  String(it.projectType || '').startsWith('FULL_PROJECT::')
+                );
+                return (
+                <div className="space-y-6">
+                  {/* Top Bar: Save Any Existing Project System as a Full Reusable Template */}
+                  <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
-                        <div className="text-xs font-bold uppercase text-slate-500">{tpl.projectType} · {tpl.methodology}</div>
-                        <h4 className="mt-1 text-base font-bold text-slate-900">{tpl.name}</h4>
-                        <p className="mt-1 text-xs text-slate-600">{tpl.description}</p>
+                        <span className="inline-flex items-center gap-1 rounded-full bg-orange-50 border border-orange-200 px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-orange-700">
+                          ✦ Full Project System Blueprints
+                        </span>
+                        <h3 className="text-base font-black text-slate-900 mt-1">
+                          Save Any Project as a Complete Reusable System Template
+                        </h3>
+                        <p className="text-xs text-slate-500">
+                          Captures the project&apos;s Methodology, Custom Workflow Columns, Sub-Projects Tree, Milestones/Stage Gates, Sprints, 14-Section PRD/Docs, QA Test Suite &amp; Starter User Stories. Launch a new project from it in 1 click—only changing the new project&apos;s name &amp; dates.
+                        </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setProjectForm((p) => ({
-                            ...p,
-                            templateKey: tpl.key,
-                            projectType: tpl.projectType,
-                            methodology: tpl.methodology,
-                            description: tpl.description,
-                          }));
-                          setShowCreateProjectModal(true);
-                        }}
-                        className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100"
-                      >
-                        Use Template →
-                      </button>
                     </div>
-                  ))}
+
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        const srcId = saveAsTemplateSourceId || projects[0]?.id;
+                        if (!srcId) return;
+                        const srcProj = projects.find((p) => p.id === srcId);
+                        const ok = await postAction(
+                          '/api/projects',
+                          {
+                            action: 'SAVE_PROJECT_AS_TEMPLATE',
+                            projectId: srcId,
+                            templateName:
+                              saveAsTemplateName.trim() ||
+                              `${srcProj?.title || 'Project'} (${srcProj?.methodology || 'SCRUM'} Full System Blueprint)`,
+                          },
+                          'Saved full project system template!'
+                        );
+                        if (ok) setSaveAsTemplateName('');
+                      }}
+                      className="grid grid-cols-1 gap-2.5 md:grid-cols-12 items-end rounded-xl border border-slate-200 bg-slate-50 p-3.5"
+                    >
+                      <div className="md:col-span-5">
+                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                          Select Existing Project to Save as Template
+                        </label>
+                        <select
+                          value={saveAsTemplateSourceId || projects[0]?.id || ''}
+                          onChange={(e) => setSaveAsTemplateSourceId(e.target.value)}
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-900"
+                        >
+                          {projects.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.projectCode} · {p.title} ({p.methodology})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="md:col-span-4">
+                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                          Custom Template Name (Optional)
+                        </label>
+                        <input
+                          value={saveAsTemplateName}
+                          onChange={(e) => setSaveAsTemplateName(e.target.value)}
+                          placeholder="e.g. SmartAIRS State Rollout Master Blueprint"
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-900"
+                        />
+                      </div>
+                      <div className="md:col-span-3">
+                        <button
+                          type="submit"
+                          disabled={submitting || projects.length === 0}
+                          className="w-full rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-700 shadow-2xs"
+                        >
+                          ✦ Save Full Project Template
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+
+                  {/* Section 1: Saved Full-Project System Templates */}
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-sm font-black text-slate-900">
+                        Your Saved Full-Project System Templates ({savedProjectTemplates.length})
+                      </h4>
+                      <span className="text-xs text-slate-500">
+                        Clones full methodology, sub-projects, milestones, sprints, PRDs, QA tests &amp; starter stories
+                      </span>
+                    </div>
+
+                    {savedProjectTemplates.length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-xs text-slate-500">
+                        No saved full-project templates yet. Select any project above and click{' '}
+                        <strong>✦ Save Full Project Template</strong> (or click <strong>Save as Template</strong> inside any Project Hub).
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                        {savedProjectTemplates.map((st: any) => {
+                          let meta: any = {};
+                          let bp: any = {};
+                          try {
+                            meta = JSON.parse(st.defaultLabelsJson || '{}');
+                          } catch {}
+                          try {
+                            bp = JSON.parse(st.subtasksJson || '{}');
+                          } catch {}
+                          return (
+                            <div
+                              key={st.id}
+                              className="rounded-2xl border-2 border-orange-200 bg-white p-5 shadow-2xs flex flex-col justify-between gap-4"
+                            >
+                              <div className="space-y-2">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="rounded-full bg-orange-50 border border-orange-200 px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-orange-700">
+                                    {meta.projectType || bp.projectType || 'SOFTWARE'} · {meta.methodology || bp.methodology || 'SCRUM'}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      await fetch(`/api/projects/templates?id=${encodeURIComponent(st.id)}`, {
+                                        method: 'DELETE',
+                                      });
+                                      await loadWorkspace(true);
+                                    }}
+                                    className="text-[11px] font-semibold text-slate-400 hover:text-rose-600"
+                                  >
+                                    Delete
+                                  </button>
+                                </div>
+                                <h4 className="text-base font-black text-slate-900">{st.name}</h4>
+                                {bp.description && (
+                                  <p className="text-xs text-slate-600 line-clamp-2">{bp.description}</p>
+                                )}
+                                <div className="flex flex-wrap gap-1.5 pt-1">
+                                  <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                                    {meta.subProjectsCount ?? (bp.subProjects?.length || 0)} Sub-Projects
+                                  </span>
+                                  <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                                    {meta.milestonesCount ?? (bp.milestones?.length || 0)} Milestones
+                                  </span>
+                                  <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                                    {meta.sprintsCount ?? (bp.sprints?.length || 0)} Cycles
+                                  </span>
+                                  <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
+                                    {meta.workItemsCount ?? (bp.workItems?.length || 0)} Stories/Tasks
+                                  </span>
+                                  <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                                    {meta.documentsCount ?? (bp.documents?.length || 0)} PRDs/Specs
+                                  </span>
+                                  <span className="rounded-md bg-purple-50 px-2 py-0.5 text-[10px] font-bold text-purple-700">
+                                    {meta.testCasesCount ?? (bp.testCases?.length || 0)} QA Checks
+                                  </span>
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCloneModalTemplate({ row: st, bp });
+                                  setCloneForm({
+                                    title: '',
+                                    organizationId: selectedSubsidiaryId || subsidiaries[0]?.id || '',
+                                    portfolioId: '',
+                                    teamLeadId: '',
+                                    proposedBudget: '0',
+                                    startDate: new Date().toISOString().split('T')[0],
+                                    targetDate: new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0],
+                                    description: bp.description || '',
+                                  });
+                                }}
+                                className="w-full rounded-xl bg-slate-900 py-2 text-xs font-bold text-white hover:bg-slate-800 shadow-2xs"
+                              >
+                                Launch Project from This System →
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Section 2: Built-In Industry Starter Blueprints */}
+                  <div className="space-y-3">
+                    <h4 className="text-sm font-black text-slate-900">
+                      Built-In BEMS Industry Project Templates ({templates.length})
+                    </h4>
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {templates.map((tpl) => (
+                        <div
+                          key={tpl.key}
+                          className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs flex flex-col justify-between gap-3"
+                        >
+                          <div>
+                            <div className="text-xs font-bold uppercase text-slate-500">
+                              {tpl.projectType} · {tpl.methodology}
+                            </div>
+                            <h4 className="mt-1 text-base font-bold text-slate-900">{tpl.name}</h4>
+                            <p className="mt-1 text-xs text-slate-600">{tpl.description}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setProjectForm((p) => ({
+                                ...p,
+                                templateKey: tpl.key,
+                                projectType: tpl.projectType,
+                                methodology: tpl.methodology,
+                                description: tpl.description,
+                              }));
+                              setShowCreateProjectModal(true);
+                            }}
+                            className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100"
+                          >
+                            Use Template →
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 </div>
-              ) : activeSection === 'releases' ? (
+                );
+              })() : activeSection === 'releases' ? (
                 <ProjectReleasesView
                   projects={projects}
                   releases={releases}
@@ -1745,6 +1952,166 @@ export default function ProjectWorkspaceClient() {
             </TabErrorBoundary>
           </div>
         </section>
+
+        {/* Launch New Project from Saved Full-System Template Modal */}
+        {cloneModalTemplate && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4">
+            <div className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl space-y-4">
+              <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
+                <div>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-orange-50 border border-orange-200 px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-orange-700">
+                    ✦ Clone Full Project System · {cloneModalTemplate.bp?.methodology || 'SCRUM'}
+                  </span>
+                  <h3 className="text-base font-black text-slate-900 mt-1">
+                    Launch New Project from &ldquo;{cloneModalTemplate.row?.name}&rdquo;
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Clones all workflow columns, sub-projects, milestones, cycles, PRD/spec templates, QA tests &amp; starter user stories. Only enter the new project name &amp; context below.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCloneModalTemplate(null)}
+                  className="text-slate-400 hover:text-slate-700"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const ok = await postAction(
+                    '/api/projects',
+                    {
+                      action: 'CLONE_PROJECT_FROM_TEMPLATE',
+                      templateId: cloneModalTemplate.row.id,
+                      ...cloneForm,
+                      organizationId:
+                        activeSub && !activeSub.isHoldingCompany
+                          ? activeSub.id
+                          : cloneForm.organizationId || subsidiaries[0]?.id,
+                    },
+                    `Launched "${cloneForm.title}" with full cloned project system!`
+                  );
+                  if (ok) {
+                    setCloneModalTemplate(null);
+                    setActiveSection('projects');
+                  }
+                }}
+                className="space-y-3 text-xs"
+              >
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">New Project Title</label>
+                  <input
+                    autoFocus
+                    required
+                    value={cloneForm.title}
+                    onChange={(e) => setCloneForm({ ...cloneForm, title: e.target.value })}
+                    placeholder="e.g. SmartAIRS Delta State Rollout"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold text-slate-900"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Owning Subsidiary</label>
+                    <select
+                      value={activeSub && !activeSub.isHoldingCompany ? activeSub.id : cloneForm.organizationId}
+                      disabled={Boolean(activeSub && !activeSub.isHoldingCompany)}
+                      onChange={(e) => setCloneForm({ ...cloneForm, organizationId: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-semibold"
+                    >
+                      {(activeSub && !activeSub.isHoldingCompany ? [activeSub] : subsidiaries).map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.legalName}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Portfolio (Optional)</label>
+                    <select
+                      value={cloneForm.portfolioId}
+                      onChange={(e) => setCloneForm({ ...cloneForm, portfolioId: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-semibold"
+                    >
+                      <option value="">Standalone (No Portfolio)</option>
+                      {portfolios.map((pf: any) => (
+                        <option key={pf.id} value={pf.id}>
+                          {pf.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Project Team Lead</label>
+                    <select
+                      value={cloneForm.teamLeadId}
+                      onChange={(e) => setCloneForm({ ...cloneForm, teamLeadId: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 font-semibold"
+                    >
+                      <option value="">Current Signed-In User</option>
+                      {staffOptions.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.legalName}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Start Date</label>
+                    <input
+                      type="date"
+                      value={cloneForm.startDate}
+                      onChange={(e) => setCloneForm({ ...cloneForm, startDate: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 px-2.5 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Target Finish Date</label>
+                    <input
+                      type="date"
+                      value={cloneForm.targetDate}
+                      onChange={(e) => setCloneForm({ ...cloneForm, targetDate: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 px-2.5 py-2"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">New Project Description / Scope Override</label>
+                  <textarea
+                    rows={2}
+                    value={cloneForm.description}
+                    onChange={(e) => setCloneForm({ ...cloneForm, description: e.target.value })}
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setCloneModalTemplate(null)}
+                    className="rounded-xl border border-slate-200 px-4 py-2 font-bold text-slate-600"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="rounded-xl bg-orange-600 px-4 py-2 font-bold text-white hover:bg-orange-700 shadow-2xs"
+                  >
+                    {submitting ? 'Cloning Full System...' : '✦ Launch Cloned Project System'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
 
         {/* Create Project / Sub-Project Modal */}
         {showCreateProjectModal && (() => {

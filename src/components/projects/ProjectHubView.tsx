@@ -16,6 +16,7 @@ import {
   Rocket,
   ShieldAlert,
   Clock,
+  Sparkles,
 } from 'lucide-react';
 import { AssigneeAvatarChip } from './pmUiPrimitives';
 import ProjectMethodologyWorkspace, { getMethodologyTabs } from './ProjectMethodologyViews';
@@ -96,6 +97,32 @@ export default function ProjectHubView({
   };
   const [showFundModal, setShowFundModal] = useState(false);
   const [showSubProjectModal, setShowSubProjectModal] = useState(false);
+  const [savingTemplate, setSavingTemplate] = useState(false);
+  const [templateSavedToast, setTemplateSavedToast] = useState<string | null>(null);
+
+  const handleSaveProjectAsTemplate = async () => {
+    setSavingTemplate(true);
+    try {
+      const res = await fetch('/api/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'SAVE_PROJECT_AS_TEMPLATE',
+          projectId: project.id,
+          templateName: `${project.title} (${project.methodology} System Blueprint)`,
+        }),
+      });
+      if (res.ok) {
+        setTemplateSavedToast(
+          `Saved "${project.title}" as a Full Project System Template! You can launch new projects from it anytime under Templates.`
+        );
+        setTimeout(() => setTemplateSavedToast(null), 5000);
+        await onRefresh();
+      }
+    } finally {
+      setSavingTemplate(false);
+    }
+  };
   const [subProjectForm, setSubProjectForm] = useState({
     title: '',
     methodology: project.methodology || 'SCRUM',
@@ -490,6 +517,16 @@ export default function ProjectHubView({
                   <ExternalLink className="h-3 w-3 text-slate-400" />
                 </a>
               )}
+              <button
+                type="button"
+                disabled={savingTemplate}
+                onClick={() => void handleSaveProjectAsTemplate()}
+                title="Save this project's complete structure (Methodology, Workflow, Sub-Projects, Milestones, Sprints, Docs/PRDs, QA Suite & Starter Stories) into the Templates gallery"
+                className="inline-flex items-center gap-1.5 h-8 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-orange-300 hover:bg-orange-50/40 transition"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-orange-600" />
+                <span>{savingTemplate ? 'Saving Template...' : 'Save as Template'}</span>
+              </button>
               {onOpenNewIssue && (
                 <button
                   type="button"
@@ -508,6 +545,12 @@ export default function ProjectHubView({
               </button>
             </div>
           </div>
+          {templateSavedToast && (
+            <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-800 flex items-center justify-between">
+              <span>✦ {templateSavedToast}</span>
+              <button type="button" onClick={() => setTemplateSavedToast(null)}>✕</button>
+            </div>
+          )}
         </div>
 
         {/* Clean Jira / Linear-Style Underline Navigation Bar (100% Uniform Pill Counts) */}
