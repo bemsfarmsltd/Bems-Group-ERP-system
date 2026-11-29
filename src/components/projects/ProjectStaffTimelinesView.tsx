@@ -120,6 +120,7 @@ export default function ProjectStaffTimelinesView({
   const [deductionModalMember, setDeductionModalMember] = useState<any | null>(null);
   const [deductionAmountNgn, setDeductionAmountNgn] = useState('5000');
   const [deductionReason, setDeductionReason] = useState('');
+  const [showAddMember, setShowAddMember] = useState(false);
 
   const members = useMemo(() => activeProject?.members || [], [activeProject]);
   const graceDays = Number(activeProject?.slaGraceDays ?? 1);
@@ -442,13 +443,16 @@ export default function ProjectStaffTimelinesView({
         </form>
       )}
 
-      {/* Assign New Staff & Timeline Form */}
-      {activeProject && (
+      {/* Optional Compact Add Member Bar */}
+      {activeProject && showAddMember && (
         <form
-          onSubmit={handleAssignStaff}
-          className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm grid grid-cols-1 md:grid-cols-6 gap-3 items-end"
+          onSubmit={async (e) => {
+            await handleAssignStaff(e);
+            setShowAddMember(false);
+          }}
+          className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm flex flex-wrap items-end gap-3"
         >
-          <div className="md:col-span-2">
+          <div className="flex-1 min-w-[220px]">
             <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Staff Member</label>
             <select
               required
@@ -464,7 +468,7 @@ export default function ProjectStaffTimelinesView({
               ))}
             </select>
           </div>
-          <div>
+          <div className="w-52">
             <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Project Role</label>
             <select
               value={assignRole}
@@ -478,46 +482,44 @@ export default function ProjectStaffTimelinesView({
               ))}
             </select>
           </div>
-          <div>
-            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Start Date</label>
-            <input
-              type="date"
-              value={assignStart}
-              onChange={(e) => setAssignStart(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800"
-            />
-          </div>
-          <div>
-            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Completion Deadline</label>
-            <input
-              type="date"
-              value={assignTarget}
-              onChange={(e) => setAssignTarget(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800"
-            />
-          </div>
-          <div>
-            <button
-              type="submit"
-              disabled={busy}
-              className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-700 disabled:opacity-50"
-            >
-              <Plus className="h-3.5 w-3.5" /> Assign Timeline
-            </button>
-          </div>
+          <button
+            type="submit"
+            disabled={busy}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-700 disabled:opacity-50"
+          >
+            <Plus className="h-3.5 w-3.5" /> Add to Project
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowAddMember(false)}
+            className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50"
+          >
+            Cancel
+          </button>
         </form>
       )}
 
       {/* Staff Timelines & SLA Accountability Table */}
       <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
-        <div className="border-b border-slate-100 bg-slate-50/70 px-4 py-2.5 flex items-center justify-between">
+        <div className="border-b border-slate-100 bg-slate-50/70 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] font-bold text-slate-600">
             Click any staff row to open their full Task, Deadline, Excuse &amp; Penalty Review Modal
           </span>
-          <span className="text-[11px] font-semibold text-slate-500">
-            Active Policy: <strong className="text-slate-800">{penaltyPct}% penalty</strong> after{' '}
-            <strong className="text-slate-800">{graceDays} grace day(s)</strong>
-          </span>
+          <div className="flex items-center gap-3">
+            <span className="text-[11px] font-semibold text-slate-500">
+              Active Policy: <strong className="text-slate-800">{penaltyPct}% penalty</strong> after{' '}
+              <strong className="text-slate-800">{graceDays} grace day(s)</strong>
+            </span>
+            {activeProject && (
+              <button
+                type="button"
+                onClick={() => setShowAddMember((v) => !v)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-800 hover:border-orange-300 hover:bg-orange-50"
+              >
+                <Plus className="h-3 w-3 text-orange-600" /> Add Member
+              </button>
+            )}
+          </div>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
@@ -526,8 +528,7 @@ export default function ProjectStaffTimelinesView({
                 <th className="px-4 py-3">Staff Member</th>
                 <th className="px-4 py-3">Assigned Tasks</th>
                 <th className="px-4 py-3">Role</th>
-                <th className="px-4 py-3">Deadline</th>
-                <th className="px-4 py-3">SLA &amp; Variance</th>
+                <th className="px-4 py-3">Task SLA Status</th>
                 <th className="px-4 py-3">Performance / Payroll Impact</th>
                 <th className="px-4 py-3 text-right">Actions</th>
               </tr>
@@ -602,38 +603,24 @@ export default function ProjectStaffTimelinesView({
                         ))}
                       </select>
                     </td>
-                    <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
-                      <input
-                        type="date"
-                        defaultValue={m.targetCompletionDate || ''}
-                        onBlur={(e) =>
-                          void handleUpdateTimeline(m.id, { targetCompletionDate: e.target.value || null })
-                        }
-                        className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-700"
-                      />
-                    </td>
                     <td className="px-4 py-3">
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                          SLA_STYLES[m.slaStatus] || SLA_STYLES.ON_TRACK
-                        }`}
-                      >
-                        {m.slaStatus === 'OVERDUE' || m.slaStatus === 'COMPLETED_LATE' ? (
-                          <AlertTriangle className="h-3 w-3" />
-                        ) : String(m.slaStatus).startsWith('COMPLETED') ? (
-                          <CheckCircle2 className="h-3 w-3" />
-                        ) : (
-                          <Clock className="h-3 w-3" />
-                        )}
-                        {String(m.slaStatus || 'ON_TRACK').replace(/_/g, ' ')}
-                      </span>
-                      <div
-                        className={`text-[10px] mt-1 font-semibold ${
-                          delta.overdue ? 'text-rose-600' : 'text-slate-500'
-                        }`}
-                      >
-                        {delta.text}
-                      </div>
+                      {overdueTasks.length > 0 ? (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[10px] font-bold text-rose-700">
+                          <AlertTriangle className="h-3 w-3" /> {overdueTasks.length} OVERDUE
+                        </span>
+                      ) : mTasks.some((t) => getTaskGraceState(t, graceDays).pastDue) ? (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[10px] font-bold text-amber-800">
+                          <Clock className="h-3 w-3" /> IN GRACE PERIOD
+                        </span>
+                      ) : mTasks.length > 0 && mTasks.every((t) => getTaskGraceState(t, graceDays).done) ? (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                          <CheckCircle2 className="h-3 w-3" /> ALL FULFILLED
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                          <Clock className="h-3 w-3" /> ON TRACK
+                        </span>
+                      )}
                     </td>
                     <td className="px-4 py-3 max-w-[240px]">
                       {m.salaryDeductionFlagged || totalPenaltyMinor > 0 ? (

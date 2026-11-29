@@ -103,6 +103,19 @@ export async function POST(req: Request) {
         },
       });
 
+      if (item.assigneeId) {
+        await prisma.projectMember.upsert({
+          where: { projectId_employeeId: { projectId, employeeId: item.assigneeId } },
+          update: {},
+          create: {
+            projectId,
+            employeeId: item.assigneeId,
+            projectRole: 'PROJECT_MEMBER',
+            raciRole: 'R',
+          },
+        });
+      }
+
       // Auto-spawn subtasks from ProjectIssueTemplate or explicit subtasks array
       let subtaskTitles: string[] = Array.isArray(body.subtasks)
         ? body.subtasks.map((s: any) => String(s).trim()).filter(Boolean)
@@ -431,6 +444,19 @@ export async function PATCH(req: Request) {
         version: { increment: 1 },
       },
     });
+
+    if (body.assigneeId && updated.assigneeId) {
+      await prisma.projectMember.upsert({
+        where: { projectId_employeeId: { projectId: existing.projectId, employeeId: updated.assigneeId } },
+        update: {},
+        create: {
+          projectId: existing.projectId,
+          employeeId: updated.assigneeId,
+          projectRole: 'PROJECT_MEMBER',
+          raciRole: 'R',
+        },
+      });
+    }
 
     const activityCreates: Array<{
       organizationId: string;
