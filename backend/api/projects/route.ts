@@ -8,6 +8,7 @@ import {
   DEFAULT_WORKFLOWS,
 } from '@/lib/projectRouteHelper';
 import { decryptCredentialSecret, encryptCredentialSecret } from '@/lib/credentialVault';
+import { getDistributedCache, setDistributedCache, invalidateDistributedCache } from '@/lib/server-cache';
 
 function parseGitHubOwnerRepo(repoUrl?: string | null): { owner: string; repo: string } | null {
   if (!repoUrl) return null;
@@ -119,11 +120,10 @@ async function ghFetch(path: string, token: string | null, init?: RequestInit) {
   return { ok: res.ok, status: res.status, data };
 }
 
-const PROJECTS_WS_CACHE = new Map<string, { expiresAt: number; payload: any }>();
 const PROJECTS_WS_TTL_MS = 15_000;
 
 export function invalidateProjectsWorkspaceCache() {
-  PROJECTS_WS_CACHE.clear();
+  void invalidateDistributedCache('projects:ws:');
 }
 
 export async function GET(req: Request) {
@@ -134,10 +134,10 @@ export async function GET(req: Request) {
     const isStaffView = new URL(req.url).searchParams.get('view') === 'staff';
     const effectiveExecutive = isExecutive && !isStaffView;
 
-    const cacheKey = `${actor.id}:${effectiveExecutive ? 'EXEC' : 'STAFF'}:${useSubFilter ? allowedSubIds.join(',') : 'ALL'}`;
-    const cached = PROJECTS_WS_CACHE.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now()) {
-      return NextResponse.json(cached.payload, { headers: { 'X-Bems-Cache': 'HIT' } });
+    const cacheKey = `projects:ws:${actor.id}:${effectiveExecutive ? 'EXEC' : 'STAFF'}:${useSubFilter ? allowedSubIds.join(',') : 'ALL'}`;
+    const cached = await getDistributedCache<any>(cacheKey);
+    if (cached) {
+      return NextResponse.json(cached, { headers: { 'X-Bems-Cache': 'HIT' } });
     }
 
     const orgFilter = useSubFilter ? { organizationId: { in: allowedSubIds } } : {};
@@ -608,7 +608,7 @@ export async function GET(req: Request) {
           openRisks: visibleRisks.filter((r) => ['OPEN', 'MITIGATING'].includes(r.status)).length,
         },
       });
-    PROJECTS_WS_CACHE.set(cacheKey, { expiresAt: Date.now() + PROJECTS_WS_TTL_MS, payload: responsePayload });
+    await setDistributedCache(cacheKey, responsePayload, PROJECTS_WS_TTL_MS);
     return NextResponse.json(responsePayload, { headers: { 'X-Bems-Cache': 'MISS' } });
   } catch (error) {
     console.error('GET /api/projects error:', error);

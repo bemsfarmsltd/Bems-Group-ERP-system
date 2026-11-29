@@ -2,6 +2,7 @@ import { assertGroupIdentityUpdate } from '@/lib/organization-identity';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuthenticatedEmployee, hasAnyRole, hasEmployeePermission } from '@/lib/auth';
+import { getDistributedCache, setDistributedCache, invalidateDistributedCache } from '@/lib/server-cache';
 
 export async function GET(request: Request) {
   try {
@@ -12,6 +13,9 @@ export async function GET(request: Request) {
       (hasAnyRole(actor, ['CUSTOM_ADMIN']) &&
         (hasEmployeePermission(actor, 'finance') || hasEmployeePermission(actor, 'control-center')));
     if (!canViewOrganizations) return NextResponse.json({ error: 'Executive access is required.' }, { status: 403 });
+    const cacheKey = `orgs:list:v1:${actor.id}`;
+    const cached = await getDistributedCache<any>(cacheKey);
+    if (cached) return NextResponse.json(cached, { headers: { 'X-Bems-Cache': 'HIT' } });
     // Ensure BEMS Group always exists in the database as the master holding entity
     const existingGroup = await prisma.organization.findFirst({
       where: { code: 'BEMS-GROUP' },
@@ -51,7 +55,7 @@ export async function GET(request: Request) {
       return 0;
     });
 
-    return NextResponse.json({
+    const orgPayload = {
       organizations: sortedOrgs.map(o => {
         const totalBudget = o.budgets.reduce((sum, b) => sum + (Number(b.totalAmount) || 0), 0);
         const industrySetting = o.settings.find(s => s.key === 'SUBSIDIARY_INDUSTRY');
@@ -102,7 +106,9 @@ export async function GET(request: Request) {
           budget: totalBudget,
         };
       })
-    });
+    };
+    await setDistributedCache(cacheKey, orgPayload, 30_000);
+    return NextResponse.json(orgPayload, { headers: { 'X-Bems-Cache': 'MISS' } });
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
@@ -110,6 +116,7 @@ export async function GET(request: Request) {
 
 export async function POST(req: Request) {
   try {
+    await invalidateDistributedCache('orgs:list:');
     const actor = await getAuthenticatedEmployee(req);
     if (!actor) return NextResponse.json({ error: 'Sign in to manage subsidiaries.' }, { status: 401 });
     if (!hasAnyRole(actor, ['SYSTEM_ADMIN', 'SUPER_ADMIN', 'GMD'])) return NextResponse.json({ error: 'Only the Super Admin or GMD can create subsidiaries.' }, { status: 403 });

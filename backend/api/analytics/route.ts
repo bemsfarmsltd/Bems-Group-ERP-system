@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getAuthenticatedEmployee, hasAnyRole, hasEmployeePermission } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { toSystemRequestId } from '@/lib/request-id';
+import { getDistributedCache, setDistributedCache } from '@/lib/server-cache';
 
 export const dynamic = 'force-dynamic';
 
@@ -44,6 +45,11 @@ export async function GET(request: Request) {
   const rawSubsidiary = searchParams.get('subsidiaryId') || searchParams.get('subsidiary') || 'ALL';
   const category = searchParams.get('category') || 'ALL';
   const status = searchParams.get('status') || 'ALL';
+  const cacheKey = `analytics:v1:${actor.id}:${period}:${rawSubsidiary}:${category}:${status}`;
+  const cached = await getDistributedCache<any>(cacheKey);
+  if (cached) {
+    return NextResponse.json(cached, { headers: { 'X-Bems-Cache': 'HIT' } });
+  }
   const now = new Date();
   const { start, end, previousStart, previousEnd } = periodBounds(period, now);
 
@@ -180,7 +186,7 @@ export async function GET(request: Request) {
   const approvedDueNext30Days = sum(upcomingUnpaid);
   const trailingMonthlyPaidAverage = sum(recentPayments) / 3;
 
-  return NextResponse.json({
+  const analyticsPayload = {
     asOf: now.toISOString(), period, range: { from: start.toISOString(), to: end.toISOString() },
     filters: { category, status },
     availableSubsidiaries: availableSubsidiaries.map(row => ({ id: row.id, name: row.legalName })),
@@ -206,7 +212,9 @@ export async function GET(request: Request) {
     pipelineStages: stageRows.map(stage => ({ label: stage.label, count: stage.rows.length, amountMinor: sum(stage.rows) })),
     statuses: [...statusMap.entries()].map(([label, count]) => ({ label: label.replaceAll('_', ' '), count })).sort((a, b) => b.count - a.count),
     decisionQueue,
-  }, {
-    headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0' }
+  };
+  await setDistributedCache(cacheKey, analyticsPayload, 25_000);
+  return NextResponse.json(analyticsPayload, {
+    headers: { 'X-Bems-Cache': 'MISS', 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0' }
   });
 }

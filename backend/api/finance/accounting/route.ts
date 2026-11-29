@@ -8,6 +8,7 @@ import { prisma } from '@/lib/prisma';
 import { canActorApproveFunds, canApproveWalletRelease } from '@/lib/gmd-access';
 import { executeFinanceAction } from '@/lib/finance/actions';
 import { extractRequestForensics } from '@/lib/audit-forensics';
+import { getDistributedCache, setDistributedCache, invalidateDistributedCache } from '@/lib/server-cache';
 import { dateField, field, invalid } from '@/lib/finance/ledger';
 import { readFinanceWorkspace } from '@/lib/finance/read';
 
@@ -40,6 +41,10 @@ export async function GET(request: Request) {
     const month = dateField((query.get('month') ?? new Date().toISOString().slice(0, 7)) + '-01', 'report month').slice(0, 7);
     const consolidated = query.get('consolidated') === 'true';
     if (consolidated && !canConsolidate) invalid('Consolidation requires access to the whole NGN group.', 403);
+    const cacheKey = `finance:accounting:${org.id}:${consolidated}:${month}:${actor.role}`;
+    const cached = await getDistributedCache<any>(cacheKey);
+    if (cached) return walletJson(cached);
+
     const bookIds = consolidated ? organizations.map(org => org.id) : [org.id];
     const [result, projectSlaDeductions] = await Promise.all([
       readFinanceWorkspace({ organizationId: org.id, bookIds, consolidated, month }),
@@ -50,9 +55,11 @@ export async function GET(request: Request) {
         take: 40,
       }),
     ]);
-    return walletJson({ ...result, projectSlaDeductions, organizations, entity: org.id, month, canConsolidate,
+    const payload = { ...result, projectSlaDeductions, organizations, entity: org.id, month, canConsolidate,
       canManage: hasActionPermission(actor.role, actor.customAdminPermissions, 'finance', category, 'manage_accounting'),
-      canClose: canApproveWalletRelease(actor), canPost: await canActorApproveFunds(actor) });
+      canClose: canApproveWalletRelease(actor), canPost: await canActorApproveFunds(actor) };
+    await setDistributedCache(cacheKey, payload, 20_000);
+    return walletJson(payload);
   });
 }
 
@@ -81,6 +88,7 @@ export async function POST(request: Request) {
         targetId: String(target), action, correlationId: randomUUID(),
         module: 'ACCOUNTING', ...forensics,
       } });
+      await invalidateDistributedCache('finance:accounting:');
       return { success: true, result: target };
     }, { timeout: 20000 });
   });

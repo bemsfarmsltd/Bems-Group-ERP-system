@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { resolveOperationsContext } from '@/lib/opsRouteHelper';
 import { ensureOperationsSchema } from '@/lib/ops-ensure-schema';
 import { resolveOrganizationBranding } from '@/lib/subsidiary-branding';
+import { getDistributedCache, setDistributedCache } from '@/lib/server-cache';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,6 +19,10 @@ export async function GET(request: Request) {
     const serviceId = searchParams.get('serviceId') || '';
     const status = searchParams.get('status') || '';
     const priority = searchParams.get('priority') || '';
+
+    const cacheKey = `ops:overview:v1:${ctx.actor?.id || 'anon'}:${orgId}:${siteId}:${serviceId}:${status}:${priority}`;
+    const cached = await getDistributedCache<any>(cacheKey);
+    if (cached) return NextResponse.json(cached, { headers: { 'X-Bems-Cache': 'HIT' } });
 
     const orgWhere = orgId
       ? { organizationId: orgId }
@@ -125,7 +130,7 @@ export async function GET(request: Request) {
         createdAt: log.createdAt.toISOString(),
       }));
 
-    return NextResponse.json({
+    const opsPayload = {
       lastUpdatedAt: now.toISOString(),
       kpis: {
         totalWorkOrders: workOrders.length,
@@ -161,7 +166,9 @@ export async function GET(request: Request) {
         };
       }),
       staffOptions: employees,
-    });
+    };
+    await setDistributedCache(cacheKey, opsPayload, 15_000);
+    return NextResponse.json(opsPayload, { headers: { 'X-Bems-Cache': 'MISS' } });
   } catch (error) {
     console.error('Operations overview error:', error);
     return NextResponse.json({ error: 'Could not load Operations Command Centre.' }, { status: 500 });
