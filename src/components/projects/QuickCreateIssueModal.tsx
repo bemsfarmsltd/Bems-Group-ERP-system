@@ -46,11 +46,15 @@ export default function QuickCreateIssueModal({
 }: QuickCreateIssueModalProps) {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [asA, setAsA] = useState('');
+  const [iWant, setIWant] = useState('');
+  const [soThat, setSoThat] = useState('');
+  const [acceptanceCriteria, setAcceptanceCriteria] = useState('');
   const [projectId, setProjectId] = useState(defaultProjectId || projects[0]?.id || '');
   const [teamId, setTeamId] = useState(defaultTeamId || '');
   const [status, setStatus] = useState(defaultStatus || 'TODO');
   const [priority, setPriority] = useState('MEDIUM');
-  const [itemType, setItemType] = useState('TASK');
+  const [itemType, setItemType] = useState('STORY');
   const [assigneeId, setAssigneeId] = useState('');
   const [sprintId, setSprintId] = useState('');
   const [parentId, setParentId] = useState('');
@@ -62,10 +66,23 @@ export default function QuickCreateIssueModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
+  React.useEffect(() => {
+    if (defaultProjectId) setProjectId(defaultProjectId);
+  }, [defaultProjectId]);
+  React.useEffect(() => {
+    if (defaultStatus) setStatus(defaultStatus);
+  }, [defaultStatus]);
+
   if (!open) return null;
 
-  const activeProjectId = projectId || projects[0]?.id || '';
+  const activeProjectId = defaultProjectId || projectId || projects[0]?.id || '';
+  const activeProject = projects.find((p) => p.id === activeProjectId) || projects[0] || null;
   const activeTeam = teams.find((t) => t.id === teamId) || teams[0];
+
+  const composedUserStory =
+    asA.trim() || iWant.trim() || soThat.trim()
+      ? `As a ${asA.trim() || 'user'}, I want ${iWant.trim() || title.trim() || 'this capability'}, so that ${soThat.trim() || 'we achieve the expected outcome'}.`
+      : '';
 
   const toggleLabel = (name: string) => {
     setSelectedLabels((prev) => (prev.includes(name) ? prev.filter((l) => l !== name) : [...prev, name]));
@@ -98,6 +115,13 @@ export default function QuickCreateIssueModal({
           dueDate: dueDate || null,
           storyPoints: storyPoints ? Number(storyPoints) : null,
           labelsJson: selectedLabels.length ? JSON.stringify(selectedLabels) : null,
+          acceptanceCriteria: acceptanceCriteria.trim() || null,
+          customFieldsJson: JSON.stringify({
+            userStory: composedUserStory || null,
+            userStoryRole: asA.trim() || null,
+            userStoryAction: iWant.trim() || null,
+            userStoryOutcome: soThat.trim() || null,
+          }),
           templateId: templateId || null,
         }),
       });
@@ -109,6 +133,10 @@ export default function QuickCreateIssueModal({
       await onCreated();
       setTitle('');
       setDescription('');
+      setAsA('');
+      setIWant('');
+      setSoThat('');
+      setAcceptanceCriteria('');
       if (!createMore) {
         onClose();
       }
@@ -133,11 +161,13 @@ export default function QuickCreateIssueModal({
       >
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3 bg-slate-50/70">
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
-            <span className="rounded bg-orange-100 px-1.5 py-0.5 font-bold text-orange-700">
-              {activeTeam?.key || 'BEMS'}
+            <span className="rounded bg-orange-100 px-1.5 py-0.5 font-mono font-bold text-orange-700">
+              {activeProject?.projectCode || activeTeam?.key || 'BEMS'}
             </span>
             <span>›</span>
-            <span className="text-slate-900 font-bold">New issue</span>
+            <span className="text-slate-900 font-bold">
+              {activeProject ? `${activeProject.title} — New Issue & User Story` : 'New Issue & User Story'}
+            </span>
           </div>
           <button
             type="button"
@@ -190,17 +220,82 @@ export default function QuickCreateIssueModal({
             required
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="Issue title"
+            placeholder="Issue / Story Title (e.g. Offline Biometric Check-In & Sync)"
             className="w-full text-base font-bold text-slate-900 placeholder:text-slate-400 focus:outline-none"
           />
 
-          <textarea
-            rows={3}
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="Add description, acceptance criteria, or context..."
-            className="w-full resize-none text-sm text-slate-700 placeholder:text-slate-400 focus:outline-none"
-          />
+          {/* Structured Agile User Story Builder (Every Issue has a User Story) */}
+          <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-700">
+                📖 Structured User Story (Who · What · Why)
+              </span>
+              {composedUserStory && (
+                <span className="text-[10px] font-bold text-emerald-700">✓ Story Formatted</span>
+              )}
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <div>
+                <label className="block text-[10px] font-bold text-slate-600 mb-0.5">As a (User / Persona)</label>
+                <input
+                  value={asA}
+                  onChange={(e) => setAsA(e.target.value)}
+                  placeholder="e.g. Field Operations Officer"
+                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold text-slate-600 mb-0.5">I want to (Capability / Action)</label>
+                <input
+                  value={iWant}
+                  onChange={(e) => setIWant(e.target.value)}
+                  placeholder="e.g. capture face attendance offline"
+                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold text-slate-600 mb-0.5">So that (Business Value / Outcome)</label>
+                <input
+                  value={soThat}
+                  onChange={(e) => setSoThat(e.target.value)}
+                  placeholder="e.g. remote sites never lose records"
+                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900"
+                />
+              </div>
+            </div>
+            {composedUserStory && (
+              <div className="rounded-lg bg-white border border-indigo-100 px-2.5 py-1.5 text-[11px] italic text-slate-700">
+                &ldquo;{composedUserStory}&rdquo;
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div>
+              <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                Technical Description &amp; Context
+              </label>
+              <textarea
+                rows={2}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Technical notes, implementation details, or API endpoints..."
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs text-slate-800 focus:bg-white focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                Acceptance Criteria (Definition of Done)
+              </label>
+              <textarea
+                rows={2}
+                value={acceptanceCriteria}
+                onChange={(e) => setAcceptanceCriteria(e.target.value)}
+                placeholder="- Given / When / Then...&#10;- All edge cases & QA verified"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs text-slate-800 focus:bg-white focus:outline-none"
+              />
+            </div>
+          </div>
 
           {/* Linear-style inline property pills */}
           <div className="flex flex-wrap items-center gap-2 pt-2">
@@ -260,17 +355,23 @@ export default function QuickCreateIssueModal({
               ))}
             </select>
 
-            <select
-              value={activeProjectId}
-              onChange={(e) => setProjectId(e.target.value)}
-              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 focus:outline-none max-w-[180px]"
-            >
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.projectCode} · {p.title}
-                </option>
-              ))}
-            </select>
+            {defaultProjectId && activeProject ? (
+              <span className="inline-flex items-center gap-1 rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1 text-xs font-bold text-orange-800">
+                {activeProject.projectCode} · {activeProject.title}
+              </span>
+            ) : (
+              <select
+                value={activeProjectId}
+                onChange={(e) => setProjectId(e.target.value)}
+                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 focus:outline-none max-w-[180px]"
+              >
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.projectCode} · {p.title}
+                  </option>
+                ))}
+              </select>
+            )}
 
             {teams.length > 0 && (
               <select

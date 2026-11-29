@@ -61,6 +61,10 @@ export default function JiraIssueSidePanel({
     }
   }, [item.customFieldsJson]);
   const [prUrl, setPrUrl] = useState(customFields.githubPrUrl || '');
+  const [userStory, setUserStory] = useState(
+    customFields.userStory ||
+      `As a project stakeholder, I want to ${String(item.title || '').toLowerCase()}, so that we deliver measurable value on ${project?.title || 'this project'}.`
+  );
 
   const itemTimeEntries = useMemo(
     () => timeEntries.filter((t) => t.workItemId === item.id),
@@ -80,7 +84,11 @@ export default function JiraIssueSidePanel({
         title: title.trim() || item.title,
         description,
         acceptanceCriteria,
-        customFieldsJson: JSON.stringify({ ...customFields, githubPrUrl: prUrl.trim() }),
+        customFieldsJson: JSON.stringify({
+          ...customFields,
+          githubPrUrl: prUrl.trim(),
+          userStory: userStory.trim(),
+        }),
       });
     } finally {
       setBusy(false);
@@ -335,10 +343,25 @@ export default function JiraIssueSidePanel({
             </div>
           </div>
 
-          {/* Description & Acceptance Criteria */}
+          {/* User Story, Description & Acceptance Criteria */}
           <div className="space-y-3">
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label className="block text-[11px] font-extrabold uppercase text-indigo-700">
+                  📖 User Story (As a... I want... So that...)
+                </label>
+                <span className="text-[10px] font-bold text-indigo-600">Shown on Board Card</span>
+              </div>
+              <textarea
+                rows={2}
+                value={userStory}
+                onChange={(e) => setUserStory(e.target.value)}
+                placeholder="As a [user persona], I want to [capability/action], so that [business value/outcome]..."
+                className="w-full rounded-lg border border-indigo-200 bg-white px-3 py-2 text-xs font-medium text-slate-800"
+              />
+            </div>
             <div>
-              <label className="block text-[11px] font-extrabold uppercase text-slate-600 mb-1">Description</label>
+              <label className="block text-[11px] font-extrabold uppercase text-slate-600 mb-1">Technical Description</label>
               <textarea
                 rows={3}
                 value={description}

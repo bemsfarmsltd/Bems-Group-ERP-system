@@ -320,18 +320,23 @@ export default function MethodologyToolbar({
                 </div>
                 {(
                   [
+                    ['showUserStory', 'User Story Narrative'],
+                    ['showDescription', 'Description & Spec Snippet'],
                     ['showType', 'Issue Type Badge'],
-                    ['showPoints', 'Story Points'],
+                    ['showPriorityLabel', 'Priority Pill (Urgent/High)'],
+                    ['showPoints', 'Story Points & Est. Hours'],
+                    ['showSprintPhase', 'Sprint / Milestone & Labels'],
                     ['showDueDate', 'Due Date'],
-                    ['showAssignee', 'Assignee Avatar'],
-                    ['showSubtasks', 'Subtasks Progress'],
+                    ['showCycleAge', 'Cycle Time / Age Indicator'],
+                    ['showAssignee', 'Assignee Name & Avatar'],
+                    ['showSubtasks', 'Subtasks & Acceptance Progress'],
                   ] as const
                 ).map(([k, lbl]) => (
                   <label key={k} className="flex items-center justify-between text-[11px] text-slate-700 cursor-pointer">
                     <span>{lbl}</span>
                     <input
                       type="checkbox"
-                      checked={cardPrefs[k]}
+                      checked={cardPrefs[k] !== false}
                       onChange={(e) => onChangeCardPrefs({ ...cardPrefs, [k]: e.target.checked })}
                     />
                   </label>

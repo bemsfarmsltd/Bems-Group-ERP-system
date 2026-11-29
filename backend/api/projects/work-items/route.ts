@@ -92,6 +92,7 @@ export async function POST(req: Request) {
           labelsJson: body.labelsJson ? String(body.labelsJson) : null,
           acceptanceCriteria: body.acceptanceCriteria ? String(body.acceptanceCriteria) : null,
           checklistJson: body.checklistJson ? String(body.checklistJson) : null,
+          customFieldsJson: body.customFieldsJson ? String(body.customFieldsJson) : null,
         },
       });
 
@@ -387,6 +388,12 @@ export async function PATCH(req: Request) {
         storyPoints: body.storyPoints !== undefined ? (body.storyPoints !== null ? Number(body.storyPoints) : null) : existing.storyPoints,
         estimatedHours: body.estimatedHours !== undefined ? (body.estimatedHours !== null ? Number(body.estimatedHours) : null) : existing.estimatedHours,
         labelsJson: body.labelsJson !== undefined ? (body.labelsJson ? String(body.labelsJson) : null) : existing.labelsJson,
+        acceptanceCriteria:
+          body.acceptanceCriteria !== undefined
+            ? body.acceptanceCriteria
+              ? String(body.acceptanceCriteria)
+              : null
+            : existing.acceptanceCriteria,
         customFieldsJson: body.customFieldsJson !== undefined ? (body.customFieldsJson ? String(body.customFieldsJson) : null) : existing.customFieldsJson,
         isBlocked: body.isBlocked !== undefined ? Boolean(body.isBlocked) : nextStatus === 'BLOCKED',
         completedAt: ['DONE', 'ACCEPTED'].includes(nextStatus) ? existing.completedAt || new Date() : null,

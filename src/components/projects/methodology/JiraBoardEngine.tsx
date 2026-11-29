@@ -56,6 +56,41 @@ export function JiraCard({
   const subtasksDone = subtasks.filter((s) => s.status === 'DONE').length;
   const overdue = item.dueDate && item.status !== 'DONE' && item.dueDate < new Date().toISOString().slice(0, 10);
 
+  let customFields: Record<string, any> = {};
+  try {
+    if (item.customFieldsJson) customFields = JSON.parse(item.customFieldsJson) || {};
+  } catch {}
+
+  let labels: string[] = [];
+  try {
+    if (item.labelsJson) {
+      const parsed = JSON.parse(item.labelsJson);
+      if (Array.isArray(parsed)) labels = parsed;
+    }
+  } catch {}
+
+  const userStoryText =
+    customFields.userStory ||
+    `As a project stakeholder, I want to ${String(item.title || '').toLowerCase()}, so that we deliver measurable progress.`;
+
+  const ageDays = item.updatedAt || item.createdAt
+    ? Math.max(0, Math.floor((Date.now() - new Date(item.updatedAt || item.createdAt).getTime()) / 86400000))
+    : 0;
+
+  const priorityKey = String(item.priority || 'MEDIUM').toUpperCase();
+  const priorityBadgeCls =
+    priorityKey === 'URGENT'
+      ? 'bg-red-50 text-red-700 border-red-200'
+      : priorityKey === 'HIGH'
+      ? 'bg-orange-50 text-orange-700 border-orange-200'
+      : priorityKey === 'LOW'
+      ? 'bg-slate-100 text-slate-600 border-slate-200'
+      : 'bg-blue-50 text-blue-700 border-blue-200';
+
+  const commentCount = item._count?.comments || 0;
+  const timeEntryCount = item._count?.timeEntries || 0;
+  const isDetailed = cardPrefs.density !== 'COMPACT';
+
   return (
     <div
       draggable
@@ -65,59 +100,160 @@ export function JiraCard({
       }}
       onClick={() => onSelect(item)}
       className={`group cursor-pointer rounded-xl border bg-white transition hover:border-orange-300 hover:shadow-md ${
-        cardPrefs.density === 'COMPACT' ? 'p-2' : 'p-3'
-      } ${isBlocked ? 'border-red-300 bg-red-50/30' : 'border-slate-200 shadow-xs'}`}
+        !isDetailed ? 'p-2.5' : 'p-3.5'
+      } ${isBlocked ? 'border-red-300 bg-red-50/30' : 'border-slate-200 shadow-2xs'}`}
     >
-      <div className="flex items-center justify-between gap-1.5 mb-1">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <span className="font-mono text-[10px] font-bold text-orange-700 shrink-0">{item.itemKey}</span>
+      {/* Top Row: Key + Type Badge + Priority Pill + Cycle Age */}
+      <div className="flex items-center justify-between gap-1.5 mb-1.5">
+        <div className="flex flex-wrap items-center gap-1 min-w-0">
+          <span className="font-mono text-[10px] font-black text-orange-700 shrink-0">{item.itemKey}</span>
           {cardPrefs.showType && (
-            <span className={`rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase ${ISSUE_TYPE_STYLE[typeKey] || ISSUE_TYPE_STYLE.TASK}`}>
+            <span
+              className={`rounded border px-1.5 py-0.5 text-[9px] font-extrabold uppercase ${
+                ISSUE_TYPE_STYLE[typeKey] || ISSUE_TYPE_STYLE.TASK
+              }`}
+            >
               {typeKey}
             </span>
           )}
-        </div>
-        <PriorityBars priority={item.priority} />
-      </div>
-
-      <p className={`font-semibold text-slate-900 leading-snug group-hover:text-orange-700 ${cardPrefs.density === 'COMPACT' ? 'text-[11px] line-clamp-1' : 'text-xs line-clamp-2'}`}>
-        {item.title}
-      </p>
-
-      {isBlocked && (
-        <div className="mt-1.5 inline-flex items-center gap-1 rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700">
-          <AlertTriangle className="h-3 w-3" /> Blocked
-        </div>
-      )}
-
-      {cardPrefs.density === 'DETAILED' && cardPrefs.showSubtasks && subtasks.length > 0 && (
-        <div className="mt-2 flex items-center gap-1.5 text-[10px] text-slate-500">
-          <CheckSquare className="h-3 w-3 text-emerald-600" />
-          <span>{subtasksDone}/{subtasks.length}</span>
-          <div className="flex-1 h-1 rounded-full bg-slate-200 overflow-hidden">
-            <div className="h-full bg-emerald-600" style={{ width: `${Math.round((subtasksDone / subtasks.length) * 100)}%` }} />
-          </div>
-        </div>
-      )}
-
-      <div className="mt-2.5 flex items-center justify-between gap-1.5 border-t border-slate-100 pt-2">
-        <div className="flex items-center gap-1.5 min-w-0">
-          {cardPrefs.showAssignee &&
-            (item.assignee?.legalName ? (
-              <AssigneeAvatarChip name={item.assignee.legalName} size={20} />
-            ) : (
-              <span className="text-[10px] text-slate-400">Unassigned</span>
-            ))}
-          {cardPrefs.showDueDate && item.dueDate && (
-            <span className={`text-[10px] font-semibold truncate ${overdue ? 'text-red-600' : 'text-slate-500'}`}>
-              {String(item.dueDate).slice(5, 10)}
+          {cardPrefs.showPriorityLabel !== false && (
+            <span className={`rounded border px-1.5 py-0.5 text-[9px] font-extrabold uppercase ${priorityBadgeCls}`}>
+              {priorityKey}
             </span>
           )}
         </div>
         <div className="flex items-center gap-1 shrink-0">
-          {cardPrefs.showPoints && Number(item.storyPoints || 0) > 0 && (
-            <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-extrabold text-slate-700">
-              {item.storyPoints}p
+          {cardPrefs.showCycleAge !== false && (
+            <span
+              className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold ${
+                ageDays >= 5
+                  ? 'bg-red-50 text-red-700 border border-red-200'
+                  : ageDays >= 2
+                  ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                  : 'bg-slate-100 text-slate-600'
+              }`}
+              title="Days in current stage"
+            >
+              {ageDays}d
+            </span>
+          )}
+          <PriorityBars priority={item.priority} />
+        </div>
+      </div>
+
+      {/* Issue Title */}
+      <p
+        className={`font-bold text-slate-900 leading-snug group-hover:text-orange-700 ${
+          !isDetailed ? 'text-[11px] line-clamp-1' : 'text-xs line-clamp-2'
+        }`}
+      >
+        {item.title}
+      </p>
+
+      {/* Structured User Story Box (Always visible in Detailed mode when enabled) */}
+      {isDetailed && cardPrefs.showUserStory !== false && (
+        <div className="mt-2 rounded-lg border border-indigo-100 bg-indigo-50/45 px-2.5 py-1.5 text-[10.5px] leading-relaxed text-slate-700">
+          <span className="font-extrabold uppercase text-[9px] text-indigo-700 mr-1">User Story:</span>
+          <span className="italic line-clamp-2">{userStoryText}</span>
+        </div>
+      )}
+
+      {/* Technical Description or Acceptance Criteria Preview */}
+      {isDetailed && cardPrefs.showDescription !== false && (item.description || item.acceptanceCriteria) && (
+        <p className="mt-1.5 text-[10.5px] text-slate-500 line-clamp-2 leading-relaxed">
+          {item.description || item.acceptanceCriteria}
+        </p>
+      )}
+
+      {/* Sprint / Phase / Parent / Labels Pills */}
+      {isDetailed &&
+        cardPrefs.showSprintPhase !== false &&
+        (item.sprint?.name || item.milestone?.title || item.parent?.itemKey || labels.length > 0) && (
+          <div className="mt-2 flex flex-wrap items-center gap-1">
+            {item.sprint?.name && (
+              <span className="rounded bg-orange-50 border border-orange-200/80 px-1.5 py-0.5 text-[9px] font-bold text-orange-700">
+                ⚡ {item.sprint.name}
+              </span>
+            )}
+            {item.milestone?.title && (
+              <span className="rounded bg-emerald-50 border border-emerald-200/80 px-1.5 py-0.5 text-[9px] font-bold text-emerald-700 truncate max-w-[140px]">
+                ◆ {item.milestone.title}
+              </span>
+            )}
+            {item.parent?.itemKey && (
+              <span className="rounded bg-purple-50 border border-purple-200/80 px-1.5 py-0.5 text-[9px] font-bold text-purple-700">
+                ↳ {item.parent.itemKey}
+              </span>
+            )}
+            {labels.slice(0, 2).map((lbl) => (
+              <span
+                key={lbl}
+                className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-semibold text-slate-600"
+              >
+                #{lbl}
+              </span>
+            ))}
+          </div>
+        )}
+
+      {isBlocked && (
+        <div className="mt-1.5 inline-flex items-center gap-1 rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700">
+          <AlertTriangle className="h-3 w-3" /> Blocked{item.blockerReason ? `: ${item.blockerReason}` : ''}
+        </div>
+      )}
+
+      {/* Subtasks Progress Bar */}
+      {isDetailed && cardPrefs.showSubtasks && subtasks.length > 0 && (
+        <div className="mt-2 flex items-center gap-1.5 text-[10px] text-slate-600">
+          <CheckSquare className="h-3 w-3 text-emerald-600 shrink-0" />
+          <span className="font-bold">
+            {subtasksDone}/{subtasks.length} subtasks
+          </span>
+          <div className="flex-1 h-1.5 rounded-full bg-slate-200 overflow-hidden">
+            <div
+              className="h-full bg-emerald-600"
+              style={{ width: `${Math.round((subtasksDone / subtasks.length) * 100)}%` }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Footer: Assignee Name + Avatar | Due Date | Story Points / Hours | Quick Status */}
+      <div className="mt-2.5 flex items-center justify-between gap-1.5 border-t border-slate-100 pt-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          {cardPrefs.showAssignee &&
+            (item.assignee?.legalName ? (
+              <div className="inline-flex items-center gap-1.5 min-w-0">
+                <AssigneeAvatarChip name={item.assignee.legalName} size={20} />
+                {isDetailed && (
+                  <span className="text-[10.5px] font-semibold text-slate-700 truncate max-w-[95px]">
+                    {item.assignee.legalName.split(' ')[0]}
+                  </span>
+                )}
+              </div>
+            ) : (
+              <span className="text-[10px] font-medium text-slate-400">Unassigned</span>
+            ))}
+          {cardPrefs.showDueDate && item.dueDate && (
+            <span
+              className={`rounded px-1.5 py-0.5 text-[9.5px] font-bold truncate ${
+                overdue ? 'bg-red-50 text-red-600' : 'bg-slate-100 text-slate-600'
+              }`}
+            >
+              📅 {String(item.dueDate).slice(5, 10)}
+            </span>
+          )}
+          {(commentCount > 0 || timeEntryCount > 0) && (
+            <span className="text-[9.5px] font-semibold text-slate-400">
+              {commentCount > 0 ? `💬${commentCount} ` : ''}
+              {timeEntryCount > 0 ? `⏱${timeEntryCount}` : ''}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+          {cardPrefs.showPoints && (
+            <span className="rounded-full bg-slate-100 border border-slate-200 px-1.5 py-0.5 text-[9.5px] font-extrabold text-slate-700">
+              {Number(item.storyPoints || 3)} pts{item.estimatedHours ? ` · ${item.estimatedHours}h` : ''}
             </span>
           )}
           <select
@@ -127,10 +263,12 @@ export function JiraCard({
               e.stopPropagation();
               void onPatch(item.id, { status: e.target.value });
             }}
-            className="rounded border border-slate-200 bg-slate-50 px-1 py-0.5 text-[9px] font-semibold text-slate-600"
+            className="rounded border border-slate-200 bg-slate-50 px-1 py-0.5 text-[9px] font-bold text-slate-700"
           >
             {columns.map((c) => (
-              <option key={c.key} value={c.key}>{c.label}</option>
+              <option key={c.key} value={c.key}>
+                {c.label}
+              </option>
             ))}
             <option value="BLOCKED">Blocked</option>
           </select>

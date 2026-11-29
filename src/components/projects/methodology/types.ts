@@ -32,6 +32,11 @@ export interface CardDisplayPrefs {
   showType: boolean;
   showAssignee: boolean;
   showSubtasks: boolean;
+  showUserStory?: boolean;
+  showDescription?: boolean;
+  showPriorityLabel?: boolean;
+  showSprintPhase?: boolean;
+  showCycleAge?: boolean;
 }
 
 export const DEFAULT_FILTERS: BoardFilterState = {
@@ -53,6 +58,11 @@ export const DEFAULT_CARD_PREFS: CardDisplayPrefs = {
   showType: true,
   showAssignee: true,
   showSubtasks: true,
+  showUserStory: true,
+  showDescription: true,
+  showPriorityLabel: true,
+  showSprintPhase: true,
+  showCycleAge: true,
 };
 
 export const DEFAULT_WORKFLOW_COLUMNS: WorkflowColumn[] = [

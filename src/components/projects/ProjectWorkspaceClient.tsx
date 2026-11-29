@@ -1120,7 +1120,7 @@ export default function ProjectWorkspaceClient() {
 
           {/* Content Container */}
           <div className="content">
-            {activeSection !== 'overview' && !['projects', 'my_work', 'backlog', 'inbox'].includes(activeSection) && (
+            {!selectedProjectDossier && activeSection !== 'overview' && !['projects', 'my_work', 'backlog', 'inbox'].includes(activeSection) && (
               <div
                 style={{
                   background: '#ffffff',
@@ -1142,22 +1142,6 @@ export default function ProjectWorkspaceClient() {
                     {activeNav.subtitle} · <strong>{activeBusinessName}</strong>
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setShowCreateTaskModal(true)}
-                  style={{
-                    padding: '7px 14px',
-                    borderRadius: '8px',
-                    border: 'none',
-                    background: '#0f172a',
-                    color: '#ffffff',
-                    fontSize: '12px',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                  }}
-                >
-                  + New Issue
-                </button>
               </div>
             )}
 
