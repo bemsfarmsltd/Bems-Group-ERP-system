@@ -28,6 +28,7 @@ interface JiraIssueSidePanelProps {
   onPatchWorkItem: (id: string, patch: Record<string, any>) => Promise<void>;
   onRefresh: () => Promise<void>;
   canManage?: boolean;
+  canEditExecution?: boolean;
 }
 
 export default function JiraIssueSidePanel({
@@ -43,6 +44,7 @@ export default function JiraIssueSidePanel({
   onPatchWorkItem,
   onRefresh,
   canManage = true,
+  canEditExecution = true,
 }: JiraIssueSidePanelProps) {
   const [title, setTitle] = useState(item.title || '');
   const [description, setDescription] = useState(item.description || '');
@@ -257,14 +259,20 @@ export default function JiraIssueSidePanel({
             )}
           </div>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void saveTextFields()}
-              className="rounded-lg bg-orange-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-orange-700"
-            >
-              {busy ? 'Saving...' : 'Save Changes'}
-            </button>
+            {canEditExecution ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void saveTextFields()}
+                className="rounded-lg bg-orange-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-orange-700"
+              >
+                {busy ? 'Saving...' : 'Save Changes'}
+              </button>
+            ) : (
+              <span className="rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600">
+                Read-Only · Teammate Task
+              </span>
+            )}
             <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
               <X className="h-4 w-4" />
             </button>
@@ -288,9 +296,10 @@ export default function JiraIssueSidePanel({
             <div>
               <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Status</label>
               <select
+                disabled={!canEditExecution}
                 value={item.status}
                 onChange={(e) => void onPatchWorkItem(item.id, { status: e.target.value })}
-                className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 font-bold text-slate-800"
+                className="w-full rounded-lg border border-slate-200 bg-white disabled:bg-slate-100/70 disabled:text-slate-600 disabled:cursor-not-allowed px-2 py-1.5 font-bold text-slate-800"
               >
                 {columns.map((c) => (
                   <option key={c.key} value={c.key}>{c.label}</option>
@@ -443,14 +452,15 @@ export default function JiraIssueSidePanel({
                 <FolderGit2 className="h-3.5 w-3.5 text-slate-500" /> GitHub PR / Branch Link
               </label>
               <input
+                readOnly={!canEditExecution}
                 value={prUrl}
                 onChange={(e) => setPrUrl(e.target.value)}
                 placeholder="https://github.com/org/repo/pull/42"
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                className="w-full rounded-xl border border-slate-200 read-only:bg-slate-50 read-only:text-slate-600 px-3 py-2 text-xs"
               />
             </div>
 
-            {showExcuseBox && (
+            {showExcuseBox && canEditExecution && (
               <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-3.5 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase text-rose-800">

@@ -353,7 +353,7 @@ export async function PATCH(req: Request) {
 
     const workItemScope = {
       organizationId: { in: allowedSubIds },
-      ...(staffPortal ? { assigneeId: actor.id } : {}),
+      ...(staffPortal ? { OR: [{ assigneeId: actor.id }, { project: { teamLeadId: actor.id } }] } : {}),
     };
 
     // Bulk update support

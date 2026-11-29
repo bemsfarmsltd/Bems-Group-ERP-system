@@ -826,6 +826,9 @@ export default function StaffProjectsPortalClient() {
           onPatchWorkItem={handlePatchWorkItem}
           onRefresh={loadData}
           canManage={selectedItemProject?.teamLeadId === actor.id}
+          canEditExecution={
+            selectedItemProject?.teamLeadId === actor.id || selectedWorkItem.assigneeId === actor.id
+          }
         />
       )}
     </div>

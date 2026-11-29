@@ -103,6 +103,7 @@ export default function ProjectHubView({
     }
   };
   const [showFundModal, setShowFundModal] = useState(false);
+  const [myTasksOnly, setMyTasksOnly] = useState(false);
   const [showSubProjectModal, setShowSubProjectModal] = useState(false);
   const [savingTemplate, setSavingTemplate] = useState(false);
   const [templateSavedToast, setTemplateSavedToast] = useState<string | null>(null);
@@ -580,25 +581,61 @@ export default function ProjectHubView({
         <div className="min-w-0 space-y-4">
       {/* Methodology-Specific Workspace Views */}
       {(tab === 'primary' || tab === 'secondary' || tab === 'tertiary') && (
-        <ProjectMethodologyWorkspace
-          project={project}
-          workItems={projItems}
-          milestones={milestones}
-          sprints={sprints}
-          releases={releases}
-          staffOptions={staffOptions}
-          timeEntries={timeEntries}
-          savedViews={savedViews}
-          automationRules={automationRules}
-          projFinance={projFinance}
-          depEdges={depEdges}
-          subView={tab}
-          canManage={isProjectLead}
-          onSelectWorkItem={onSelectWorkItem}
-          onPatchWorkItem={onPatchWorkItem}
-          onOpenNewIssue={(defaults) => onOpenNewIssue?.(project.id, defaults)}
-          onRefresh={onRefresh}
-        />
+        <>
+          {staffMode && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 shadow-2xs">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setMyTasksOnly(false)}
+                  className={`rounded-lg px-3 py-1 text-xs font-bold transition ${
+                    !myTasksOnly ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  Team Board ({projItems.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMyTasksOnly(true)}
+                  className={`rounded-lg px-3 py-1 text-xs font-bold transition ${
+                    myTasksOnly ? 'bg-orange-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  My Tasks Only ({projItems.filter((w: any) => w.assigneeId === actorId).length})
+                </button>
+              </div>
+              <span className="text-[11px] font-semibold text-slate-500">
+                {isRegularStaff
+                  ? 'You can view team progress and move/update tasks assigned to you.'
+                  : 'Project Team Lead view · Full board control'}
+              </span>
+            </div>
+          )}
+          <ProjectMethodologyWorkspace
+            project={project}
+            workItems={
+              staffMode && myTasksOnly
+                ? projItems.filter((w: any) => w.assigneeId === actorId)
+                : projItems
+            }
+            milestones={milestones}
+            sprints={sprints}
+            releases={releases}
+            staffOptions={staffOptions}
+            timeEntries={timeEntries}
+            savedViews={savedViews}
+            automationRules={automationRules}
+            projFinance={projFinance}
+            depEdges={depEdges}
+            subView={tab}
+            canManage={isProjectLead}
+            actorId={actorId}
+            onSelectWorkItem={onSelectWorkItem}
+            onPatchWorkItem={onPatchWorkItem}
+            onOpenNewIssue={(defaults) => onOpenNewIssue?.(project.id, defaults)}
+            onRefresh={onRefresh}
+          />
+        </>
       )}
 
       {tab === 'docs_product' && (

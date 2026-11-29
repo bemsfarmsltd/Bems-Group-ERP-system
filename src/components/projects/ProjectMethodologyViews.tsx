@@ -45,6 +45,7 @@ export interface MethodologyWorkspaceProps {
   onOpenNewIssue?: (defaults?: { status?: string; sprintId?: string; milestoneId?: string; dueDate?: string }) => void;
   onRefresh: () => Promise<void>;
   canManage?: boolean;
+  actorId?: string;
 }
 
 export function getMethodologyTabs(methodology: string, counts: { issues: number; sprints: number; milestones: number }) {
@@ -167,7 +168,13 @@ export default function ProjectMethodologyWorkspace(props: MethodologyWorkspaceP
     subView,
     canManage: props.canManage !== false,
     onSelectWorkItem: (item: any) => setInspectedItemId(item.id),
-    onPatchWorkItem,
+    onPatchWorkItem: async (id: string, patch: Record<string, any>) => {
+      if (props.canManage === false && props.actorId) {
+        const target = workItems.find((w) => w.id === id);
+        if (target && target.assigneeId !== props.actorId) return;
+      }
+      await onPatchWorkItem(id, patch);
+    },
     onQuickCreateInline: handleQuickCreateInline,
     onBulkUpdate: handleBulkUpdate,
     onRefresh,
@@ -245,6 +252,10 @@ export default function ProjectMethodologyWorkspace(props: MethodologyWorkspaceP
           onPatchWorkItem={onPatchWorkItem}
           onRefresh={onRefresh}
           canManage={props.canManage !== false}
+          canEditExecution={
+            props.canManage !== false ||
+            (Boolean(props.actorId) && inspectedItem.assigneeId === props.actorId)
+          }
         />
       )}
     </div>

@@ -485,12 +485,28 @@ export async function GET(req: Request) {
     );
     const visibleWorkItems = effectiveExecutive
       ? workItems
-      : workItems.filter(
-          (w) =>
-            leadProjectIds.has(w.projectId) ||
-            w.assigneeId === actor.id ||
-            w.reporterId === actor.id
-        );
+      : workItems
+          .filter(
+            (w) =>
+              visibleProjectIds.has(w.projectId) ||
+              w.assigneeId === actor.id ||
+              w.reporterId === actor.id
+          )
+          .map((w: any) => {
+            if (leadProjectIds.has(w.projectId) || w.assigneeId === actor.id) return w;
+            return {
+              ...w,
+              slaPenaltyApplied: false,
+              slaPenaltyMinor: BigInt(0),
+              deductionAdjustmentId: null,
+              excuseNote: null,
+              excuseSubmittedAt: null,
+              excuseStatus: null,
+              excuseReviewedById: null,
+              excuseReviewedAt: null,
+              excuseReviewNote: null,
+            };
+          });
     const visibleWorkItemIds = new Set(visibleWorkItems.map((w) => w.id));
 
     const visibleMilestones = effectiveExecutive
