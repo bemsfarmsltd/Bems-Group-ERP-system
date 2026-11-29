@@ -181,6 +181,7 @@ import * as route_155 from "../api/projects/releases/route";
 import * as route_156 from "../api/projects/route";
 import * as route_157 from "../api/projects/seed/route";
 import * as route_158 from "../api/projects/staff-timelines/route";
+import * as route_staff_goals from "../api/staff-goals/route";
 import * as route_159 from "../api/projects/teams/route";
 import * as route_160 from "../api/projects/templates/route";
 import * as route_161 from "../api/projects/views/route";
@@ -450,6 +451,7 @@ export function registerAllNextApiRoutes(app: FastifyInstance): void {
   mountNextRoute(app, "/api/projects", route_156 as unknown as NextRouteModule);
   mountNextRoute(app, "/api/projects/seed", route_157 as unknown as NextRouteModule);
   mountNextRoute(app, "/api/projects/staff-timelines", route_158 as unknown as NextRouteModule);
+  mountNextRoute(app, "/api/staff-goals", route_staff_goals as unknown as NextRouteModule);
   mountNextRoute(app, "/api/projects/teams", route_159 as unknown as NextRouteModule);
   mountNextRoute(app, "/api/projects/templates", route_160 as unknown as NextRouteModule);
   mountNextRoute(app, "/api/projects/views", route_161 as unknown as NextRouteModule);
