@@ -214,3 +214,12 @@ export interface DeepMethodologyProps {
   onBulkUpdate: (ids: string[], patch: Record<string, any>) => Promise<void>;
   onRefresh: () => Promise<void>;
 }
+
+export async function postProjectAction(payload: Record<string, any>): Promise<any> {
+  const res = await fetch('/api/projects', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json().catch(() => ({}));
+}

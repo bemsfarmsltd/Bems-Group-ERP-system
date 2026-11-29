@@ -115,6 +115,15 @@ export async function GET(req: Request) {
           changeRequests: {
             orderBy: { createdAt: 'desc' },
           },
+          risks: {
+            orderBy: { createdAt: 'desc' },
+            include: { owner: { select: { id: true, legalName: true } } },
+          },
+          statusUpdates: {
+            orderBy: { createdAt: 'desc' },
+            take: 30,
+            include: { author: { select: { id: true, legalName: true } } },
+          },
           expenditureRequests: {
             select: { id: true, requestNumber: true, title: true, amountMinor: true, approvalStatus: true },
           },
@@ -1142,6 +1151,239 @@ export async function POST(req: Request) {
       if (!id) return NextResponse.json({ error: 'Connector id is required.' }, { status: 400 });
       await prisma.projectCredentialEntry.delete({ where: { id } });
       return NextResponse.json({ success: true });
+    }
+
+    if (action === 'UPDATE_PROJECT_CHARTER') {
+      const projectId = String(body.projectId || '');
+      if (!projectId) return NextResponse.json({ error: 'projectId is required.' }, { status: 400 });
+      const updated = await prisma.project.update({
+        where: { id: projectId },
+        data: {
+          ...(body.description !== undefined ? { description: body.description ? String(body.description) : null } : {}),
+          ...(body.objectives !== undefined ? { objectives: body.objectives ? String(body.objectives) : null } : {}),
+          ...(body.deliverablesSummary !== undefined
+            ? { deliverablesSummary: body.deliverablesSummary ? String(body.deliverablesSummary) : null }
+            : {}),
+          ...(body.sponsorId !== undefined ? { sponsorId: body.sponsorId ? String(body.sponsorId) : null } : {}),
+          ...(body.managerId !== undefined ? { managerId: body.managerId ? String(body.managerId) : null } : {}),
+          ...(body.teamLeadId !== undefined ? { teamLeadId: body.teamLeadId ? String(body.teamLeadId) : null } : {}),
+          ...(body.baselineStartDate !== undefined
+            ? { baselineStartDate: body.baselineStartDate ? String(body.baselineStartDate) : null }
+            : {}),
+          ...(body.baselineTargetDate !== undefined
+            ? { baselineTargetDate: body.baselineTargetDate ? String(body.baselineTargetDate) : null }
+            : {}),
+          ...(body.approvedBudgetNgn !== undefined
+            ? { approvedBudgetMinor: BigInt(Math.round(Number(body.approvedBudgetNgn || 0) * 100)) }
+            : {}),
+        },
+      });
+      return NextResponse.json(serializeBigInt({ success: true, project: updated }));
+    }
+
+    if (action === 'UPSERT_PROJECT_MEMBER_RACI') {
+      const projectId = String(body.projectId || '');
+      const employeeId = String(body.employeeId || '');
+      if (!projectId || !employeeId) {
+        return NextResponse.json({ error: 'projectId and employeeId are required.' }, { status: 400 });
+      }
+      const member = await prisma.projectMember.upsert({
+        where: { projectId_employeeId: { projectId, employeeId } },
+        create: {
+          projectId,
+          employeeId,
+          projectRole: String(body.projectRole || 'PROJECT_MEMBER'),
+          raciRole: String(body.raciRole || 'R').toUpperCase(),
+          allocationPercent: Math.min(100, Math.max(5, Number(body.allocationPercent || 100))),
+          assignedStartDate: body.assignedStartDate ? String(body.assignedStartDate) : null,
+          targetCompletionDate: body.targetCompletionDate ? String(body.targetCompletionDate) : null,
+          slaStatus: String(body.slaStatus || 'ON_TRACK'),
+        },
+        update: {
+          ...(body.projectRole ? { projectRole: String(body.projectRole) } : {}),
+          ...(body.raciRole ? { raciRole: String(body.raciRole).toUpperCase() } : {}),
+          ...(body.allocationPercent !== undefined
+            ? { allocationPercent: Math.min(100, Math.max(5, Number(body.allocationPercent))) }
+            : {}),
+          ...(body.targetCompletionDate !== undefined
+            ? { targetCompletionDate: body.targetCompletionDate ? String(body.targetCompletionDate) : null }
+            : {}),
+          ...(body.slaStatus ? { slaStatus: String(body.slaStatus) } : {}),
+        },
+      });
+      return NextResponse.json(serializeBigInt({ success: true, member }));
+    }
+
+    if (action === 'REMOVE_PROJECT_MEMBER') {
+      const memberId = String(body.memberId || '');
+      if (!memberId) return NextResponse.json({ error: 'memberId is required.' }, { status: 400 });
+      await prisma.projectMember.delete({ where: { id: memberId } });
+      return NextResponse.json({ success: true });
+    }
+
+    if (action === 'CREATE_RISK') {
+      const projectId = String(body.projectId || '');
+      const title = String(body.title || '').trim();
+      if (!projectId || !title) {
+        return NextResponse.json({ error: 'projectId and risk title are required.' }, { status: 400 });
+      }
+      const cnt = (await prisma.projectRisk.count()) + 1;
+      const riskCode = `RAID-${String(cnt).padStart(3, '0')}-${Math.floor(10 + Math.random() * 89)}`;
+      const risk = await prisma.projectRisk.create({
+        data: {
+          riskCode,
+          projectId,
+          recordType: String(body.recordType || 'RISK').toUpperCase(),
+          title,
+          description: String(body.description || title),
+          category: String(body.category || 'OPERATIONAL').toUpperCase(),
+          probability: String(body.probability || 'MEDIUM').toUpperCase(),
+          impact: String(body.impact || 'HIGH').toUpperCase(),
+          severity: String(body.severity || 'HIGH').toUpperCase(),
+          status: 'OPEN',
+          ownerId: body.ownerId ? String(body.ownerId) : actor.id,
+          mitigationPlan: body.mitigationPlan ? String(body.mitigationPlan) : null,
+          contingencyPlan: body.contingencyPlan ? String(body.contingencyPlan) : null,
+          reviewDate: body.reviewDate ? String(body.reviewDate) : null,
+        },
+      });
+      return NextResponse.json({ success: true, risk });
+    }
+
+    if (action === 'UPDATE_RISK_STATUS') {
+      const riskId = String(body.riskId || '');
+      const status = String(body.status || '').toUpperCase();
+      if (!riskId || !status) return NextResponse.json({ error: 'riskId and status are required.' }, { status: 400 });
+      const risk = await prisma.projectRisk.update({
+        where: { id: riskId },
+        data: {
+          status,
+          ...(body.mitigationPlan !== undefined ? { mitigationPlan: body.mitigationPlan ? String(body.mitigationPlan) : null } : {}),
+        },
+      });
+      return NextResponse.json({ success: true, risk });
+    }
+
+    if (action === 'LOG_TIME_ENTRY') {
+      const projectId = String(body.projectId || '');
+      const hours = Number(body.hours || 0);
+      const description = String(body.description || '').trim();
+      if (!projectId || hours <= 0 || !description) {
+        return NextResponse.json({ error: 'projectId, positive hours, and work description are required.' }, { status: 400 });
+      }
+      const entry = await prisma.projectTimeEntry.create({
+        data: {
+          projectId,
+          workItemId: body.workItemId ? String(body.workItemId) : null,
+          employeeId: body.employeeId ? String(body.employeeId) : actor.id,
+          workDate: String(body.workDate || new Date().toISOString().split('T')[0]),
+          hours,
+          description,
+          isBillable: body.isBillable !== undefined ? Boolean(body.isBillable) : true,
+          approvalStatus: 'PENDING',
+        },
+      });
+      return NextResponse.json({ success: true, timeEntry: entry });
+    }
+
+    if (action === 'UPDATE_TIME_ENTRY_STATUS') {
+      const entryId = String(body.entryId || '');
+      const approvalStatus = String(body.approvalStatus || '').toUpperCase();
+      if (!entryId || !['PENDING', 'APPROVED', 'REJECTED'].includes(approvalStatus)) {
+        return NextResponse.json({ error: 'Valid entryId and approvalStatus are required.' }, { status: 400 });
+      }
+      const entry = await prisma.projectTimeEntry.update({
+        where: { id: entryId },
+        data: { approvalStatus },
+      });
+      return NextResponse.json({ success: true, timeEntry: entry });
+    }
+
+    if (action === 'CREATE_STATUS_UPDATE') {
+      const projectId = String(body.projectId || '');
+      const summary = String(body.summary || '').trim();
+      const healthStatus = String(body.healthStatus || 'ON_TRACK').toUpperCase();
+      if (!projectId || !summary) {
+        return NextResponse.json({ error: 'projectId and status report summary are required.' }, { status: 400 });
+      }
+      const update = await prisma.projectStatusUpdate.create({
+        data: {
+          projectId,
+          authorId: actor.id,
+          healthStatus,
+          summary,
+        },
+      });
+      await prisma.project.update({
+        where: { id: projectId },
+        data: { healthStatus, healthUpdateAt: new Date() },
+      });
+      return NextResponse.json({ success: true, statusUpdate: update });
+    }
+
+    if (action === 'UPSERT_STAFF_HANDOVER') {
+      const projectId = String(body.projectId || '');
+      const employeeId = String(body.employeeId || actor.id);
+      if (!projectId) return NextResponse.json({ error: 'projectId is required.' }, { status: 400 });
+      const handover = await prisma.projectStaffHandover.upsert({
+        where: { projectId_employeeId: { projectId, employeeId } },
+        create: {
+          projectId,
+          employeeId,
+          docTitle: body.docTitle ? String(body.docTitle).trim() : 'Technical & Operational Handover Dossier',
+          docUrl: body.docUrl ? String(body.docUrl).trim() : null,
+          docSummary: body.docSummary ? String(body.docSummary).trim() : null,
+          technologiesUsedJson: body.technologiesUsedJson ? String(body.technologiesUsedJson) : '[]',
+          submissionStatus: String(body.submissionStatus || 'SUBMITTED'),
+          submittedAt: new Date(),
+        },
+        update: {
+          ...(body.docTitle !== undefined ? { docTitle: String(body.docTitle).trim() } : {}),
+          ...(body.docUrl !== undefined ? { docUrl: body.docUrl ? String(body.docUrl).trim() : null } : {}),
+          ...(body.docSummary !== undefined ? { docSummary: String(body.docSummary).trim() } : {}),
+          ...(body.technologiesUsedJson !== undefined ? { technologiesUsedJson: String(body.technologiesUsedJson) } : {}),
+          ...(body.submissionStatus ? { submissionStatus: String(body.submissionStatus) } : {}),
+          ...(body.submissionStatus === 'VERIFIED' ? { verifiedById: actor.id, verifiedAt: new Date() } : {}),
+        },
+      });
+      return NextResponse.json({ success: true, handover });
+    }
+
+    if (action === 'RAISE_BUG_FROM_TEST_CASE') {
+      const projectId = String(body.projectId || '');
+      const testCaseId = String(body.testCaseId || '');
+      if (!projectId || !testCaseId) {
+        return NextResponse.json({ error: 'projectId and testCaseId are required.' }, { status: 400 });
+      }
+      const proj = await prisma.project.findUnique({ where: { id: projectId }, select: { id: true, organizationId: true } });
+      const tc = await prisma.projectTestCase.findUnique({ where: { id: testCaseId } });
+      if (!proj || !tc) return NextResponse.json({ error: 'Project or test case not found.' }, { status: 404 });
+
+      let seq = (await prisma.projectWorkItem.count()) + 1;
+      let itemKey = `BEMS-${seq}`;
+      while (await prisma.projectWorkItem.findUnique({ where: { itemKey }, select: { id: true } })) {
+        seq += 1;
+        itemKey = `BEMS-${seq}`;
+      }
+      const bug = await prisma.projectWorkItem.create({
+        data: {
+          itemKey,
+          projectId: proj.id,
+          organizationId: proj.organizationId,
+          itemType: 'BUG',
+          title: `[QA Defect] ${tc.title}`,
+          description: `Failed Test Suite: ${tc.suiteName}\n\nSteps to Reproduce:\n${tc.steps}\n\nExpected Result:\n${tc.expectedResult}`,
+          status: 'TODO',
+          priority: 'HIGH',
+          severity: 'MAJOR',
+          reporterId: actor.id,
+        },
+      });
+      await prisma.projectTestCase.update({
+        where: { id: tc.id },
+        data: { lastRunStatus: 'FAIL', workItemId: bug.id, executedById: actor.id },
+      });
+      return NextResponse.json({ success: true, bug });
     }
 
     return NextResponse.json({ error: 'Unsupported project action.' }, { status: 400 });

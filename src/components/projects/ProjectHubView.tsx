@@ -14,11 +14,15 @@ import {
   ChevronDown,
   BookOpen,
   Rocket,
+  ShieldAlert,
+  Clock,
 } from 'lucide-react';
 import { AssigneeAvatarChip } from './pmUiPrimitives';
 import ProjectMethodologyWorkspace, { getMethodologyTabs } from './ProjectMethodologyViews';
 import ProductDocsStudio from './methodology/ProductDocsStudio';
 import ProductionAndIntegrationsHub from './methodology/ProductionAndIntegrationsHub';
+import ProjectResourceTimesheetHub from './methodology/ProjectResourceTimesheetHub';
+import ProjectRaidGovernanceHub from './methodology/ProjectRaidGovernanceHub';
 
 interface ProjectHubViewProps {
   project: any;
@@ -512,21 +516,37 @@ export default function ProjectHubView({
             ...methodologyTabs,
             {
               id: 'docs_product',
-              label: 'Docs, PRDs & RICE',
-              count: (project.documents || []).length,
+              label: 'Charter, Discovery & PRDs',
+              count: (project.documents || []).length + (project.members || []).length,
               icon: BookOpen,
             },
             {
+              id: 'resources_time',
+              label: 'Capacity, Timesheets & Chat',
+              count: (timeEntries || []).filter((t: any) => t.projectId === project.id || t.project?.id === project.id).length,
+              icon: Clock,
+            },
+            {
+              id: 'raid_governance',
+              label: 'RAID, Changes & Status',
+              count:
+                (project.risks || []).length +
+                (project.changeRequests || []).length +
+                (project.decisions || []).length,
+              icon: ShieldAlert,
+            },
+            {
               id: 'production_ops',
-              label: 'QA, Releases & Integrations',
+              label: 'QA, Releases, DevOps & Handover',
               count:
                 releases.filter((r: any) => r.projectId === project.id || !r.projectId).length +
-                (project.credentialEntries || []).length,
+                (project.credentialEntries || []).length +
+                (project.staffHandovers || []).length,
               icon: Rocket,
             },
             { id: 'subprojects', label: 'Sub-Projects', count: subProjects.length, icon: FolderTree },
             { id: 'finance', label: 'Finance & Burn', count: projExpenditures.length, icon: DollarSign },
-            { id: 'staff', label: 'Staff', icon: Users },
+            { id: 'staff', label: 'Staff & Leave', icon: Users },
             { id: 'kpi', label: 'KPIs', icon: Award },
             { id: 'dependencies', label: 'Dependencies', count: depEdges.length, icon: GitBranch },
           ].map((t: any) => {
@@ -584,8 +604,30 @@ export default function ProjectHubView({
         <ProductDocsStudio
           project={project}
           workItems={projItems}
+          staffOptions={staffOptions}
           onPatchWorkItem={onPatchWorkItem}
           onSelectWorkItem={onSelectWorkItem}
+          onRefresh={onRefresh}
+        />
+      )}
+
+      {tab === 'resources_time' && (
+        <ProjectResourceTimesheetHub
+          project={project}
+          workItems={projItems}
+          timeEntries={timeEntries}
+          staffOptions={staffOptions}
+          onSelectWorkItem={onSelectWorkItem}
+          onRefresh={onRefresh}
+        />
+      )}
+
+      {tab === 'raid_governance' && (
+        <ProjectRaidGovernanceHub
+          project={project}
+          workItems={projItems}
+          depEdges={depEdges}
+          staffOptions={staffOptions}
           onRefresh={onRefresh}
         />
       )}
@@ -596,6 +638,7 @@ export default function ProjectHubView({
           workItems={projItems}
           releases={releases.filter((r: any) => r.projectId === project.id || !r.projectId)}
           testCases={testCases}
+          staffOptions={staffOptions}
           onRefresh={onRefresh}
         />
       )}
