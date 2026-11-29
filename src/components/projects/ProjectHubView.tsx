@@ -45,6 +45,7 @@ interface ProjectHubViewProps {
   onOpenNewIssue?: (projectId: string, defaults?: { status?: string; sprintId?: string; milestoneId?: string; dueDate?: string }) => void;
   onAdvanceStatus?: (projectId: string, status: string) => Promise<void>;
   onRefresh: () => Promise<void>;
+  staffMode?: boolean;
 }
 
 const fmtNgn = (n: number) =>
@@ -78,6 +79,7 @@ export default function ProjectHubView({
   onOpenNewIssue,
   onAdvanceStatus,
   onRefresh,
+  staffMode = false,
 }: ProjectHubViewProps) {
   const [tab, setTabState] = useState<string>(() => {
     if (typeof window !== 'undefined') {
@@ -517,16 +519,18 @@ export default function ProjectHubView({
                   <ExternalLink className="h-3 w-3 text-slate-400" />
                 </a>
               )}
-              <button
-                type="button"
-                disabled={savingTemplate}
-                onClick={() => void handleSaveProjectAsTemplate()}
-                title="Save this project's complete structure (Methodology, Workflow, Sub-Projects, Milestones, Sprints, Docs/PRDs, QA Suite & Starter Stories) into the Templates gallery"
-                className="inline-flex items-center gap-1.5 h-8 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-orange-300 hover:bg-orange-50/40 transition"
-              >
-                <Sparkles className="h-3.5 w-3.5 text-orange-600" />
-                <span>{savingTemplate ? 'Saving Template...' : 'Save as Template'}</span>
-              </button>
+              {!staffMode && (
+                <button
+                  type="button"
+                  disabled={savingTemplate}
+                  onClick={() => void handleSaveProjectAsTemplate()}
+                  title="Save this project's complete structure (Methodology, Workflow, Sub-Projects, Milestones, Sprints, Docs/PRDs, QA Suite & Starter Stories) into the Templates gallery"
+                  className="inline-flex items-center gap-1.5 h-8 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-orange-300 hover:bg-orange-50/40 transition"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-orange-600" />
+                  <span>{savingTemplate ? 'Saving Template...' : 'Save as Template'}</span>
+                </button>
+              )}
               {onOpenNewIssue && (
                 <button
                   type="button"
@@ -536,13 +540,15 @@ export default function ProjectHubView({
                   <Plus className="h-3.5 w-3.5" /> New Issue
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => setShowFundModal(true)}
-                className="inline-flex items-center gap-1.5 h-8 rounded-lg bg-orange-600 px-3.5 text-xs font-semibold text-white shadow-2xs hover:bg-orange-700 transition"
-              >
-                <Plus className="h-3.5 w-3.5" /> Raise Fund Request
-              </button>
+              {!staffMode && (
+                <button
+                  type="button"
+                  onClick={() => setShowFundModal(true)}
+                  className="inline-flex items-center gap-1.5 h-8 rounded-lg bg-orange-600 px-3.5 text-xs font-semibold text-white shadow-2xs hover:bg-orange-700 transition"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Raise Fund Request
+                </button>
+              )}
             </div>
           </div>
           {templateSavedToast && (
@@ -754,7 +760,7 @@ export default function ProjectHubView({
         </div>
       )}
 
-      {tab === 'finance' && (
+      {tab === 'finance' && !staffMode && (
         <div className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -854,7 +860,7 @@ export default function ProjectHubView({
         </div>
       )}
 
-      {tab === 'kpi' && (
+      {tab === 'kpi' && !staffMode && (
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -952,7 +958,7 @@ export default function ProjectHubView({
               ],
             },
             {
-              group: 'Team, Scope & Finance',
+              group: staffMode ? 'Team & Scope' : 'Team, Scope & Finance',
               items: [
                 {
                   id: 'resources_time',
@@ -961,9 +967,9 @@ export default function ProjectHubView({
                   icon: Clock,
                 },
                 { id: 'subprojects', label: 'Sub-Projects', count: subProjects.length, icon: FolderTree },
-                { id: 'finance', label: 'Finance & Burn', count: projExpenditures.length, icon: DollarSign },
+                ...(!staffMode ? [{ id: 'finance', label: 'Finance & Burn', count: projExpenditures.length, icon: DollarSign }] : []),
                 { id: 'staff', label: 'Staff & Leave', count: (project.members || []).length, icon: Users },
-                { id: 'kpi', label: 'Strategic KPIs', icon: Award },
+                ...(!staffMode ? [{ id: 'kpi', label: 'Strategic KPIs', icon: Award }] : []),
                 { id: 'dependencies', label: 'Dependencies', count: depEdges.length, icon: GitBranch },
               ],
             },

@@ -131,8 +131,10 @@ export async function GET(req: Request) {
     const ctx = await resolveProjectContext(req, true);
     if ('error' in ctx) return ctx.error;
     const { actor, isExecutive, allowedSubIds, useSubFilter } = ctx;
+    const isStaffView = new URL(req.url).searchParams.get('view') === 'staff';
+    const effectiveExecutive = isExecutive && !isStaffView;
 
-    const cacheKey = `${actor.id}:${useSubFilter ? allowedSubIds.join(',') : 'ALL'}`;
+    const cacheKey = `${actor.id}:${effectiveExecutive ? 'EXEC' : 'STAFF'}:${useSubFilter ? allowedSubIds.join(',') : 'ALL'}`;
     const cached = PROJECTS_WS_CACHE.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       return NextResponse.json(cached.payload, { headers: { 'X-Bems-Cache': 'HIT' } });
@@ -431,7 +433,7 @@ export async function GET(req: Request) {
       };
     });
 
-    const visibleProjects = isExecutive
+    const visibleProjects = effectiveExecutive
       ? enrichedProjects
       : enrichedProjects
           .filter(
@@ -440,30 +442,48 @@ export async function GET(req: Request) {
               p.managerId === actor.id ||
               (p.members || []).some((m: any) => m.employeeId === actor.id)
           )
-          .map((p) => ({
-            ...p,
-            members: (p.members || []).map((m: any) =>
-              m.employeeId === actor.id || p.teamLeadId === actor.id
-                ? m
+          .map((p) => {
+            const isLeadOrManager = p.teamLeadId === actor.id || p.managerId === actor.id;
+            return {
+              ...p,
+              ...(isLeadOrManager
+                ? {}
                 : {
-                    ...m,
-                    salaryDeductionFlagged: false,
-                    proposedDeductionMinor: BigInt(0),
-                    performanceImpactNote: null,
-                  }
-            ),
-            credentialEntries: (p.credentialEntries || [])
-              .filter((c: any) => c.employeeId === actor.id)
-              .map((c: any) => ({
-                ...c,
-                username: '•••••••• (Admin Vault Restricted)',
-                notes: 'Submitted to Admin Vault',
-              })),
-            staffHandovers: (p.staffHandovers || []).filter((h: any) => h.employeeId === actor.id),
-          }));
+                    proposedBudgetNgn: 0,
+                    approvedBudgetNgn: 0,
+                    committedSpendNgn: 0,
+                    availableBudgetNgn: 0,
+                    budgetNotes: null,
+                    proposedBudgetMinor: BigInt(0),
+                    approvedBudgetMinor: BigInt(0),
+                    actualSpendMinor: BigInt(0),
+                  }),
+              members: (p.members || []).map((m: any) =>
+                m.employeeId === actor.id || p.teamLeadId === actor.id
+                  ? m
+                  : {
+                      ...m,
+                      salaryDeductionFlagged: false,
+                      proposedDeductionMinor: BigInt(0),
+                      performanceImpactNote: null,
+                    }
+              ),
+              credentialEntries: (p.credentialEntries || [])
+                .filter((c: any) => c.employeeId === actor.id)
+                .map((c: any) => ({
+                  ...c,
+                  username: '•••••••• (Admin Vault Restricted)',
+                  notes: 'Submitted to Admin Vault',
+                })),
+              staffHandovers: (p.staffHandovers || []).filter((h: any) => h.employeeId === actor.id),
+            };
+          });
 
     const visibleProjectIds = new Set(visibleProjects.map((p) => p.id));
-    const visibleWorkItems = isExecutive
+    const leadProjectIds = new Set(
+      visibleProjects.filter((p) => p.teamLeadId === actor.id || p.managerId === actor.id).map((p) => p.id)
+    );
+    const visibleWorkItems = effectiveExecutive
       ? workItems
       : workItems.filter(
           (w) =>
@@ -471,6 +491,41 @@ export async function GET(req: Request) {
             w.assigneeId === actor.id ||
             w.reporterId === actor.id
         );
+    const visibleWorkItemIds = new Set(visibleWorkItems.map((w) => w.id));
+
+    const visibleMilestones = effectiveExecutive
+      ? milestones
+      : milestones.filter((m: any) => visibleProjectIds.has(m.projectId));
+    const visibleSprints = effectiveExecutive
+      ? sprints
+      : sprints.filter((s: any) => visibleProjectIds.has(s.projectId));
+    const visibleRisks = effectiveExecutive
+      ? risks
+      : risks.filter((r: any) => visibleProjectIds.has(r.projectId));
+    const visibleTimeEntries = effectiveExecutive
+      ? timeEntries
+      : timeEntries.filter(
+          (t: any) => t.employeeId === actor.id || (t.projectId && leadProjectIds.has(t.projectId))
+        );
+    const visibleReleases = effectiveExecutive
+      ? releases
+      : releases.filter((r: any) => visibleProjectIds.has(r.projectId));
+    const visibleTestCases = effectiveExecutive
+      ? testCases
+      : testCases.filter((tc: any) => visibleProjectIds.has(tc.projectId));
+    const visibleAutomations = effectiveExecutive
+      ? automations
+      : automations.filter((a: any) => visibleProjectIds.has(a.projectId));
+    const visibleActivityLogs = effectiveExecutive
+      ? activityLogs
+      : activityLogs.filter(
+          (l: any) =>
+            (l.projectId && visibleProjectIds.has(l.projectId)) ||
+            (l.workItemId && visibleWorkItemIds.has(l.workItemId))
+        );
+    const visibleStatusUpdates = effectiveExecutive
+      ? statusUpdates
+      : statusUpdates.filter((u: any) => visibleProjectIds.has(u.projectId));
 
     const activeProjects = visibleProjects.filter((p) => p.status === 'ACTIVE').length;
     const awaitingApproval = visibleProjects.filter((p) => p.status === 'SUBMITTED_FOR_APPROVAL').length;
@@ -493,13 +548,13 @@ export async function GET(req: Request) {
         },
         projects: visibleProjects,
         workItems: visibleWorkItems,
-        milestones,
-        sprints,
-        portfolios,
-        goals,
-        risks,
-        approvals: isExecutive ? approvals : [],
-        timeEntries,
+        milestones: visibleMilestones,
+        sprints: visibleSprints,
+        portfolios: effectiveExecutive ? portfolios : [],
+        goals: effectiveExecutive ? goals : [],
+        risks: visibleRisks,
+        approvals: effectiveExecutive ? approvals : [],
+        timeEntries: visibleTimeEntries,
         subsidiaries,
         departments,
         staffOptions,
@@ -507,25 +562,25 @@ export async function GET(req: Request) {
         labels,
         savedViews,
         slaRules,
-        releases,
-        testCases,
-        automations,
-        activityLogs,
-        statusUpdates,
+        releases: visibleReleases,
+        testCases: visibleTestCases,
+        automations: visibleAutomations,
+        activityLogs: visibleActivityLogs,
+        statusUpdates: visibleStatusUpdates,
         subscribedWorkItemIds: subscriptions.map((s) => s.workItemId),
         issueTemplates,
         templates: PROJECT_TEMPLATES,
         workflows: DEFAULT_WORKFLOWS,
         metrics: {
-          totalProjects: enrichedProjects.length,
+          totalProjects: visibleProjects.length,
           activeProjects,
-          awaitingApproval,
+          awaitingApproval: effectiveExecutive ? awaitingApproval : 0,
           openTasks,
           blockedTasks,
           dueThisWeek,
           myTasks,
-          pendingApprovals: approvals.filter((a) => a.status === 'PENDING').length,
-          openRisks: risks.filter((r) => ['OPEN', 'MITIGATING'].includes(r.status)).length,
+          pendingApprovals: effectiveExecutive ? approvals.filter((a) => a.status === 'PENDING').length : 0,
+          openRisks: visibleRisks.filter((r) => ['OPEN', 'MITIGATING'].includes(r.status)).length,
         },
       });
     PROJECTS_WS_CACHE.set(cacheKey, { expiresAt: Date.now() + PROJECTS_WS_TTL_MS, payload: responsePayload });

@@ -405,6 +405,7 @@ export default function StaffProjectsPortalClient() {
                 setShowCreateModal(true);
               }}
               onRefresh={loadData}
+              staffMode={true}
             />
           ) : (
             <>
