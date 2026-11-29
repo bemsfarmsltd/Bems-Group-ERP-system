@@ -22,6 +22,7 @@ import ProjectHandoverVaultView from '@/components/projects/ProjectHandoverVault
 import ProjectStaffTimelinesView from '@/components/projects/ProjectStaffTimelinesView';
 import ProjectTeamsChatView from '@/components/projects/ProjectTeamsChatView';
 import QuickCreateIssueModal from '@/components/projects/QuickCreateIssueModal';
+import ProjectHubView from '@/components/projects/ProjectHubView';
 import JiraIssueSidePanel from '@/components/projects/methodology/JiraIssueSidePanel';
 import { parseWorkflowColumns } from '@/components/projects/methodology/types';
 
@@ -42,7 +43,8 @@ export default function StaffProjectsPortalClient() {
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const [createDefaults, setCreateDefaults] = useState<{ status?: string; dueDate?: string }>({});
+  const [createDefaults, setCreateDefaults] = useState<{ status?: string; dueDate?: string; projectId?: string }>({});
+  const [selectedProjectHubId, setSelectedProjectHubId] = useState<string | null>(null);
   const [selectedWorkItemId, setSelectedWorkItemId] = useState<string | null>(null);
   const [timeForm, setTimeForm] = useState({
     projectId: '',
@@ -99,6 +101,11 @@ export default function StaffProjectsPortalClient() {
   const selectedItemProject = useMemo(
     () => (selectedWorkItem ? projects.find((p) => p.id === selectedWorkItem.projectId) || projects[0] || null : null),
     [selectedWorkItem, projects]
+  );
+
+  const selectedProjectHub = useMemo(
+    () => (selectedProjectHubId ? projects.find((p) => p.id === selectedProjectHubId) || null : null),
+    [selectedProjectHubId, projects]
   );
 
   const ledProjects = useMemo(
@@ -273,7 +280,33 @@ export default function StaffProjectsPortalClient() {
           ))}
         </div>
 
-        {/* Tab Content */}
+        {/* Tab Content (or Full Project Hub Parity View when a project is opened) */}
+        {selectedProjectHub ? (
+          <ProjectHubView
+            project={selectedProjectHub}
+            allProjects={projects}
+            workItems={workItems}
+            milestones={milestones}
+            sprints={sprints}
+            releases={data?.releases || []}
+            testCases={data?.testCases || []}
+            staffOptions={staffOptions}
+            timeEntries={timeEntries}
+            savedViews={data?.savedViews || []}
+            automationRules={data?.automations || []}
+            ecosystem={null}
+            onClose={() => setSelectedProjectHubId(null)}
+            onOpenProjectHub={(proj) => setSelectedProjectHubId(proj.id)}
+            onSelectWorkItem={(item) => setSelectedWorkItemId(item.id)}
+            onPatchWorkItem={handlePatchWorkItem}
+            onOpenNewIssue={(projectId, defs) => {
+              setCreateDefaults({ ...defs, projectId });
+              setShowCreateModal(true);
+            }}
+            onRefresh={loadData}
+          />
+        ) : (
+          <>
         {tab === 'projects' && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {projects.length === 0 ? (
@@ -366,20 +399,29 @@ export default function StaffProjectsPortalClient() {
                       </div>
                     )}
 
-                    <div className="flex items-center justify-between pt-1 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs">
                       <span className="text-slate-500">
-                        Handover Status:{' '}
+                        Handover:{' '}
                         <strong className={myHandover?.submissionStatus === 'VERIFIED' ? 'text-emerald-700' : 'text-amber-700'}>
-                          {myHandover?.submissionStatus || 'PENDING SUBMISSION'}
+                          {myHandover?.submissionStatus || 'PENDING'}
                         </strong>
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => setTab('handover')}
-                        className="font-bold text-orange-600 hover:underline"
-                      >
-                        Submit Docs &amp; Credentials →
-                      </button>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setTab('handover')}
+                          className="font-semibold text-slate-600 hover:text-orange-600"
+                        >
+                          Submit Docs &amp; Vault
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedProjectHubId(p.id)}
+                          className="rounded-lg bg-slate-900 px-3 py-1.5 font-bold text-white hover:bg-orange-600 transition"
+                        >
+                          Open Full Project Hub →
+                        </button>
+                      </div>
                     </div>
                   </div>
                 );
@@ -590,6 +632,8 @@ export default function StaffProjectsPortalClient() {
             onRefresh={loadData}
           />
         )}
+          </>
+        )}
       </main>
 
       <QuickCreateIssueModal
@@ -603,7 +647,7 @@ export default function StaffProjectsPortalClient() {
         labels={labels}
         workItems={workItems}
         issueTemplates={data?.issueTemplates || []}
-        defaultProjectId={projects[0]?.id}
+        defaultProjectId={createDefaults.projectId || projects[0]?.id}
         defaultStatus={createDefaults.status}
         defaultDueDate={createDefaults.dueDate}
       />

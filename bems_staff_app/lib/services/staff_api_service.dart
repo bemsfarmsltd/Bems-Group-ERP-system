@@ -1969,6 +1969,82 @@ class StaffApiService {
     throw Exception(data['error']?.toString() ?? 'Could not mark deliverable complete.');
   }
 
+  static Future<Map<String, dynamic>> fetchProjectChatWorkspace({
+    required String employeeId,
+    required String projectId,
+    String? channelId,
+    String? token,
+  }) async {
+    final q = channelId != null && channelId.isNotEmpty
+        ? '&channelId=${Uri.encodeComponent(channelId)}'
+        : '';
+    final res = await _executeWithFailover(
+      (host) => http.get(
+        Uri.parse('$host/api/projects/chat?projectId=${Uri.encodeComponent(projectId)}$q'),
+        headers: _headers(token: token, employeeId: employeeId),
+      ),
+      timeout: const Duration(seconds: 12),
+    );
+    final data = res.body.trim().isNotEmpty ? jsonDecode(res.body) : {};
+    if (res.statusCode >= 200 && res.statusCode < 300) {
+      return data is Map<String, dynamic> ? data : {};
+    }
+    throw Exception(data['error']?.toString() ?? 'Could not load project chat.');
+  }
+
+  static Future<Map<String, dynamic>> sendProjectChatAction({
+    required String employeeId,
+    required Map<String, dynamic> payload,
+    String? token,
+  }) async {
+    final res = await _executeWithFailover(
+      (host) => http.post(
+        Uri.parse('$host/api/projects/chat'),
+        headers: _headers(token: token, employeeId: employeeId),
+        body: jsonEncode(payload),
+      ),
+      timeout: const Duration(seconds: 12),
+    );
+    final data = res.body.trim().isNotEmpty ? jsonDecode(res.body) : {};
+    if (res.statusCode >= 200 && res.statusCode < 300) {
+      return data is Map<String, dynamic> ? data : {};
+    }
+    throw Exception(data['error']?.toString() ?? 'Could not complete chat action.');
+  }
+
+  static Future<Map<String, dynamic>> logProjectTimeEntry({
+    required String employeeId,
+    required String projectId,
+    String? workItemId,
+    required String workDate,
+    required double hours,
+    required String description,
+    bool isBillable = true,
+    String? token,
+  }) async {
+    final res = await _executeWithFailover(
+      (host) => http.post(
+        Uri.parse('$host/api/projects?view=staff'),
+        headers: _headers(token: token, employeeId: employeeId),
+        body: jsonEncode({
+          'action': 'LOG_TIME_ENTRY',
+          'projectId': projectId,
+          if (workItemId != null && workItemId.isNotEmpty) 'workItemId': workItemId,
+          'workDate': workDate,
+          'hours': hours,
+          'description': description,
+          'isBillable': isBillable,
+        }),
+      ),
+      timeout: const Duration(seconds: 12),
+    );
+    final data = res.body.trim().isNotEmpty ? jsonDecode(res.body) : {};
+    if (res.statusCode >= 200 && res.statusCode < 300) {
+      return data is Map<String, dynamic> ? data : {};
+    }
+    throw Exception(data['error']?.toString() ?? 'Could not log hours.');
+  }
+
   static Future<List<dynamic>> fetchProjectChat({
     required String employeeId,
     required String projectId,
@@ -2043,5 +2119,46 @@ class StaffApiService {
       return data is Map<String, dynamic> ? data : {};
     }
     throw Exception(data['error']?.toString() ?? 'Could not submit handover package.');
+  }
+
+  static Future<Map<String, dynamic>> submitProjectCredential({
+    required String employeeId,
+    required String projectId,
+    required String toolName,
+    String category = 'TECH_STACK',
+    String environment = 'PROD',
+    String? loginUrl,
+    required String username,
+    required String secret,
+    double costNgn = 0,
+    String billingCycle = 'MONTHLY',
+    String notes = '',
+    String? token,
+  }) async {
+    final res = await _executeWithFailover(
+      (host) => http.put(
+        Uri.parse('$host/api/projects/handover'),
+        headers: _headers(token: token, employeeId: employeeId),
+        body: jsonEncode({
+          'projectId': projectId,
+          'toolName': toolName,
+          'category': category,
+          'environment': environment,
+          if (loginUrl != null && loginUrl.isNotEmpty) 'loginUrl': loginUrl,
+          'username': username,
+          'secret': secret,
+          'costNgn': costNgn,
+          'billingCycle': billingCycle,
+          'connectToFinance': costNgn > 0,
+          'notes': notes,
+        }),
+      ),
+      timeout: const Duration(seconds: 12),
+    );
+    final data = res.body.trim().isNotEmpty ? jsonDecode(res.body) : {};
+    if (res.statusCode >= 200 && res.statusCode < 300) {
+      return data is Map<String, dynamic> ? data : {};
+    }
+    throw Exception(data['error']?.toString() ?? 'Could not save encrypted credential.');
   }
 }
