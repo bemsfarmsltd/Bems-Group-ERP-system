@@ -406,6 +406,7 @@ export default function StaffProjectsPortalClient() {
               }}
               onRefresh={loadData}
               staffMode={true}
+              actorId={actor.id}
             />
           ) : (
             <>

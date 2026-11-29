@@ -223,6 +223,7 @@ export interface DeepMethodologyProps {
   }) => Promise<void>;
   onBulkUpdate: (ids: string[], patch: Record<string, any>) => Promise<void>;
   onRefresh: () => Promise<void>;
+  canManage?: boolean;
 }
 
 export async function postProjectAction(payload: Record<string, any>): Promise<any> {

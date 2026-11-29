@@ -244,54 +244,58 @@ export default function ScrumWorkspace(props: DeepMethodologyProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setStandupMode((v) => !v);
-                setStandupMemberIdx(0);
-              }}
-              className={`inline-flex items-center gap-1 h-7 rounded-lg border px-2.5 text-[11px] font-bold transition ${
-                standupMode
-                  ? 'border-orange-400 bg-orange-600 text-white'
-                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              <Users className="h-3 w-3" /> {standupMode ? 'Exit Daily Standup' : 'Daily Standup Mode'}
-            </button>
-            {currentSprint?.status === 'PLANNED' && (
-              <button type="button" onClick={() => void startSprint(currentSprint.id)} className="inline-flex items-center gap-1 h-7 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-bold text-white hover:bg-emerald-700">
-                <Play className="h-3 w-3" /> Start Sprint
-              </button>
+            {props.canManage !== false && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStandupMode((v) => !v);
+                    setStandupMemberIdx(0);
+                  }}
+                  className={`inline-flex items-center gap-1 h-7 rounded-lg border px-2.5 text-[11px] font-bold transition ${
+                    standupMode
+                      ? 'border-orange-400 bg-orange-600 text-white'
+                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <Users className="h-3 w-3" /> {standupMode ? 'Exit Daily Standup' : 'Daily Standup Mode'}
+                </button>
+                {currentSprint?.status === 'PLANNED' && (
+                  <button type="button" onClick={() => void startSprint(currentSprint.id)} className="inline-flex items-center gap-1 h-7 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-bold text-white hover:bg-emerald-700">
+                    <Play className="h-3 w-3" /> Start Sprint
+                  </button>
+                )}
+                {currentSprint?.status === 'ACTIVE' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRolloverSprint(currentSprint);
+                      setRolloverTargetId(projSprints.find((s) => s.status === 'PLANNED' && s.id !== currentSprint.id)?.id || '');
+                    }}
+                    className="inline-flex items-center gap-1 h-7 rounded-lg bg-slate-900 px-2.5 text-[11px] font-bold text-white hover:bg-slate-800"
+                  >
+                    <CheckCircle2 className="h-3 w-3" /> Complete Sprint
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingSprint(null);
+                    setSprintForm({
+                      name: `Sprint ${projSprints.length + 1}`,
+                      goal: '',
+                      startDate: new Date().toISOString().slice(0, 10),
+                      endDate: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
+                      capacityPoints: '40',
+                    });
+                    setShowSprintModal(true);
+                  }}
+                  className="inline-flex items-center gap-1 h-7 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <Plus className="h-3 w-3" /> New Sprint
+                </button>
+              </>
             )}
-            {currentSprint?.status === 'ACTIVE' && (
-              <button
-                type="button"
-                onClick={() => {
-                  setRolloverSprint(currentSprint);
-                  setRolloverTargetId(projSprints.find((s) => s.status === 'PLANNED' && s.id !== currentSprint.id)?.id || '');
-                }}
-                className="inline-flex items-center gap-1 h-7 rounded-lg bg-slate-900 px-2.5 text-[11px] font-bold text-white hover:bg-slate-800"
-              >
-                <CheckCircle2 className="h-3 w-3" /> Complete Sprint
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setEditingSprint(null);
-                setSprintForm({
-                  name: `Sprint ${projSprints.length + 1}`,
-                  goal: '',
-                  startDate: new Date().toISOString().slice(0, 10),
-                  endDate: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
-                  capacityPoints: '40',
-                });
-                setShowSprintModal(true);
-              }}
-              className="inline-flex items-center gap-1 h-7 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              <Plus className="h-3 w-3" /> New Sprint
-            </button>
           </div>
         </div>
 

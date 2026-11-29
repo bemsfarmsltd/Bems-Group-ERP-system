@@ -487,7 +487,7 @@ export async function GET(req: Request) {
       ? workItems
       : workItems.filter(
           (w) =>
-            visibleProjectIds.has(w.projectId) ||
+            leadProjectIds.has(w.projectId) ||
             w.assigneeId === actor.id ||
             w.reporterId === actor.id
         );
@@ -501,7 +501,7 @@ export async function GET(req: Request) {
       : sprints.filter((s: any) => visibleProjectIds.has(s.projectId));
     const visibleRisks = effectiveExecutive
       ? risks
-      : risks.filter((r: any) => visibleProjectIds.has(r.projectId));
+      : risks.filter((r: any) => leadProjectIds.has(r.projectId));
     const visibleTimeEntries = effectiveExecutive
       ? timeEntries
       : timeEntries.filter(

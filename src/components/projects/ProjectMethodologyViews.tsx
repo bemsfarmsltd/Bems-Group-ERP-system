@@ -44,6 +44,7 @@ export interface MethodologyWorkspaceProps {
   onPatchWorkItem: (id: string, patch: Record<string, any>) => Promise<void>;
   onOpenNewIssue?: (defaults?: { status?: string; sprintId?: string; milestoneId?: string; dueDate?: string }) => void;
   onRefresh: () => Promise<void>;
+  canManage?: boolean;
 }
 
 export function getMethodologyTabs(methodology: string, counts: { issues: number; sprints: number; milestones: number }) {
@@ -164,6 +165,7 @@ export default function ProjectMethodologyWorkspace(props: MethodologyWorkspaceP
     swimlane,
     cardPrefs,
     subView,
+    canManage: props.canManage !== false,
     onSelectWorkItem: (item: any) => setInspectedItemId(item.id),
     onPatchWorkItem,
     onQuickCreateInline: handleQuickCreateInline,

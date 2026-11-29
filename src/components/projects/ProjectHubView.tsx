@@ -46,6 +46,7 @@ interface ProjectHubViewProps {
   onAdvanceStatus?: (projectId: string, status: string) => Promise<void>;
   onRefresh: () => Promise<void>;
   staffMode?: boolean;
+  actorId?: string;
 }
 
 const fmtNgn = (n: number) =>
@@ -80,7 +81,12 @@ export default function ProjectHubView({
   onAdvanceStatus,
   onRefresh,
   staffMode = false,
+  actorId,
 }: ProjectHubViewProps) {
+  const isProjectLead =
+    !staffMode ||
+    (Boolean(actorId) && (project?.teamLeadId === actorId || project?.managerId === actorId));
+  const isRegularStaff = staffMode && !isProjectLead;
   const [tab, setTabState] = useState<string>(() => {
     if (typeof window !== 'undefined') {
       return new URLSearchParams(window.location.search).get('view') || 'primary';
@@ -415,38 +421,48 @@ export default function ProjectHubView({
                 <h2 className="text-xl font-extrabold tracking-tight text-slate-900">{project.title}</h2>
 
                 {/* Snug Custom Methodology Pill Dropdown */}
-                <div className="relative">
-                  <button
-                    type="button"
-                    disabled={switchingMethodology}
-                    onClick={() => setOpenMenu(openMenu === 'methodology' ? null : 'methodology')}
-                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider transition ${
+                {isRegularStaff ? (
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
                       METHODOLOGY_BADGE[methodKey] || METHODOLOGY_BADGE.SCRUM
                     }`}
                   >
                     <span>{methodKey}</span>
-                    <ChevronDown className="h-3 w-3 opacity-70" />
-                  </button>
-                  {openMenu === 'methodology' && (
-                    <div className="absolute left-0 mt-1 w-36 rounded-xl border border-slate-200 bg-white p-1 shadow-xl z-40">
-                      {['SCRUM', 'KANBAN', 'AGILE', 'WATERFALL', 'HYBRID'].map((m) => (
-                        <button
-                          key={m}
-                          type="button"
-                          onClick={() => {
-                            setOpenMenu(null);
-                            if (m !== methodKey) void handleChangeMethodology(m);
-                          }}
-                          className={`w-full text-left rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition ${
-                            m === methodKey ? 'bg-orange-50 text-orange-700 font-bold' : 'text-slate-700 hover:bg-slate-50'
-                          }`}
-                        >
-                          {m}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                  </span>
+                ) : (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      disabled={switchingMethodology}
+                      onClick={() => setOpenMenu(openMenu === 'methodology' ? null : 'methodology')}
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider transition ${
+                        METHODOLOGY_BADGE[methodKey] || METHODOLOGY_BADGE.SCRUM
+                      }`}
+                    >
+                      <span>{methodKey}</span>
+                      <ChevronDown className="h-3 w-3 opacity-70" />
+                    </button>
+                    {openMenu === 'methodology' && (
+                      <div className="absolute left-0 mt-1 w-36 rounded-xl border border-slate-200 bg-white p-1 shadow-xl z-40">
+                        {['SCRUM', 'KANBAN', 'AGILE', 'WATERFALL', 'HYBRID'].map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => {
+                              setOpenMenu(null);
+                              if (m !== methodKey) void handleChangeMethodology(m);
+                            }}
+                            className={`w-full text-left rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                              m === methodKey ? 'bg-orange-50 text-orange-700 font-bold' : 'text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            {m}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Snug Custom Status Pill Dropdown */}
                 {onAdvanceStatus ? (
@@ -578,6 +594,7 @@ export default function ProjectHubView({
           projFinance={projFinance}
           depEdges={depEdges}
           subView={tab}
+          canManage={isProjectLead}
           onSelectWorkItem={onSelectWorkItem}
           onPatchWorkItem={onPatchWorkItem}
           onOpenNewIssue={(defaults) => onOpenNewIssue?.(project.id, defaults)}
@@ -926,7 +943,7 @@ export default function ProjectHubView({
           {[
             {
               group: `${methodKey} Execution`,
-              items: methodologyTabs,
+              items: isRegularStaff ? methodologyTabs.filter((t) => t.id === 'primary') : methodologyTabs,
             },
             {
               group: 'Product & Systems',
@@ -937,24 +954,28 @@ export default function ProjectHubView({
                   count: (project.documents || []).length + (project.members || []).length,
                   icon: BookOpen,
                 },
-                {
-                  id: 'production_ops',
-                  label: 'Integrations, Vault & QA',
-                  count:
-                    releases.filter((r: any) => r.projectId === project.id || !r.projectId).length +
-                    (project.credentialEntries || []).length +
-                    (project.staffHandovers || []).length,
-                  icon: Rocket,
-                },
-                {
-                  id: 'raid_governance',
-                  label: 'RAID, Changes & Status',
-                  count:
-                    (project.risks || []).length +
-                    (project.changeRequests || []).length +
-                    (project.decisions || []).length,
-                  icon: ShieldAlert,
-                },
+                ...(!isRegularStaff
+                  ? [
+                      {
+                        id: 'production_ops',
+                        label: 'Integrations, Vault & QA',
+                        count:
+                          releases.filter((r: any) => r.projectId === project.id || !r.projectId).length +
+                          (project.credentialEntries || []).length +
+                          (project.staffHandovers || []).length,
+                        icon: Rocket,
+                      },
+                      {
+                        id: 'raid_governance',
+                        label: 'RAID, Changes & Status',
+                        count:
+                          (project.risks || []).length +
+                          (project.changeRequests || []).length +
+                          (project.decisions || []).length,
+                        icon: ShieldAlert,
+                      },
+                    ]
+                  : []),
               ],
             },
             {
@@ -962,15 +983,15 @@ export default function ProjectHubView({
               items: [
                 {
                   id: 'resources_time',
-                  label: 'Capacity, Time & Chat',
+                  label: isRegularStaff ? 'My Time & Chat' : 'Capacity, Time & Chat',
                   count: (timeEntries || []).filter((t: any) => t.projectId === project.id || t.project?.id === project.id).length,
                   icon: Clock,
                 },
                 { id: 'subprojects', label: 'Sub-Projects', count: subProjects.length, icon: FolderTree },
                 ...(!staffMode ? [{ id: 'finance', label: 'Finance & Burn', count: projExpenditures.length, icon: DollarSign }] : []),
-                { id: 'staff', label: 'Staff & Leave', count: (project.members || []).length, icon: Users },
+                ...(!isRegularStaff ? [{ id: 'staff', label: 'Staff & Leave', count: (project.members || []).length, icon: Users }] : []),
                 ...(!staffMode ? [{ id: 'kpi', label: 'Strategic KPIs', icon: Award }] : []),
-                { id: 'dependencies', label: 'Dependencies', count: depEdges.length, icon: GitBranch },
+                ...(!isRegularStaff ? [{ id: 'dependencies', label: 'Dependencies', count: depEdges.length, icon: GitBranch }] : []),
               ],
             },
           ].map((sec) => (
