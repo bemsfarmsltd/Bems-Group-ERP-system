@@ -570,9 +570,9 @@ export async function DELETE(req: Request) {
     invalidateProjectsWorkspaceCache();
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
-    const { actor, isExecutive, allowedSubIds } = ctx;
-    if (actor.role === 'CUSTOM_ADMIN' && !hasEmployeePermission(actor, 'projects', 'issues', 'create_edit_issue')) {
-      return NextResponse.json({ error: 'This project action is outside your assigned permissions.' }, { status: 403 });
+    const { isExecutive, allowedSubIds } = ctx;
+    if (!isExecutive) {
+      return NextResponse.json({ error: 'Only GMD or Super Admin can delete issues.' }, { status: 403 });
     }
 
     const { searchParams } = new URL(req.url);
@@ -581,10 +581,6 @@ export async function DELETE(req: Request) {
 
     const existing = await prisma.projectWorkItem.findFirst({ where: { id, organizationId: { in: allowedSubIds } } });
     if (!existing) return NextResponse.json({ error: 'Work item not found.' }, { status: 404 });
-
-    if (!isExecutive && existing.reporterId !== actor.id) {
-      return NextResponse.json({ error: 'Only the reporter or an executive can delete this work item.' }, { status: 403 });
-    }
 
     await prisma.projectWorkItem.delete({ where: { id } });
     return NextResponse.json({ success: true });

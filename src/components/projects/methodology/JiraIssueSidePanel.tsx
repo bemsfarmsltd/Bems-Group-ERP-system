@@ -29,6 +29,7 @@ interface JiraIssueSidePanelProps {
   onRefresh: () => Promise<void>;
   canManage?: boolean;
   canEditExecution?: boolean;
+  canDelete?: boolean;
 }
 
 export default function JiraIssueSidePanel({
@@ -45,6 +46,7 @@ export default function JiraIssueSidePanel({
   onRefresh,
   canManage = true,
   canEditExecution = true,
+  canDelete = false,
 }: JiraIssueSidePanelProps) {
   const [title, setTitle] = useState(item.title || '');
   const [description, setDescription] = useState(item.description || '');
@@ -57,6 +59,7 @@ export default function JiraIssueSidePanel({
   const [depType, setDepType] = useState('BLOCKS');
   const [excuseNote, setExcuseNote] = useState(item.excuseNote || '');
   const [excuseFeedback, setExcuseFeedback] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const customFields = useMemo(() => {
@@ -242,6 +245,21 @@ export default function JiraIssueSidePanel({
     await onRefresh();
   };
 
+  const handleDeleteIssue = async () => {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/projects/work-items?id=${encodeURIComponent(item.id)}`, {
+        method: 'DELETE',
+      });
+      if (res.ok) {
+        onClose();
+        await onRefresh();
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/30">
       <div className="w-full max-w-2xl bg-white h-full overflow-y-auto shadow-2xl border-l border-slate-200 flex flex-col">
@@ -259,6 +277,36 @@ export default function JiraIssueSidePanel({
             )}
           </div>
           <div className="flex items-center gap-2">
+            {canDelete && (
+              confirmDelete ? (
+                <div className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 py-1">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleDeleteIssue()}
+                    className="rounded bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-rose-700"
+                  >
+                    Confirm Delete
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(false)}
+                    className="px-1.5 py-0.5 text-[11px] font-bold text-slate-600 hover:text-slate-900"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                  title="Delete issue (Admin only)"
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                >
+                  <Trash2 className="h-3.5 w-3.5" /> Delete
+                </button>
+              )
+            )}
             {canEditExecution ? (
               <button
                 type="button"

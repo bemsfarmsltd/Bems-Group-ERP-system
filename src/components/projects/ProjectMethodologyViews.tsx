@@ -45,6 +45,7 @@ export interface MethodologyWorkspaceProps {
   onOpenNewIssue?: (defaults?: { status?: string; sprintId?: string; milestoneId?: string; dueDate?: string }) => void;
   onRefresh: () => Promise<void>;
   canManage?: boolean;
+  canDelete?: boolean;
   actorId?: string;
 }
 
@@ -252,6 +253,7 @@ export default function ProjectMethodologyWorkspace(props: MethodologyWorkspaceP
           onPatchWorkItem={onPatchWorkItem}
           onRefresh={onRefresh}
           canManage={props.canManage !== false}
+          canDelete={Boolean(props.canDelete)}
           canEditExecution={
             props.canManage !== false ||
             (Boolean(props.actorId) && inspectedItem.assigneeId === props.actorId)

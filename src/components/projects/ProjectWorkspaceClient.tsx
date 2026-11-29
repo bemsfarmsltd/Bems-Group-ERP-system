@@ -1237,6 +1237,7 @@ export default function ProjectWorkspaceClient() {
                   savedViews={data?.savedViews || []}
                   automationRules={data?.automationRules || []}
                   ecosystem={ecosystemData}
+                  canDelete={Boolean(data?.actor?.role && ['GMD', 'SUPER_ADMIN', 'SYSTEM_ADMIN'].includes(String(data.actor.role).toUpperCase()))}
                   onClose={() => openProjectHubByObj(null)}
                   onOpenProjectHub={(proj) => openProjectHubByObj(proj)}
                   onSelectWorkItem={(item) => setSelectedWorkItem(item)}

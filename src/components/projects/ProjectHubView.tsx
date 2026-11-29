@@ -46,6 +46,7 @@ interface ProjectHubViewProps {
   onAdvanceStatus?: (projectId: string, status: string) => Promise<void>;
   onRefresh: () => Promise<void>;
   staffMode?: boolean;
+  canDelete?: boolean;
   actorId?: string;
 }
 
@@ -81,6 +82,7 @@ export default function ProjectHubView({
   onAdvanceStatus,
   onRefresh,
   staffMode = false,
+  canDelete = false,
   actorId,
 }: ProjectHubViewProps) {
   const isProjectLead =
@@ -629,6 +631,7 @@ export default function ProjectHubView({
             depEdges={depEdges}
             subView={tab}
             canManage={isProjectLead}
+            canDelete={!staffMode && canDelete}
             actorId={actorId}
             onSelectWorkItem={onSelectWorkItem}
             onPatchWorkItem={onPatchWorkItem}
