@@ -13,11 +13,19 @@ import {
   ExternalLink,
   Copy,
   Check,
-  Terminal,
   FlaskConical,
   Bug,
   KeyRound,
-  FileCheck2,
+  Lock,
+  Eye,
+  EyeOff,
+  GitBranch,
+  GitPullRequest,
+  GitCommit,
+  Play,
+  RefreshCw,
+  DollarSign,
+  Wrench,
 } from 'lucide-react';
 import { fmtDate, postProjectAction } from './types';
 
@@ -27,10 +35,39 @@ interface ProductionAndIntegrationsHubProps {
   releases: any[];
   testCases: any[];
   staffOptions?: any[];
+  actorRole?: string;
   onRefresh: () => Promise<void>;
 }
 
 const ENV_STAGES = ['DEVELOPMENT', 'STAGING', 'UAT', 'PRODUCTION'] as const;
+
+const VAULT_CATEGORIES = [
+  { key: 'TECH_STACK', label: 'Tool / Technology Stack' },
+  { key: 'CLOUD_HOSTING', label: 'Cloud / Hosting / Server' },
+  { key: 'DATABASE', label: 'Database / Redis / Storage' },
+  { key: 'GITHUB', label: 'GitHub PAT / Deploy Token' },
+  { key: 'SAAS_SUBSCRIPTION', label: 'SaaS / API Subscription' },
+  { key: 'AUTH_OAUTH', label: 'Auth / OAuth / 2FA Recovery' },
+  { key: 'DOMAIN_SSL', label: 'Domain / DNS / SSL' },
+];
+
+function parseVaultNotes(raw?: string | null): {
+  text: string;
+  authType?: string;
+  billingCycle?: string;
+  costNgn?: number | null;
+  renewalDate?: string | null;
+  financeReqNumber?: string | null;
+} {
+  if (!raw) return { text: '' };
+  try {
+    const p = JSON.parse(raw);
+    if (typeof p === 'object' && p !== null) return p;
+    return { text: String(raw) };
+  } catch {
+    return { text: String(raw) };
+  }
+}
 
 export default function ProductionAndIntegrationsHub({
   project,
@@ -38,8 +75,11 @@ export default function ProductionAndIntegrationsHub({
   releases,
   testCases,
   staffOptions = [],
+  actorRole = 'GMD',
   onRefresh,
 }: ProductionAndIntegrationsHubProps) {
+  const isAdminViewer = ['GMD', 'SUPER_ADMIN', 'SYSTEM_ADMIN'].includes(String(actorRole || 'GMD').toUpperCase());
+
   const projReleases = useMemo(
     () => releases.filter((r) => !r.projectId || r.projectId === project.id),
     [releases, project.id]
@@ -52,24 +92,66 @@ export default function ProductionAndIntegrationsHub({
   const handovers: any[] = project.staffHandovers || [];
   const docs: any[] = project.documents || [];
 
-  const [subTab, setSubTab] = useState<'pipeline' | 'qa' | 'integrations' | 'handover'>('pipeline');
-  const [handoverForm, setHandoverForm] = useState({
-    employeeId: '',
-    docTitle: '',
-    docUrl: '',
-    docSummary: '',
-    technologiesUsed: 'Next.js 15, Fastify, PostgreSQL, Prisma, Monnify Webhook',
-  });
+  const [subTab, setSubTab] = useState<'github' | 'vault' | 'pipeline' | 'qa' | 'handover'>('github');
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const [errMsg, setErrMsg] = useState<string | null>(null);
 
+  const notify = (m: string) => {
+    setToast(m);
+    setErrMsg(null);
+    setTimeout(() => setToast(null), 4000);
+  };
+
+  // GitHub 2-Way Execution Engine State
+  const [repoUrlInput, setRepoUrlInput] = useState(project.githubRepoUrl || '');
+  const [repoBranchInput, setRepoBranchInput] = useState(project.githubBranch || 'main');
+  const [ghData, setGhData] = useState<any>(null);
+  const [ghLoading, setGhLoading] = useState(false);
+
+  const [newBranchForm, setNewBranchForm] = useState({
+    workItemId: '',
+    branchName: '',
+    baseBranch: project.githubBranch || 'main',
+  });
+  const [newPrForm, setNewPrForm] = useState({
+    title: '',
+    head: '',
+    base: project.githubBranch || 'main',
+    body: '',
+  });
+  const [workflowDispatchForm, setWorkflowDispatchForm] = useState({
+    workflowFile: 'deploy.yml',
+    ref: project.githubBranch || 'main',
+  });
+
+  // Encrypted Vault + Finance Subscription State
+  const [vaultForm, setVaultForm] = useState({
+    toolName: '',
+    category: 'TECH_STACK',
+    environment: 'PROD',
+    loginUrl: '',
+    username: '',
+    secret: '',
+    authType: 'PASSWORD_2FA',
+    billingCycle: 'MONTHLY',
+    costNgn: '',
+    renewalDate: '',
+    connectToFinance: true,
+    notes: '',
+  });
+  const [revealedSecrets, setRevealedSecrets] = useState<Record<string, string>>({});
+
+  // Releases & QA State
   const [relForm, setRelForm] = useState({
     versionTag: `v1.${projReleases.length}.0`,
     title: '',
     environment: 'STAGING',
-    plannedDate: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
+    plannedDate: new Date(Date.now() + 7 * 86400000).toISOString().split(0 as any)[0]?.slice(0, 10) || new Date().toISOString().slice(0, 10),
     rollbackPlan: 'Revert container tag / git release and restore previous stable build.',
     releaseNotes: '',
+    publishToGitHub: true,
   });
 
   const [tcForm, setTcForm] = useState({
@@ -80,19 +162,19 @@ export default function ProductionAndIntegrationsHub({
     expectedResult: '',
   });
 
-  const [connForm, setConnForm] = useState({
-    toolName: '',
-    category: 'ENVIRONMENT_URL',
-    environment: 'PRODUCTION',
-    loginUrl: '',
-    notes: '',
-    githubRepoUrl: project.githubRepoUrl || '',
-    githubBranch: project.githubBranch || 'main',
+  const [handoverForm, setHandoverForm] = useState({
+    employeeId: '',
+    docTitle: '',
+    docUrl: '',
+    docSummary: '',
+    technologiesUsed: 'Next.js 15, Fastify, PostgreSQL, Prisma, Monnify Webhook',
   });
 
   // Automated Production Go-Live Readiness Gate Score (5 enterprise checks)
   const readiness = useMemo(() => {
-    const blockedBugs = workItems.filter((w) => w.status === 'BLOCKED' || (w.itemType === 'BUG' && w.status !== 'DONE')).length;
+    const blockedBugs = workItems.filter(
+      (w) => w.status === 'BLOCKED' || (w.itemType === 'BUG' && w.status !== 'DONE')
+    ).length;
     const hasApprovedSpec = docs.some((d) => d.approvalStatus === 'APPROVED') || docs.length > 0;
     const passCount = projTests.filter((t) => t.lastRunStatus === 'PASS').length;
     const qaPassPct = projTests.length > 0 ? Math.round((passCount / projTests.length) * 100) : 0;
@@ -102,24 +184,266 @@ export default function ProductionAndIntegrationsHub({
     const checks = [
       { label: 'Zero Open Blocker Bugs', ok: blockedBugs === 0, detail: `${blockedBugs} open bugs/blockers` },
       { label: 'PRD / Technical Spec Documented', ok: hasApprovedSpec, detail: `${docs.length} project spec(s)` },
-      { label: 'QA Regression Suite >= 80% Pass', ok: projTests.length > 0 && qaPassPct >= 80, detail: `${qaPassPct}% (${passCount}/${projTests.length} passed)` },
-      { label: 'Release & Rollback Plan Ready', ok: hasReleaseRollback || projReleases.length > 0, detail: `${projReleases.length} release(s)` },
-      { label: 'GitHub / External Environment Linked', ok: hasExternalLink, detail: project.githubRepoUrl ? 'GitHub connected' : `${connectors.length} endpoints` },
+      {
+        label: 'QA Regression Suite >= 80% Pass',
+        ok: projTests.length > 0 && qaPassPct >= 80,
+        detail: `${qaPassPct}% (${passCount}/${projTests.length} passed)`,
+      },
+      {
+        label: 'Release & Rollback Plan Ready',
+        ok: hasReleaseRollback || projReleases.length > 0,
+        detail: `${projReleases.length} release(s)`,
+      },
+      {
+        label: 'GitHub / Vault Tools Connected',
+        ok: hasExternalLink,
+        detail: project.githubRepoUrl ? 'GitHub repo linked' : `${connectors.length} vault entries`,
+      },
     ];
     const score = Math.round((checks.filter((c) => c.ok).length / checks.length) * 100);
     return { checks, score, qaPassPct };
   }, [workItems, docs, projTests, projReleases, project.githubRepoUrl, connectors]);
+
+  // GitHub Actions
+  const handleSaveAndSyncGitHub = async (autoAdvanceIssues = false) => {
+    setGhLoading(true);
+    setErrMsg(null);
+    try {
+      if (repoUrlInput.trim() !== (project.githubRepoUrl || '')) {
+        await fetch('/api/projects', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: project.id,
+            githubRepoUrl: repoUrlInput.trim(),
+            githubBranch: repoBranchInput.trim() || 'main',
+            githubSyncEnabled: Boolean(repoUrlInput.trim()),
+          }),
+        });
+      }
+      const res = await postProjectAction({
+        action: 'GITHUB_SYNC_TELEMETRY',
+        projectId: project.id,
+        githubRepoUrl: repoUrlInput.trim() || project.githubRepoUrl,
+        autoAdvanceIssues,
+      });
+      if (res.error) {
+        setErrMsg(res.error);
+      } else {
+        setGhData(res);
+        if (autoAdvanceIssues) {
+          await onRefresh();
+          notify('Synced live GitHub commits, PRs & auto-advanced matching BEMS-XXX tickets!');
+        } else {
+          notify(`Connected to GitHub repository ${res.repo?.fullName}!`);
+        }
+      }
+    } finally {
+      setGhLoading(false);
+    }
+  };
+
+  const handleCreateGitHubBranch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newBranchForm.branchName.trim()) return;
+    setBusy(true);
+    setErrMsg(null);
+    try {
+      const res = await postProjectAction({
+        action: 'GITHUB_CREATE_BRANCH',
+        projectId: project.id,
+        ...newBranchForm,
+      });
+      if (res.error) {
+        setErrMsg(res.error);
+      } else {
+        notify(`Created branch "${res.branchName}" directly on GitHub!`);
+        setNewBranchForm({ ...newBranchForm, branchName: '' });
+        await handleSaveAndSyncGitHub(false);
+        await onRefresh();
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCreateGitHubPr = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newPrForm.title.trim() || !newPrForm.head.trim()) return;
+    setBusy(true);
+    setErrMsg(null);
+    try {
+      const res = await postProjectAction({
+        action: 'GITHUB_CREATE_PR',
+        projectId: project.id,
+        ...newPrForm,
+      });
+      if (res.error) {
+        setErrMsg(res.error);
+      } else {
+        notify(`Opened Pull Request #${res.pr?.number} on GitHub!`);
+        setNewPrForm({ ...newPrForm, title: '', body: '' });
+        await handleSaveAndSyncGitHub(false);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleMergeGitHubPr = async (pullNumber: number) => {
+    setBusy(true);
+    setErrMsg(null);
+    try {
+      const res = await postProjectAction({
+        action: 'GITHUB_MERGE_PR',
+        projectId: project.id,
+        pullNumber,
+      });
+      if (res.error) setErrMsg(res.error);
+      else {
+        notify(`Merged PR #${pullNumber} on GitHub!`);
+        await handleSaveAndSyncGitHub(true);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTriggerGitHubWorkflow = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setErrMsg(null);
+    try {
+      const res = await postProjectAction({
+        action: 'GITHUB_TRIGGER_WORKFLOW',
+        projectId: project.id,
+        ...workflowDispatchForm,
+      });
+      if (res.error) setErrMsg(res.error);
+      else notify(`Dispatched GitHub Actions workflow "${workflowDispatchForm.workflowFile}" on ${workflowDispatchForm.ref}!`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Encrypted Vault + Finance Subscription Handlers
+  const handleSaveVaultEntry = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!vaultForm.toolName.trim() || !vaultForm.username.trim() || !vaultForm.secret.trim()) return;
+    setBusy(true);
+    setErrMsg(null);
+    try {
+      const res = await fetch('/api/projects/handover', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectId: project.id,
+          toolName: vaultForm.toolName.trim(),
+          category: vaultForm.category,
+          environment: vaultForm.environment,
+          loginUrl: vaultForm.loginUrl.trim() || null,
+          username: vaultForm.username.trim(),
+          secret: vaultForm.secret,
+          authType: vaultForm.authType,
+          billingCycle: vaultForm.billingCycle,
+          costNgn: Number(vaultForm.costNgn || 0),
+          renewalDate: vaultForm.renewalDate || null,
+          connectToFinance: vaultForm.connectToFinance && Number(vaultForm.costNgn || 0) > 0,
+          notes: vaultForm.notes.trim(),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setErrMsg(json.error || 'Failed to save encrypted credential.');
+      } else {
+        setVaultForm({
+          ...vaultForm,
+          toolName: '',
+          loginUrl: '',
+          username: '',
+          secret: '',
+          costNgn: '',
+          notes: '',
+        });
+        await onRefresh();
+        notify(
+          vaultForm.connectToFinance && Number(vaultForm.costNgn || 0) > 0
+            ? 'Encrypted credential saved & Subscription Requisition automatically sent to Finance!'
+            : 'Encrypted tool & credential saved in Admin Vault (AES-256-GCM)!'
+        );
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleRevealSecret = async (credentialId: string) => {
+    if (revealedSecrets[credentialId]) {
+      setRevealedSecrets((prev) => {
+        const next = { ...prev };
+        delete next[credentialId];
+        return next;
+      });
+      return;
+    }
+    setErrMsg(null);
+    const res = await fetch('/api/projects/handover', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'REVEAL_SECRET', credentialId }),
+    });
+    const json = await res.json();
+    if (!res.ok) {
+      setErrMsg(json.error || 'Only GMD / Super Admin can decrypt project credentials.');
+      return;
+    }
+    setRevealedSecrets((prev) => ({ ...prev, [credentialId]: json.secret }));
+  };
+
+  const handlePushSubscriptionToFinance = async (credentialId: string, costNgn?: number) => {
+    setBusy(true);
+    setErrMsg(null);
+    try {
+      const res = await fetch('/api/projects/handover', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'PUSH_SUBSCRIPTION_TO_FINANCE',
+          credentialId,
+          costNgn: costNgn || 25000,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) setErrMsg(json.error || 'Failed to raise Finance subscription requisition.');
+      else {
+        await onRefresh();
+        notify(`Raised Finance Requisition ${json.requestNumber} under ${project.projectCode} budget!`);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const createRelease = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!relForm.versionTag.trim()) return;
     setBusy(true);
     try {
-      await fetch('/api/projects', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'CREATE_RELEASE', projectId: project.id, ...relForm }),
+      await postProjectAction({
+        action: 'CREATE_RELEASE',
+        projectId: project.id,
+        ...relForm,
       });
+      if (relForm.publishToGitHub && project.githubRepoUrl) {
+        await postProjectAction({
+          action: 'GITHUB_CREATE_RELEASE_TAG',
+          projectId: project.id,
+          tagName: relForm.versionTag.trim(),
+          name: `${relForm.versionTag} — ${relForm.title || project.title}`,
+          releaseNotes: relForm.releaseNotes || relForm.rollbackPlan,
+          targetCommitish: project.githubBranch || 'main',
+        });
+      }
       setRelForm({
         versionTag: `v1.${projReleases.length + 1}.0`,
         title: '',
@@ -127,19 +451,17 @@ export default function ProductionAndIntegrationsHub({
         plannedDate: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
         rollbackPlan: 'Revert container tag / git release and restore previous stable build.',
         releaseNotes: '',
+        publishToGitHub: true,
       });
       await onRefresh();
+      notify('Release build scheduled!');
     } finally {
       setBusy(false);
     }
   };
 
   const updateReleaseStatus = async (releaseId: string, status: string) => {
-    await fetch('/api/projects', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'UPDATE_RELEASE_STATUS', releaseId, status }),
-    });
+    await postProjectAction({ action: 'UPDATE_RELEASE_STATUS', releaseId, status });
     await onRefresh();
   };
 
@@ -148,11 +470,7 @@ export default function ProductionAndIntegrationsHub({
     if (!tcForm.title.trim()) return;
     setBusy(true);
     try {
-      await fetch('/api/projects', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'CREATE_TEST_CASE', projectId: project.id, ...tcForm }),
-      });
+      await postProjectAction({ action: 'CREATE_TEST_CASE', projectId: project.id, ...tcForm });
       setTcForm({ title: '', suiteName: 'Production Smoke & Regression', workItemId: '', steps: '', expectedResult: '' });
       await onRefresh();
     } finally {
@@ -161,55 +479,38 @@ export default function ProductionAndIntegrationsHub({
   };
 
   const updateTestStatus = async (testCaseId: string, lastRunStatus: string) => {
-    await fetch('/api/projects', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'UPDATE_TEST_CASE_STATUS', testCaseId, lastRunStatus }),
-    });
+    await postProjectAction({ action: 'UPDATE_TEST_CASE_STATUS', testCaseId, lastRunStatus });
     await onRefresh();
   };
 
-  const saveConnector = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!connForm.toolName.trim()) return;
-    setBusy(true);
-    try {
-      await fetch('/api/projects', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'SAVE_EXTERNAL_CONNECTOR', projectId: project.id, ...connForm }),
-      });
-      setConnForm((p) => ({ ...p, toolName: '', loginUrl: '', notes: '' }));
-      await onRefresh();
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const deleteConnector = async (id: string) => {
-    await fetch('/api/projects', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'DELETE_EXTERNAL_CONNECTOR', id }),
-    });
-    await onRefresh();
-  };
-
-  const gitWebhookCurl = `curl -X POST https://bemserp.work/api/projects/webhooks/github \\
+  const gitWebhookCurl = `curl -X POST http://localhost:4000/api/projects \\
   -H "Content-Type: application/json" \\
-  -d '{"projectCode":"${project.projectCode}","event":"push","branch":"${project.githubBranch || 'main'}"}'`;
+  -d '{"action":"GITHUB_WEBHOOK_EVENT","projectCode":"${project.projectCode}","prState":"MERGED","message":"fix: complete deployment [${workItems[0]?.itemKey || 'BEMS-101'}]"}'`;
 
   return (
     <div className="space-y-4">
+      {toast && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-800 flex items-center justify-between shadow-2xs">
+          <span>{toast}</span>
+          <button type="button" onClick={() => setToast(null)}>✕</button>
+        </div>
+      )}
+      {errMsg && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-bold text-rose-800 flex items-center justify-between shadow-2xs">
+          <span>{errMsg}</span>
+          <button type="button" onClick={() => setErrMsg(null)}>✕</button>
+        </div>
+      )}
+
       {/* Production Go-Live Readiness Gate Score Banner */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-emerald-700">
-              <Rocket className="h-3 w-3" /> Production Lifecycle &amp; External Integrations
+              <Rocket className="h-3 w-3" /> Stage 6 · 2-Way GitHub Execution, Encrypted Admin Vault, Subscriptions &amp; Production
             </span>
             <h3 className="text-base font-black text-slate-900 mt-1">
-              End-to-End Release Pipeline, QA Verification &amp; External Systems
+              GitHub Repo Execution Cockpit, AES-256-GCM Credentials &amp; Finance Subscriptions, Release Pipeline &amp; QA
             </h3>
           </div>
           <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2">
@@ -249,8 +550,26 @@ export default function ProductionAndIntegrationsHub({
         <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-3">
           <button
             type="button"
+            onClick={() => setSubTab('github')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+              subTab === 'github' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <FolderGit2 className="h-3.5 w-3.5 text-orange-500" /> 2-Way GitHub Repo Execution
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('vault')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+              subTab === 'vault' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <Lock className="h-3.5 w-3.5 text-orange-500" /> Tools, Credentials &amp; Finance Subscriptions ({connectors.length})
+          </button>
+          <button
+            type="button"
             onClick={() => setSubTab('pipeline')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
               subTab === 'pipeline' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
@@ -259,7 +578,7 @@ export default function ProductionAndIntegrationsHub({
           <button
             type="button"
             onClick={() => setSubTab('qa')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
               subTab === 'qa' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
@@ -267,34 +586,671 @@ export default function ProductionAndIntegrationsHub({
           </button>
           <button
             type="button"
-            onClick={() => setSubTab('integrations')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${
-              subTab === 'integrations' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            <Globe className="h-3.5 w-3.5" /> External Systems, GitHub &amp; Webhooks ({connectors.length + (project.githubRepoUrl ? 1 : 0)})
-          </button>
-          <button
-            type="button"
             onClick={() => setSubTab('handover')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
               subTab === 'handover' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
-            <KeyRound className="h-3.5 w-3.5" /> Staff Technical Handovers &amp; Closure ({handovers.length})
+            <Wrench className="h-3.5 w-3.5" /> Staff Docs &amp; Tech Stack Handover ({handovers.length})
           </button>
         </div>
       </div>
 
-      {/* 1. Environment Promotion & Production Release Pipeline */}
+      {/* =====================================================================
+          1. 2-WAY GITHUB REPOSITORY TELEMETRY & EXECUTION COCKPIT
+         ===================================================================== */}
+      {subTab === 'github' && (
+        <div className="space-y-4">
+          {/* Connect & Sync Bar */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-orange-600">
+                  Live GitHub REST API v2022-11-28 Execution Bridge
+                </span>
+                <h4 className="text-sm font-black text-slate-900">
+                  Connect Repository, Pull Live Commits/PRs/Actions &amp; Execute Branch / PR / Workflow Operations
+                </h4>
+              </div>
+              {ghData?.repo && (
+                <a
+                  href={ghData.repo.htmlUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-800 hover:border-orange-300"
+                >
+                  <FolderGit2 className="h-3.5 w-3.5 text-orange-600" />
+                  {ghData.repo.fullName} ({ghData.repo.private ? 'Private' : 'Public'})
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 md:grid-cols-12">
+              <input
+                value={repoUrlInput}
+                onChange={(e) => setRepoUrlInput(e.target.value)}
+                placeholder="https://github.com/bemsfarmsltd/Bems-Group-ERP-system"
+                className="md:col-span-6 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-900"
+              />
+              <input
+                value={repoBranchInput}
+                onChange={(e) => setRepoBranchInput(e.target.value)}
+                placeholder="Default branch (e.g. main)"
+                className="md:col-span-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-mono font-bold text-slate-900"
+              />
+              <button
+                type="button"
+                disabled={ghLoading}
+                onClick={() => void handleSaveAndSyncGitHub(false)}
+                className="md:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3 py-2 text-xs font-bold text-white hover:bg-slate-800"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${ghLoading ? 'animate-spin' : ''}`} />
+                {ghLoading ? 'Syncing...' : 'Pull Live Repo'}
+              </button>
+              <button
+                type="button"
+                disabled={ghLoading}
+                onClick={() => void handleSaveAndSyncGitHub(true)}
+                className="md:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-xl bg-orange-600 px-3 py-2 text-xs font-bold text-white hover:bg-orange-700"
+                title="Scans recent commits for BEMS-XXX keys and auto-moves matching tasks to In Progress / Done"
+              >
+                ⚡ Sync &amp; Advance Issues
+              </button>
+            </div>
+
+            <p className="text-[11px] text-slate-500">
+              <strong>Private Repo Authentication:</strong> To execute write operations (create branches, open/merge PRs, publish releases, trigger GitHub Actions) or read private repos, save a GitHub Personal Access Token (`ghp_...`) in the <strong>Tools, Credentials &amp; Finance Subscriptions</strong> tab with category <strong>GitHub PAT / Deploy Token</strong>.
+            </p>
+          </div>
+
+          {/* 3-Column Execution Actions: Create Branch from Task | Open Pull Request | Dispatch GitHub Actions Workflow */}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+            {/* Execute 1: Create Feature Branch on GitHub */}
+            <form
+              onSubmit={handleCreateGitHubBranch}
+              className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-2.5 text-xs"
+            >
+              <div className="flex items-center gap-2">
+                <GitBranch className="h-4 w-4 text-orange-600" />
+                <h5 className="font-black text-slate-900">1. Create Feature Branch on GitHub</h5>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Select a BEMS task to auto-generate a branch (`feature/BEMS-101-...`) on GitHub and move the task to `IN PROGRESS`.
+              </p>
+              <select
+                value={newBranchForm.workItemId}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  const item = workItems.find((w) => w.id === id);
+                  const slug = item
+                    ? `feature/${item.itemKey}-${String(item.title || '')
+                        .toLowerCase()
+                        .replace(/[^a-z0-9]+/g, '-')
+                        .replace(/^-|-$/g, '')
+                        .slice(0, 28)}`
+                    : '';
+                  setNewBranchForm({ ...newBranchForm, workItemId: id, branchName: slug || newBranchForm.branchName });
+                }}
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-semibold"
+              >
+                <option value="">Select BEMS Task to branch from...</option>
+                {workItems.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.itemKey} · {w.title}
+                  </option>
+                ))}
+              </select>
+              <div className="grid grid-cols-3 gap-2">
+                <input
+                  required
+                  value={newBranchForm.branchName}
+                  onChange={(e) => setNewBranchForm({ ...newBranchForm, branchName: e.target.value })}
+                  placeholder="feature/BEMS-101-auth"
+                  className="col-span-2 rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono text-[11px]"
+                />
+                <input
+                  value={newBranchForm.baseBranch}
+                  onChange={(e) => setNewBranchForm({ ...newBranchForm, baseBranch: e.target.value })}
+                  placeholder="from: main"
+                  className="rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono text-[11px]"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full rounded-lg bg-slate-900 py-2 font-bold text-white hover:bg-slate-800"
+              >
+                Create Branch on GitHub →
+              </button>
+            </form>
+
+            {/* Execute 2: Open Pull Request on GitHub */}
+            <form
+              onSubmit={handleCreateGitHubPr}
+              className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-2.5 text-xs"
+            >
+              <div className="flex items-center gap-2">
+                <GitPullRequest className="h-4 w-4 text-indigo-600" />
+                <h5 className="font-black text-slate-900">2. Open Pull Request on GitHub</h5>
+              </div>
+              <input
+                required
+                value={newPrForm.title}
+                onChange={(e) => setNewPrForm({ ...newPrForm, title: e.target.value })}
+                placeholder="PR Title (e.g. feat(BEMS-101): implement biometric sync)"
+                className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 font-semibold"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  required
+                  value={newPrForm.head}
+                  onChange={(e) => setNewPrForm({ ...newPrForm, head: e.target.value })}
+                  placeholder="Head branch (feature/...)"
+                  className="rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono text-[11px]"
+                />
+                <input
+                  required
+                  value={newPrForm.base}
+                  onChange={(e) => setNewPrForm({ ...newPrForm, base: e.target.value })}
+                  placeholder="Base branch (main)"
+                  className="rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono text-[11px]"
+                />
+              </div>
+              <input
+                value={newPrForm.body}
+                onChange={(e) => setNewPrForm({ ...newPrForm, body: e.target.value })}
+                placeholder="PR description / testing notes..."
+                className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5"
+              />
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full rounded-lg bg-indigo-600 py-2 font-bold text-white hover:bg-indigo-700"
+              >
+                Open Pull Request on GitHub →
+              </button>
+            </form>
+
+            {/* Execute 3: Trigger GitHub Actions CI/CD Workflow */}
+            <form
+              onSubmit={handleTriggerGitHubWorkflow}
+              className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-2.5 text-xs"
+            >
+              <div className="flex items-center gap-2">
+                <Play className="h-4 w-4 text-emerald-600" />
+                <h5 className="font-black text-slate-900">3. Trigger GitHub Actions Deployment</h5>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Remotely dispatch a `workflow_dispatch` CI/CD pipeline on your GitHub repository.
+              </p>
+              <input
+                required
+                value={workflowDispatchForm.workflowFile}
+                onChange={(e) => setWorkflowDispatchForm({ ...workflowDispatchForm, workflowFile: e.target.value })}
+                placeholder="Workflow filename (e.g. deploy.yml or ci.yml)"
+                className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono"
+              />
+              <input
+                required
+                value={workflowDispatchForm.ref}
+                onChange={(e) => setWorkflowDispatchForm({ ...workflowDispatchForm, ref: e.target.value })}
+                placeholder="Target branch or tag (e.g. main)"
+                className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono"
+              />
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full rounded-lg bg-emerald-600 py-2 font-bold text-white hover:bg-emerald-700"
+              >
+                ▶ Run GitHub Actions Workflow
+              </button>
+            </form>
+          </div>
+
+          {/* Live Telemetry Panels: Commits, Pull Requests & Branches */}
+          {ghData && (
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+              {/* Commits with BEMS-XXX issue badges */}
+              <div className="lg:col-span-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3">
+                <div className="flex items-center justify-between">
+                  <h5 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+                    <GitCommit className="h-4 w-4 text-orange-600" /> Recent Commits ({ghData.commits?.length || 0})
+                  </h5>
+                  <span className="text-[11px] text-slate-500">
+                    Branches: <strong>{ghData.branches?.length || 0}</strong>
+                  </span>
+                </div>
+                <div className="divide-y divide-slate-100 max-h-[340px] overflow-y-auto text-xs">
+                  {(ghData.commits || []).map((c: any) => (
+                    <div key={c.fullSha} className="py-2.5 flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <a
+                            href={c.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-800 hover:text-orange-600"
+                          >
+                            {c.sha}
+                          </a>
+                          {(c.linkedKeys || []).map((k: string) => (
+                            <span
+                              key={k}
+                              className="rounded bg-orange-50 border border-orange-200 px-1.5 py-0.5 font-mono text-[10px] font-black text-orange-700"
+                            >
+                              {k}
+                            </span>
+                          ))}
+                          <span className="font-bold text-slate-900 truncate">{c.message.split('\n')[0]}</span>
+                        </div>
+                        <div className="text-[10px] text-slate-500 mt-0.5">
+                          {c.author} · {fmtDate(c.date)}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Pull Requests & Actions Runs */}
+              <div className="lg:col-span-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3">
+                <h5 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+                  <GitPullRequest className="h-4 w-4 text-indigo-600" /> Pull Requests ({ghData.pulls?.length || 0}) &amp; CI Runs ({ghData.workflowRuns?.length || 0})
+                </h5>
+                <div className="divide-y divide-slate-100 max-h-[340px] overflow-y-auto text-xs">
+                  {(ghData.pulls || []).length === 0 ? (
+                    <p className="py-6 text-center text-slate-400">No Pull Requests found in repository.</p>
+                  ) : (
+                    (ghData.pulls || []).map((pr: any) => (
+                      <div key={pr.number} className="py-2.5 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-extrabold ${
+                                pr.state === 'MERGED'
+                                  ? 'bg-purple-50 text-purple-700'
+                                  : pr.state === 'OPEN'
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : 'bg-slate-100 text-slate-600'
+                              }`}
+                            >
+                              #{pr.number} {pr.state}
+                            </span>
+                            <a
+                              href={pr.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="font-bold text-slate-900 hover:text-orange-600 truncate"
+                            >
+                              {pr.title}
+                            </a>
+                          </div>
+                          <div className="text-[10px] text-slate-500 mt-0.5 font-mono">
+                            {pr.head} → {pr.base} · by {pr.user}
+                          </div>
+                        </div>
+                        {pr.state === 'OPEN' && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleMergeGitHubPr(pr.number)}
+                            className="shrink-0 rounded-lg bg-emerald-600 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-emerald-700"
+                          >
+                            Merge PR
+                          </button>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Inbound Webhook Bridge Card */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-2 text-xs">
+            <div className="font-black text-slate-900">
+              Inbound GitHub Webhook Endpoint (Auto-Advance `BEMS-XXX` Tickets on Push / PR Merge)
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-slate-900 p-3 text-[11px] font-mono text-slate-100 flex items-start justify-between gap-2">
+              <pre className="overflow-x-auto whitespace-pre-wrap">{gitWebhookCurl}</pre>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(gitWebhookCurl);
+                  setCopiedCmd(true);
+                  setTimeout(() => setCopiedCmd(false), 2000);
+                }}
+                className="shrink-0 rounded-lg bg-slate-800 px-2 py-1 text-[10px] font-bold text-white hover:bg-slate-700"
+              >
+                {copiedCmd ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          2. ADMIN-ONLY ENCRYPTED TOOLS, CREDENTIALS, AUTH & FINANCE SUBSCRIPTIONS
+         ===================================================================== */}
+      {subTab === 'vault' && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          {/* Left Form: Staff & Admins Submit Tools, Credentials & Subscriptions */}
+          <form
+            onSubmit={handleSaveVaultEntry}
+            className="lg:col-span-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-3 text-xs h-fit"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <div>
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-orange-600">
+                  Staff Submission → Admin-Only Vault
+                </span>
+                <h4 className="text-sm font-black text-slate-900">
+                  Add Project Tool, Login Credential, Auth Token &amp; Subscription
+                </h4>
+              </div>
+              <span className="rounded-full bg-slate-900 px-2.5 py-0.5 text-[10px] font-bold text-white">
+                AES-256-GCM
+              </span>
+            </div>
+
+            <p className="text-[11px] text-slate-500">
+              Staff submit all project tools, hosting logins, API keys, OAuth secrets, and recurring subscriptions here. <strong>Only GMD &amp; Super Admin can view and decrypt stored entries; other teams cannot see them.</strong>
+            </p>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Category</label>
+                <select
+                  value={vaultForm.category}
+                  onChange={(e) => setVaultForm({ ...vaultForm, category: e.target.value })}
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-bold"
+                >
+                  {VAULT_CATEGORIES.map((c) => (
+                    <option key={c.key} value={c.key}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Environment</label>
+                <select
+                  value={vaultForm.environment}
+                  onChange={(e) => setVaultForm({ ...vaultForm, environment: e.target.value })}
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-bold"
+                >
+                  <option value="PROD">PRODUCTION</option>
+                  <option value="STAGING">STAGING</option>
+                  <option value="DEV">DEVELOPMENT</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Tool / Platform / Technology
+                </label>
+                <input
+                  required
+                  value={vaultForm.toolName}
+                  onChange={(e) => setVaultForm({ ...vaultForm, toolName: e.target.value })}
+                  placeholder="e.g. AWS, Vercel, GitHub PAT, Supabase"
+                  className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Login / Console / Docs URL
+                </label>
+                <input
+                  value={vaultForm.loginUrl}
+                  onChange={(e) => setVaultForm({ ...vaultForm, loginUrl: e.target.value })}
+                  placeholder="https://..."
+                  className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Account Username / Email / Key ID
+                </label>
+                <input
+                  required
+                  value={vaultForm.username}
+                  onChange={(e) => setVaultForm({ ...vaultForm, username: e.target.value })}
+                  placeholder="devops@bemserp.work"
+                  className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Password / API Key / PAT / Auth Secret
+                </label>
+                <input
+                  required
+                  type="password"
+                  value={vaultForm.secret}
+                  onChange={(e) => setVaultForm({ ...vaultForm, secret: e.target.value })}
+                  placeholder="Encrypted before DB storage"
+                  className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono"
+                />
+              </div>
+            </div>
+
+            {/* Subscription & Finance Connection Section */}
+            <div className="rounded-xl border border-orange-200 bg-orange-50/40 p-3 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-orange-700 flex items-center gap-1">
+                  <DollarSign className="h-3.5 w-3.5" /> Subscription &amp; Finance Billing Connection
+                </span>
+                <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={vaultForm.connectToFinance}
+                    onChange={(e) => setVaultForm({ ...vaultForm, connectToFinance: e.target.checked })}
+                    className="rounded border-slate-300 text-orange-600"
+                  />
+                  Auto-Raise Finance Requisition
+                </label>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-[9px] font-bold uppercase text-slate-500">Cost (₦)</label>
+                  <input
+                    type="number"
+                    value={vaultForm.costNgn}
+                    onChange={(e) => setVaultForm({ ...vaultForm, costNgn: e.target.value })}
+                    placeholder="e.g. 45000"
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1 font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[9px] font-bold uppercase text-slate-500">Billing Cycle</label>
+                  <select
+                    value={vaultForm.billingCycle}
+                    onChange={(e) => setVaultForm({ ...vaultForm, billingCycle: e.target.value })}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1 font-bold"
+                  >
+                    <option value="MONTHLY">Monthly</option>
+                    <option value="ANNUAL">Annual</option>
+                    <option value="ONE_OFF">One-Off License</option>
+                    <option value="FREE_TIER">Free Tier (₦0)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[9px] font-bold uppercase text-slate-500">Renewal Date</label>
+                  <input
+                    type="date"
+                    value={vaultForm.renewalDate}
+                    onChange={(e) => setVaultForm({ ...vaultForm, renewalDate: e.target.value })}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                Authentication Method, 2FA Recovery Codes &amp; Documentation Notes
+              </label>
+              <textarea
+                rows={2}
+                value={vaultForm.notes}
+                onChange={(e) => setVaultForm({ ...vaultForm, notes: e.target.value })}
+                placeholder="2FA phone/authenticator owner, webhook secret notes, or documentation URL..."
+                className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={busy}
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-orange-600 py-2.5 font-bold text-white hover:bg-orange-700"
+            >
+              <KeyRound className="h-3.5 w-3.5" /> Save to Admin-Only Encrypted Vault
+            </button>
+          </form>
+
+          {/* Right List: Admin-Only Vault & Finance-Linked Subscriptions Ledger */}
+          <div className="lg:col-span-7 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <span className="inline-flex items-center gap-1 rounded-full bg-slate-900 px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-white">
+                  <Lock className="h-3 w-3 text-orange-400" /> Admin-Only Visibility Enforced
+                </span>
+                <h4 className="text-sm font-black text-slate-900 mt-1">
+                  Project Tools, Login Credentials, Auth &amp; Subscriptions Ledger ({connectors.length})
+                </h4>
+              </div>
+              <span className="text-[11px] font-semibold text-slate-500">
+                Other teams &amp; non-admin staff cannot view or decrypt these records
+              </span>
+            </div>
+
+            {connectors.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-200 p-10 text-center text-xs text-slate-500">
+                No tools, login credentials, or subscriptions stored for this project yet.
+              </div>
+            ) : (
+              <div className="space-y-2.5 max-h-[560px] overflow-y-auto pr-1">
+                {connectors.map((c: any) => {
+                  const meta = parseVaultNotes(c.notes);
+                  const revealed = revealedSecrets[c.id];
+                  return (
+                    <div
+                      key={c.id}
+                      className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2 hover:border-slate-300 transition"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded-md bg-white border border-slate-200 px-2 py-0.5 text-[10px] font-extrabold uppercase text-slate-700">
+                            {c.category} · {c.environment}
+                          </span>
+                          <span className="text-xs font-black text-slate-900">{c.toolName}</span>
+                          {meta.costNgn && Number(meta.costNgn) > 0 && (
+                            <span className="rounded-full bg-orange-50 border border-orange-200 px-2 py-0.5 text-[10px] font-black text-orange-700">
+                              ₦{Number(meta.costNgn).toLocaleString()} / {meta.billingCycle || 'MONTHLY'}
+                            </span>
+                          )}
+                          {meta.financeReqNumber && (
+                            <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-black text-emerald-700">
+                              Finance Linked: {meta.financeReqNumber}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          {isAdminViewer && (
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleRevealSecret(c.id)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[10px] font-bold text-slate-800 hover:border-orange-300"
+                            >
+                              {revealed ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+                              {revealed ? 'Hide Secret' : 'Decrypt Secret'}
+                            </button>
+                          )}
+                          {!meta.financeReqNumber && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handlePushSubscriptionToFinance(c.id, Number(meta.costNgn || 25000))}
+                              className="inline-flex items-center gap-1 rounded-lg bg-orange-600 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-orange-700"
+                              title="Create a linked ExpenditureRequest in Finance & Project Burn"
+                            >
+                              <DollarSign className="h-3 w-3" /> Push to Finance
+                            </button>
+                          )}
+                          {isAdminViewer && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await postProjectAction({ action: 'DELETE_EXTERNAL_CONNECTOR', id: c.id });
+                                await onRefresh();
+                              }}
+                              className="text-slate-400 hover:text-rose-600 p-1"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-slate-600">
+                        <div>
+                          Username / ID: <strong className="font-mono text-slate-900">{c.username}</strong>
+                        </div>
+                        <div>
+                          Submitted by: <strong>{c.employee?.legalName || 'Staff Member'}</strong>
+                          {meta.renewalDate ? ` · Renews ${meta.renewalDate}` : ''}
+                        </div>
+                      </div>
+
+                      {c.loginUrl && (
+                        <a
+                          href={c.loginUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-orange-600 hover:underline"
+                        >
+                          {c.loginUrl} <ExternalLink className="h-3 w-3" />
+                        </a>
+                      )}
+
+                      {meta.text && <p className="text-[11px] text-slate-500">{meta.text}</p>}
+
+                      {revealed && (
+                        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 font-mono text-xs font-bold text-emerald-950 select-all">
+                          Decrypted Secret: {revealed}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          3. ENVIRONMENT PROMOTION & PRODUCTION RELEASE PIPELINE
+         ===================================================================== */}
       {subTab === 'pipeline' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
           <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-3">
             {ENV_STAGES.map((env) => {
-              const envReleases = projReleases.filter((r) => String(r.environment || 'PRODUCTION').toUpperCase() === env);
+              const envReleases = projReleases.filter(
+                (r) => String(r.environment || 'PRODUCTION').toUpperCase() === env
+              );
               const envEndpoints = connectors.filter((c) => String(c.environment || '').toUpperCase() === env);
               return (
-                <div key={env} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
+                <div key={env} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3">
                   <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                     <span className="text-xs font-black uppercase tracking-wider text-slate-800">{env}</span>
                     <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
@@ -309,7 +1265,9 @@ export default function ProductionAndIntegrationsHub({
                       rel="noreferrer"
                       className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:border-orange-300"
                     >
-                      <span className="truncate">{ep.toolName}: {ep.loginUrl}</span>
+                      <span className="truncate">
+                        {ep.toolName}: {ep.loginUrl}
+                      </span>
                       <ExternalLink className="h-3 w-3 shrink-0 text-slate-400" />
                     </a>
                   ))}
@@ -325,8 +1283,18 @@ export default function ProductionAndIntegrationsHub({
                             onChange={(e) => void updateReleaseStatus(rel.id, e.target.value)}
                             className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-bold"
                           >
-                            {['PLANNED', 'DEV_COMPLETE', 'QA_VERIFIED', 'RELEASE_CANDIDATE', 'APPROVED', 'DEPLOYED', 'VERIFIED'].map((st) => (
-                              <option key={st} value={st}>{st.replace(/_/g, ' ')}</option>
+                            {[
+                              'PLANNED',
+                              'DEV_COMPLETE',
+                              'QA_VERIFIED',
+                              'RELEASE_CANDIDATE',
+                              'APPROVED',
+                              'DEPLOYED',
+                              'VERIFIED',
+                            ].map((st) => (
+                              <option key={st} value={st}>
+                                {st.replace(/_/g, ' ')}
+                              </option>
                             ))}
                           </select>
                         </div>
@@ -340,7 +1308,10 @@ export default function ProductionAndIntegrationsHub({
             })}
           </div>
 
-          <form onSubmit={createRelease} className="lg:col-span-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-2.5 text-xs h-fit">
+          <form
+            onSubmit={createRelease}
+            className="lg:col-span-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-2.5 text-xs h-fit"
+          >
             <h4 className="text-sm font-black text-slate-900">Cut New Release Build</h4>
             <div className="grid grid-cols-2 gap-2">
               <input
@@ -355,7 +1326,11 @@ export default function ProductionAndIntegrationsHub({
                 onChange={(e) => setRelForm((p) => ({ ...p, environment: e.target.value }))}
                 className="rounded-lg border border-slate-200 px-2 py-1.5 font-bold"
               >
-                {ENV_STAGES.map((e) => <option key={e} value={e}>{e}</option>)}
+                {ENV_STAGES.map((e) => (
+                  <option key={e} value={e}>
+                    {e}
+                  </option>
+                ))}
               </select>
             </div>
             <input
@@ -378,27 +1353,49 @@ export default function ProductionAndIntegrationsHub({
               placeholder="Emergency Rollback Plan..."
               className="w-full rounded-lg border border-slate-200 px-3 py-1.5"
             />
-            <button type="submit" disabled={busy} className="w-full rounded-lg bg-orange-600 py-2 font-bold text-white hover:bg-orange-700">
+            {project.githubRepoUrl && (
+              <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={relForm.publishToGitHub}
+                  onChange={(e) => setRelForm((p) => ({ ...p, publishToGitHub: e.target.checked }))}
+                  className="rounded border-slate-300 text-orange-600"
+                />
+                Also publish Git Tag &amp; Release on GitHub
+              </label>
+            )}
+            <button
+              type="submit"
+              disabled={busy}
+              className="w-full rounded-lg bg-orange-600 py-2 font-bold text-white hover:bg-orange-700"
+            >
               + Schedule Release Build
             </button>
           </form>
         </div>
       )}
 
-      {/* 2. QA Test Matrix & UAT Sign-off */}
+      {/* =====================================================================
+          4. QA TEST MATRIX & 1-CLICK DEFECT-TO-BUG
+         ===================================================================== */}
       {subTab === 'qa' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <div className="lg:col-span-8 rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+          <div className="lg:col-span-8 rounded-2xl border border-slate-200 bg-white shadow-2xs overflow-hidden">
             <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-4 py-3 text-xs">
               <span className="font-black text-slate-900">QA Test Suite &amp; UAT Matrix ({projTests.length})</span>
               <span className="font-bold text-emerald-700">{readiness.qaPassPct}% Passing</span>
             </div>
             <div className="divide-y divide-slate-100 text-xs">
               {projTests.length === 0 ? (
-                <p className="py-10 text-center text-slate-400">No QA test cases defined yet. Add test scenarios on the right.</p>
+                <p className="py-10 text-center text-slate-400">
+                  No QA test cases defined yet. Add test scenarios on the right.
+                </p>
               ) : (
                 projTests.map((tc) => (
-                  <div key={tc.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 hover:bg-slate-50">
+                  <div
+                    key={tc.id}
+                    className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 hover:bg-slate-50"
+                  >
                     <div>
                       <div className="font-bold text-slate-900">{tc.title}</div>
                       <div className="text-[11px] text-slate-500">
@@ -437,6 +1434,7 @@ export default function ProductionAndIntegrationsHub({
                               testCaseId: tc.id,
                             });
                             await onRefresh();
+                            notify('Created linked Bug ticket in project backlog!');
                           } finally {
                             setBusy(false);
                           }
@@ -453,7 +1451,10 @@ export default function ProductionAndIntegrationsHub({
             </div>
           </div>
 
-          <form onSubmit={createTestCase} className="lg:col-span-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-2.5 text-xs h-fit">
+          <form
+            onSubmit={createTestCase}
+            className="lg:col-span-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-2.5 text-xs h-fit"
+          >
             <h4 className="text-sm font-black text-slate-900">Add QA / UAT Test Case</h4>
             <input
               required
@@ -468,7 +1469,11 @@ export default function ProductionAndIntegrationsHub({
               className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5"
             >
               <option value="">Link to Story / Bug (Optional)...</option>
-              {workItems.map((w) => <option key={w.id} value={w.id}>{w.itemKey} · {w.title}</option>)}
+              {workItems.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.itemKey} · {w.title}
+                </option>
+              ))}
             </select>
             <textarea
               rows={2}
@@ -484,157 +1489,24 @@ export default function ProductionAndIntegrationsHub({
         </div>
       )}
 
-      {/* 3. External Systems, GitHub, Environments & Webhook Bridge */}
-      {subTab === 'integrations' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <div className="lg:col-span-7 space-y-4">
-            {/* Git & Webhook Automation Card */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 font-black text-slate-900">
-                  <FolderGit2 className="h-4 w-4 text-orange-600" /> GitHub / GitLab &amp; CI/CD Webhook Bridge
-                </span>
-                {project.githubRepoUrl && (
-                  <a href={project.githubRepoUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-bold text-orange-700 hover:underline">
-                    Open Repo ({project.githubBranch || 'main'}) <ExternalLink className="h-3 w-3" />
-                  </a>
-                )}
-              </div>
-              <p className="text-slate-500">
-                Reference <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-orange-700">BEMS-XXX</code> in commits or PR titles to link code changes directly to project issues.
-              </p>
-              <div className="rounded-xl border border-slate-200 bg-slate-900 p-3 text-[11px] font-mono text-slate-100 flex items-start justify-between gap-2">
-                <pre className="overflow-x-auto whitespace-pre-wrap">{gitWebhookCurl}</pre>
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(gitWebhookCurl);
-                    setCopiedCmd(true);
-                    setTimeout(() => setCopiedCmd(false), 2000);
-                  }}
-                  className="shrink-0 rounded-lg bg-slate-800 px-2 py-1 text-[10px] font-bold text-white hover:bg-slate-700"
-                >
-                  {copiedCmd ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-                </button>
-              </div>
-            </div>
-
-            {/* Connected External Systems List */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-2.5 text-xs">
-              <div className="font-black text-slate-900">Connected External Tools &amp; Live Environments ({connectors.length})</div>
-              {connectors.length === 0 ? (
-                <p className="text-slate-400 py-4 text-center">
-                  Connect Figma, Swagger/Postman API Docs, Staging/Production URLs, Sentry, or Slack/WhatsApp channels on the right.
-                </p>
-              ) : (
-                connectors.map((c) => (
-                  <div key={c.id} className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="rounded bg-white border border-slate-200 px-1.5 py-0.5 text-[9px] font-extrabold uppercase text-slate-600">
-                          {c.category} · {c.environment}
-                        </span>
-                        <span className="font-bold text-slate-900">{c.toolName}</span>
-                      </div>
-                      {c.loginUrl && (
-                        <a href={c.loginUrl} target="_blank" rel="noreferrer" className="text-[11px] text-orange-700 hover:underline truncate block mt-0.5">
-                          {c.loginUrl}
-                        </a>
-                      )}
-                      {c.notes && <div className="text-[11px] text-slate-500 mt-0.5">{c.notes}</div>}
-                    </div>
-                    <button type="button" onClick={() => void deleteConnector(c.id)} className="text-slate-400 hover:text-red-600">
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-
-          {/* Add External System Connector Form */}
-          <form onSubmit={saveConnector} className="lg:col-span-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-2.5 text-xs h-fit">
-            <h4 className="text-sm font-black text-slate-900">Connect External System / Environment</h4>
-            <div className="grid grid-cols-2 gap-2">
-              <select
-                value={connForm.category}
-                onChange={(e) => setConnForm((p) => ({ ...p, category: e.target.value }))}
-                className="rounded-lg border border-slate-200 px-2 py-1.5 font-bold"
-              >
-                <option value="ENVIRONMENT_URL">Live Environment URL</option>
-                <option value="FIGMA_DESIGN">Figma / UI Prototype</option>
-                <option value="API_DOCS">Swagger / Postman API</option>
-                <option value="MONITORING">Sentry / Cloud Logs</option>
-                <option value="CHAT_BRIDGE">Slack / WhatsApp Bot</option>
-                <option value="CI_CD">GitHub Actions / CI-CD</option>
-              </select>
-              <select
-                value={connForm.environment}
-                onChange={(e) => setConnForm((p) => ({ ...p, environment: e.target.value }))}
-                className="rounded-lg border border-slate-200 px-2 py-1.5 font-bold"
-              >
-                {ENV_STAGES.map((e) => <option key={e} value={e}>{e}</option>)}
-              </select>
-            </div>
-            <input
-              required
-              value={connForm.toolName}
-              onChange={(e) => setConnForm((p) => ({ ...p, toolName: e.target.value }))}
-              placeholder="System Name (e.g. Production Web App, Figma Design System)"
-              className="w-full rounded-lg border border-slate-200 px-3 py-1.5"
-            />
-            <input
-              value={connForm.loginUrl}
-              onChange={(e) => setConnForm((p) => ({ ...p, loginUrl: e.target.value }))}
-              placeholder="Endpoint / Dashboard URL (https://...)"
-              className="w-full rounded-lg border border-slate-200 px-3 py-1.5"
-            />
-            <div className="grid grid-cols-3 gap-2 pt-1 border-t border-slate-100">
-              <input
-                value={connForm.githubRepoUrl}
-                onChange={(e) => setConnForm((p) => ({ ...p, githubRepoUrl: e.target.value }))}
-                placeholder="GitHub Repo URL"
-                className="col-span-2 rounded-lg border border-slate-200 px-2.5 py-1.5"
-              />
-              <input
-                value={connForm.githubBranch}
-                onChange={(e) => setConnForm((p) => ({ ...p, githubBranch: e.target.value }))}
-                placeholder="main"
-                className="rounded-lg border border-slate-200 px-2.5 py-1.5"
-              />
-            </div>
-            <textarea
-              rows={2}
-              value={connForm.notes}
-              onChange={(e) => setConnForm((p) => ({ ...p, notes: e.target.value }))}
-              placeholder="Integration notes, webhook channel, or health SLA..."
-              className="w-full rounded-lg border border-slate-200 px-3 py-1.5"
-            />
-            <button type="submit" disabled={busy} className="w-full rounded-lg bg-orange-600 py-2 font-bold text-white hover:bg-orange-700">
-              + Save External System Link
-            </button>
-          </form>
-        </div>
-      )}
-
-      {/* 4. Staff Technical Handover Dossiers & Production Operational Closure */}
+      {/* =====================================================================
+          5. STAFF TECHNICAL HANDOVER DOSSIERS & TECH STACK INVENTORY
+         ===================================================================== */}
       {subTab === 'handover' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
           <div className="lg:col-span-7 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-3">
-            <div className="flex items-center justify-between">
-              <div>
-                <h4 className="text-sm font-black text-slate-900">
-                  Staff Technical &amp; Operational Handover Dossiers ({handovers.length})
-                </h4>
-                <p className="text-xs text-slate-500">
-                  Mandatory engineering, infrastructure, and operations knowledge transfer before project closure or release sign-off.
-                </p>
-              </div>
+            <div>
+              <h4 className="text-sm font-black text-slate-900">
+                Staff Technical &amp; Operational Handover Dossiers ({handovers.length})
+              </h4>
+              <p className="text-xs text-slate-500">
+                Mandatory engineering, tools, and operations knowledge transfer submitted by staff and visible to Admin.
+              </p>
             </div>
 
             {handovers.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-200 p-10 text-center text-xs text-slate-500">
-                No staff handover dossiers submitted yet. Use the form on the right to submit architecture, credentials &amp; operational handover notes.
+                No staff handover dossiers submitted yet. Use the form on the right to submit architecture, tools &amp; operational handover notes.
               </div>
             ) : (
               <div className="space-y-2.5">
@@ -646,7 +1518,8 @@ export default function ProductionAndIntegrationsHub({
                           {h.docTitle || 'Technical Handover Dossier'}
                         </span>
                         <div className="text-[11px] text-slate-500">
-                          Submitted by <strong>{h.employee?.legalName || 'Engineer'}</strong> ({h.employee?.jobTitle || 'Staff'})
+                          Submitted by <strong>{h.employee?.legalName || 'Engineer'}</strong> (
+                          {h.employee?.jobTitle || 'Staff'})
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5">
@@ -659,7 +1532,7 @@ export default function ProductionAndIntegrationsHub({
                         >
                           {h.submissionStatus}
                         </span>
-                        {h.submissionStatus !== 'VERIFIED' && (
+                        {isAdminViewer && h.submissionStatus !== 'VERIFIED' && (
                           <button
                             type="button"
                             onClick={async () => {
@@ -712,6 +1585,7 @@ export default function ProductionAndIntegrationsHub({
                 });
                 setHandoverForm({ ...handoverForm, docTitle: '', docUrl: '', docSummary: '' });
                 await onRefresh();
+                notify('Staff technical handover dossier submitted!');
               } finally {
                 setBusy(false);
               }
@@ -763,7 +1637,7 @@ export default function ProductionAndIntegrationsHub({
               disabled={busy}
               className="w-full rounded-lg bg-slate-900 py-2 font-bold text-white hover:bg-slate-800"
             >
-              Submit Handover Dossier for Verification
+              Submit Handover Dossier for Admin Verification
             </button>
           </form>
         </div>

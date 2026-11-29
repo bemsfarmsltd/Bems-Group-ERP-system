@@ -6,9 +6,11 @@ import {
   decryptCredentialSecret,
   canRevealProjectCredential,
 } from '@/lib/credentialVault';
+import { invalidateProjectsWorkspaceCache } from '../route';
 
 export async function POST(req: Request) {
   try {
+    invalidateProjectsWorkspaceCache();
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
     const { actor, isExecutive, defaultOrgId } = ctx;
@@ -87,6 +89,7 @@ export async function POST(req: Request) {
 
 export async function PUT(req: Request) {
   try {
+    invalidateProjectsWorkspaceCache();
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
     const { actor, defaultOrgId } = ctx;
@@ -94,14 +97,55 @@ export async function PUT(req: Request) {
     const body = await req.json();
     const projectId = String(body.projectId || '');
     const toolName = String(body.toolName || '').trim();
-    const username = String(body.username || '').trim();
-    const secret = String(body.secret || '');
-    if (!projectId || !toolName || !username || !secret) {
+    const username = String(body.username || 'system-account').trim();
+    const secret = String(body.secret || 'no-secret-stored');
+    if (!projectId || !toolName) {
       return NextResponse.json(
-        { error: 'projectId, toolName, username, and password/secret are required.' },
+        { error: 'projectId and toolName are required.' },
         { status: 400 }
       );
     }
+
+    const project = await prisma.project.findUnique({ where: { id: projectId } });
+    if (!project) return NextResponse.json({ error: 'Project not found.' }, { status: 404 });
+
+    const costNgn = Number(body.costNgn || 0);
+    const billingCycle = body.billingCycle ? String(body.billingCycle).toUpperCase() : null;
+    const renewalDate = body.renewalDate ? String(body.renewalDate) : null;
+    const authType = body.authType ? String(body.authType) : 'PASSWORD_2FA';
+
+    let expenditureRequestNumber: string | null = null;
+    if (body.connectToFinance && costNgn > 0) {
+      const count = await prisma.expenditureRequest.count();
+      expenditureRequestNumber = `REQ-${new Date().getFullYear()}-${String(count + 1001).padStart(4, '0')}`;
+      await prisma.expenditureRequest.create({
+        data: {
+          requestNumber: expenditureRequestNumber,
+          groupId: project.organizationId,
+          subsidiaryId: project.organizationId,
+          requestedById: actor.id,
+          projectId: project.id,
+          requestType: 'ORDINARY',
+          category: 'TECHNOLOGY_SUBSCRIPTION',
+          amountMinor: BigInt(Math.round(costNgn * 100)),
+          currency: project.currency || 'NGN',
+          title: `[Tool/Cloud Subscription] ${toolName} (${billingCycle || 'MONTHLY'})`,
+          justification: `Project ${project.projectCode} (${project.title}) tool/infrastructure subscription for ${toolName} (${body.environment || 'PROD'}). ${body.notes || ''}`.trim(),
+          deliverable: `Active ${toolName} subscription & license for ${project.projectCode}${renewalDate ? ` (Renewal: ${renewalDate})` : ''}`,
+          neededBy: renewalDate ? new Date(renewalDate) : new Date(Date.now() + 3 * 86400000),
+          approvalStatus: 'SUBMITTED',
+        },
+      });
+    }
+
+    const structuredNotes = JSON.stringify({
+      text: body.notes ? String(body.notes).trim() : '',
+      authType,
+      billingCycle,
+      costNgn: costNgn > 0 ? costNgn : null,
+      renewalDate,
+      financeReqNumber: expenditureRequestNumber,
+    });
 
     const encrypted = encryptCredentialSecret(secret);
     const entry = await prisma.projectCredentialEntry.create({
@@ -116,7 +160,7 @@ export async function PUT(req: Request) {
         encryptedSecret: encrypted.encryptedSecret,
         iv: encrypted.iv,
         authTag: encrypted.authTag,
-        notes: body.notes ? String(body.notes).trim() : null,
+        notes: structuredNotes,
       },
       select: {
         id: true,
@@ -158,14 +202,55 @@ export async function PATCH(req: Request) {
     const { actor, defaultOrgId } = ctx;
 
     const body = await req.json();
+    const action = String(body.action || 'REVEAL_SECRET');
     const credentialId = String(body.credentialId || '');
     if (!credentialId) return NextResponse.json({ error: 'credentialId is required.' }, { status: 400 });
 
     const entry = await prisma.projectCredentialEntry.findUnique({
       where: { id: credentialId },
-      include: { project: { select: { id: true, teamLeadId: true, organizationId: true } } },
+      include: { project: { select: { id: true, projectCode: true, title: true, currency: true, teamLeadId: true, organizationId: true } } },
     });
     if (!entry) return NextResponse.json({ error: 'Credential entry not found.' }, { status: 404 });
+
+    if (action === 'PUSH_SUBSCRIPTION_TO_FINANCE') {
+      let parsed: any = {};
+      try {
+        parsed = entry.notes ? JSON.parse(entry.notes) : {};
+      } catch {
+        parsed = { text: entry.notes || '' };
+      }
+      const costNgn = Number(body.costNgn || parsed.costNgn || 0);
+      if (costNgn <= 0) {
+        return NextResponse.json({ error: 'Positive subscription cost (₦) is required to raise a Finance requisition.' }, { status: 400 });
+      }
+      const count = await prisma.expenditureRequest.count();
+      const requestNumber = `REQ-${new Date().getFullYear()}-${String(count + 1001).padStart(4, '0')}`;
+      await prisma.expenditureRequest.create({
+        data: {
+          requestNumber,
+          groupId: entry.project.organizationId,
+          subsidiaryId: entry.project.organizationId,
+          requestedById: actor.id,
+          projectId: entry.project.id,
+          requestType: 'ORDINARY',
+          category: 'TECHNOLOGY_SUBSCRIPTION',
+          amountMinor: BigInt(Math.round(costNgn * 100)),
+          currency: entry.project.currency || 'NGN',
+          title: `[Tool/Cloud Subscription] ${entry.toolName} (${parsed.billingCycle || 'MONTHLY'})`,
+          justification: `Project ${entry.project.projectCode} (${entry.project.title}) tool/subscription renewal for ${entry.toolName} (${entry.environment}).`,
+          deliverable: `Active ${entry.toolName} subscription & license for ${entry.project.projectCode}`,
+          neededBy: parsed.renewalDate ? new Date(parsed.renewalDate) : new Date(Date.now() + 3 * 86400000),
+          approvalStatus: 'SUBMITTED',
+        },
+      });
+      const nextNotes = JSON.stringify({ ...parsed, costNgn, financeReqNumber: requestNumber });
+      await prisma.projectCredentialEntry.update({
+        where: { id: entry.id },
+        data: { notes: nextNotes },
+      });
+      invalidateProjectsWorkspaceCache();
+      return NextResponse.json({ success: true, requestNumber });
+    }
 
     const allowed = canRevealProjectCredential({
       role: actor.role,
@@ -207,6 +292,7 @@ export async function PATCH(req: Request) {
 
 export async function DELETE(req: Request) {
   try {
+    invalidateProjectsWorkspaceCache();
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
     const { actor, isExecutive, defaultOrgId } = ctx;

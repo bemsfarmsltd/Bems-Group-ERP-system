@@ -54,12 +54,7 @@ export function canRevealProjectCredential(params: {
   projectTeamLeadId?: string | null;
 }): boolean {
   const upper = (params.role || '').toUpperCase();
-  if (upper === 'GMD' || upper === 'SUPER_ADMIN' || upper === 'SYSTEM_ADMIN') {
-    return true;
-  }
-  if (params.projectTeamLeadId && params.actorId === params.projectTeamLeadId) {
-    return true;
-  }
-  return params.actorId === params.entryEmployeeId;
+  // Strictly Admin / GMD only per owner security directive
+  return upper === 'GMD' || upper === 'SUPER_ADMIN' || upper === 'SYSTEM_ADMIN';
 }
 

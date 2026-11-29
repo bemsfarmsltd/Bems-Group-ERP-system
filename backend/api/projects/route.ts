@@ -7,6 +7,51 @@ import {
   PROJECT_TEMPLATES,
   DEFAULT_WORKFLOWS,
 } from '@/lib/projectRouteHelper';
+import { decryptCredentialSecret } from '@/lib/credentialVault';
+
+function parseGitHubOwnerRepo(repoUrl?: string | null): { owner: string; repo: string } | null {
+  if (!repoUrl) return null;
+  const cleaned = String(repoUrl).trim().replace(/\.git$/i, '').replace(/\/+$/, '');
+  const m = cleaned.match(/github\.com[:/]([^/]+)\/([^/]+)/i) || cleaned.match(/^([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)$/);
+  if (!m) return null;
+  return { owner: m[1], repo: m[2] };
+}
+
+async function resolveProjectGitHubToken(projectId: string): Promise<string | null> {
+  const entries = await prisma.projectCredentialEntry.findMany({
+    where: {
+      projectId,
+      OR: [{ category: 'GITHUB' }, { toolName: { contains: 'github', mode: 'insensitive' } }],
+    },
+    orderBy: { createdAt: 'desc' },
+  });
+  for (const entry of entries) {
+    if (entry.encryptedSecret && entry.iv && entry.authTag) {
+      try {
+        const plain = decryptCredentialSecret({
+          encryptedSecret: entry.encryptedSecret,
+          iv: entry.iv,
+          authTag: entry.authTag,
+        });
+        if (plain && plain !== 'no-secret-stored') return plain.trim();
+      } catch {}
+    }
+  }
+  return process.env.GITHUB_TOKEN || process.env.GH_TOKEN || null;
+}
+
+async function ghFetch(path: string, token: string | null, init?: RequestInit) {
+  const headers: Record<string, string> = {
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'BEMS-ERP-GitHub-Engine',
+    'X-GitHub-Api-Version': '2022-11-28',
+    ...(init?.headers as Record<string, string>),
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`https://api.github.com${path}`, { ...init, headers });
+  const data = await res.json().catch(() => ({}));
+  return { ok: res.ok, status: res.status, data };
+}
 
 const PROJECTS_WS_CACHE = new Map<string, { expiresAt: number; payload: any }>();
 const PROJECTS_WS_TTL_MS = 15_000;
@@ -340,9 +385,14 @@ export async function GET(req: Request) {
                     performanceImpactNote: null,
                   }
             ),
-            credentialEntries: (p.credentialEntries || []).filter(
-              (c: any) => c.employeeId === actor.id || p.teamLeadId === actor.id
-            ),
+            credentialEntries: (p.credentialEntries || [])
+              .filter((c: any) => c.employeeId === actor.id)
+              .map((c: any) => ({
+                ...c,
+                username: '•••••••• (Admin Vault Restricted)',
+                notes: 'Submitted to Admin Vault',
+              })),
+            staffHandovers: (p.staffHandovers || []).filter((h: any) => h.employeeId === actor.id),
           }));
 
     const visibleProjectIds = new Set(visibleProjects.map((p) => p.id));
@@ -1384,6 +1434,307 @@ export async function POST(req: Request) {
         data: { lastRunStatus: 'FAIL', workItemId: bug.id, executedById: actor.id },
       });
       return NextResponse.json({ success: true, bug });
+    }
+
+    if (action === 'GITHUB_SYNC_TELEMETRY') {
+      const projectId = String(body.projectId || '');
+      const proj = await prisma.project.findUnique({ where: { id: projectId } });
+      if (!proj) return NextResponse.json({ error: 'Project not found.' }, { status: 404 });
+      const parsed = parseGitHubOwnerRepo(body.githubRepoUrl || proj.githubRepoUrl);
+      if (!parsed) {
+        return NextResponse.json(
+          { error: 'Valid GitHub repository URL (e.g. https://github.com/owner/repo) is required.' },
+          { status: 400 }
+        );
+      }
+      const token = await resolveProjectGitHubToken(projectId);
+      const { owner, repo } = parsed;
+      const [repoInfo, branchesRes, commitsRes, pullsRes, actionsRes] = await Promise.all([
+        ghFetch(`/repos/${owner}/${repo}`, token),
+        ghFetch(`/repos/${owner}/${repo}/branches?per_page=15`, token),
+        ghFetch(`/repos/${owner}/${repo}/commits?per_page=12`, token),
+        ghFetch(`/repos/${owner}/${repo}/pulls?state=all&per_page=10`, token),
+        ghFetch(`/repos/${owner}/${repo}/actions/runs?per_page=8`, token),
+      ]);
+
+      if (!repoInfo.ok) {
+        return NextResponse.json(
+          {
+            error:
+              repoInfo.data?.message ||
+              `Unable to reach GitHub repo ${owner}/${repo}. If this is a private repo, store a GitHub Personal Access Token (PAT) in the Admin Vault under category GITHUB.`,
+            authenticated: Boolean(token),
+          },
+          { status: 400 }
+        );
+      }
+
+      const commits = Array.isArray(commitsRes.data)
+        ? commitsRes.data.map((c: any) => ({
+            sha: String(c.sha || '').slice(0, 7),
+            fullSha: c.sha,
+            message: c.commit?.message || '',
+            author: c.commit?.author?.name || c.author?.login || 'Developer',
+            date: c.commit?.author?.date,
+            url: c.html_url,
+            linkedKeys: (String(c.commit?.message || '').match(/BEMS-\d+/gi) || []).map((k: string) =>
+              k.toUpperCase()
+            ),
+          }))
+        : [];
+
+      // Auto-link any commit mentioning BEMS-XXX to activity log if requested
+      if (body.autoAdvanceIssues && commits.length > 0) {
+        for (const c of commits) {
+          for (const key of c.linkedKeys) {
+            const wi = await prisma.projectWorkItem.findUnique({ where: { itemKey: key } });
+            if (wi && wi.projectId === projectId) {
+              const isDoneMsg = /\b(fix|fixes|fixed|close|closes|closed|resolve|resolves|resolved)\b/i.test(c.message);
+              const nextSt = isDoneMsg ? 'DONE' : wi.status === 'TODO' || wi.status === 'BACKLOG' ? 'IN_PROGRESS' : wi.status;
+              if (nextSt !== wi.status) {
+                await prisma.projectWorkItem.update({
+                  where: { id: wi.id },
+                  data: { status: nextSt, completedAt: nextSt === 'DONE' ? new Date() : wi.completedAt },
+                });
+              }
+            }
+          }
+        }
+      }
+
+      return NextResponse.json({
+        success: true,
+        authenticated: Boolean(token),
+        repo: {
+          fullName: repoInfo.data.full_name,
+          defaultBranch: repoInfo.data.default_branch,
+          private: repoInfo.data.private,
+          stars: repoInfo.data.stargazers_count,
+          openIssues: repoInfo.data.open_issues_count,
+          htmlUrl: repoInfo.data.html_url,
+          pushedAt: repoInfo.data.pushed_at,
+        },
+        branches: Array.isArray(branchesRes.data)
+          ? branchesRes.data.map((b: any) => ({
+              name: b.name,
+              sha: String(b.commit?.sha || '').slice(0, 7),
+              protected: Boolean(b.protected),
+            }))
+          : [],
+        commits,
+        pulls: Array.isArray(pullsRes.data)
+          ? pullsRes.data.map((pr: any) => ({
+              number: pr.number,
+              title: pr.title,
+              state: pr.merged_at ? 'MERGED' : String(pr.state || '').toUpperCase(),
+              user: pr.user?.login || 'Author',
+              head: pr.head?.ref,
+              base: pr.base?.ref,
+              url: pr.html_url,
+              createdAt: pr.created_at,
+              linkedKeys: (String(`${pr.title} ${pr.head?.ref || ''}`).match(/BEMS-\d+/gi) || []).map((k: string) =>
+                k.toUpperCase()
+              ),
+            }))
+          : [],
+        workflowRuns: Array.isArray(actionsRes.data?.workflow_runs)
+          ? actionsRes.data.workflow_runs.map((r: any) => ({
+              id: r.id,
+              name: r.name,
+              status: r.status,
+              conclusion: r.conclusion,
+              branch: r.head_branch,
+              sha: String(r.head_sha || '').slice(0, 7),
+              url: r.html_url,
+              createdAt: r.created_at,
+            }))
+          : [],
+      });
+    }
+
+    if (action === 'GITHUB_CREATE_BRANCH') {
+      const projectId = String(body.projectId || '');
+      const branchName = String(body.branchName || '').trim().replace(/\s+/g, '-');
+      const baseBranch = String(body.baseBranch || 'main').trim();
+      const proj = await prisma.project.findUnique({ where: { id: projectId } });
+      const parsed = parseGitHubOwnerRepo(proj?.githubRepoUrl);
+      if (!proj || !parsed || !branchName) {
+        return NextResponse.json({ error: 'Connected GitHub repo and branchName are required.' }, { status: 400 });
+      }
+      const token = await resolveProjectGitHubToken(projectId);
+      if (!token) {
+        return NextResponse.json(
+          { error: 'Store a GitHub Personal Access Token (with repo write scope) in the Admin Vault under category GITHUB to create branches on GitHub.' },
+          { status: 400 }
+        );
+      }
+      const refRes = await ghFetch(`/repos/${parsed.owner}/${parsed.repo}/git/ref/heads/${baseBranch}`, token);
+      if (!refRes.ok || !refRes.data?.object?.sha) {
+        return NextResponse.json({ error: `Could not resolve base branch "${baseBranch}" on GitHub.` }, { status: 400 });
+      }
+      const createRes = await ghFetch(`/repos/${parsed.owner}/${parsed.repo}/git/refs`, token, {
+        method: 'POST',
+        body: JSON.stringify({
+          ref: `refs/heads/${branchName}`,
+          sha: refRes.data.object.sha,
+        }),
+      });
+      if (!createRes.ok) {
+        return NextResponse.json({ error: createRes.data?.message || 'Failed to create branch on GitHub.' }, { status: 400 });
+      }
+      if (body.workItemId) {
+        await prisma.projectWorkItem.update({
+          where: { id: String(body.workItemId) },
+          data: { status: 'IN_PROGRESS' },
+        });
+      }
+      return NextResponse.json({ success: true, branchName, sha: refRes.data.object.sha });
+    }
+
+    if (action === 'GITHUB_CREATE_PR') {
+      const projectId = String(body.projectId || '');
+      const title = String(body.title || '').trim();
+      const head = String(body.head || '').trim();
+      const base = String(body.base || 'main').trim();
+      const prBody = String(body.body || '');
+      const proj = await prisma.project.findUnique({ where: { id: projectId } });
+      const parsed = parseGitHubOwnerRepo(proj?.githubRepoUrl);
+      if (!proj || !parsed || !title || !head) {
+        return NextResponse.json({ error: 'Connected GitHub repo, PR title, and head branch are required.' }, { status: 400 });
+      }
+      const token = await resolveProjectGitHubToken(projectId);
+      if (!token) {
+        return NextResponse.json(
+          { error: 'Store a GitHub Personal Access Token in the Admin Vault under category GITHUB to open Pull Requests.' },
+          { status: 400 }
+        );
+      }
+      const prRes = await ghFetch(`/repos/${parsed.owner}/${parsed.repo}/pulls`, token, {
+        method: 'POST',
+        body: JSON.stringify({ title, head, base, body: prBody }),
+      });
+      if (!prRes.ok) {
+        return NextResponse.json({ error: prRes.data?.message || 'Failed to open Pull Request on GitHub.' }, { status: 400 });
+      }
+      return NextResponse.json({
+        success: true,
+        pr: {
+          number: prRes.data.number,
+          title: prRes.data.title,
+          url: prRes.data.html_url,
+        },
+      });
+    }
+
+    if (action === 'GITHUB_MERGE_PR') {
+      const projectId = String(body.projectId || '');
+      const pullNumber = Number(body.pullNumber || 0);
+      const proj = await prisma.project.findUnique({ where: { id: projectId } });
+      const parsed = parseGitHubOwnerRepo(proj?.githubRepoUrl);
+      if (!proj || !parsed || !pullNumber) {
+        return NextResponse.json({ error: 'Connected GitHub repo and pullNumber are required.' }, { status: 400 });
+      }
+      const token = await resolveProjectGitHubToken(projectId);
+      if (!token) {
+        return NextResponse.json({ error: 'GitHub PAT in Admin Vault is required to merge Pull Requests.' }, { status: 400 });
+      }
+      const mergeRes = await ghFetch(`/repos/${parsed.owner}/${parsed.repo}/pulls/${pullNumber}/merge`, token, {
+        method: 'PUT',
+        body: JSON.stringify({ merge_method: body.mergeMethod || 'squash' }),
+      });
+      if (!mergeRes.ok) {
+        return NextResponse.json({ error: mergeRes.data?.message || 'Failed to merge Pull Request.' }, { status: 400 });
+      }
+      return NextResponse.json({ success: true, merged: true, sha: mergeRes.data.sha });
+    }
+
+    if (action === 'GITHUB_CREATE_RELEASE_TAG') {
+      const projectId = String(body.projectId || '');
+      const tagName = String(body.tagName || '').trim();
+      const name = String(body.name || tagName).trim();
+      const releaseNotes = String(body.releaseNotes || '');
+      const targetCommitish = String(body.targetCommitish || 'main');
+      const proj = await prisma.project.findUnique({ where: { id: projectId } });
+      const parsed = parseGitHubOwnerRepo(proj?.githubRepoUrl);
+      if (!proj || !parsed || !tagName) {
+        return NextResponse.json({ error: 'Connected GitHub repo and tagName are required.' }, { status: 400 });
+      }
+      const token = await resolveProjectGitHubToken(projectId);
+      if (!token) {
+        return NextResponse.json({ error: 'GitHub PAT in Admin Vault is required to publish GitHub Releases.' }, { status: 400 });
+      }
+      const relRes = await ghFetch(`/repos/${parsed.owner}/${parsed.repo}/releases`, token, {
+        method: 'POST',
+        body: JSON.stringify({
+          tag_name: tagName,
+          target_commitish: targetCommitish,
+          name,
+          body: releaseNotes,
+          draft: false,
+          prerelease: false,
+        }),
+      });
+      if (!relRes.ok) {
+        return NextResponse.json({ error: relRes.data?.message || 'Failed to publish release on GitHub.' }, { status: 400 });
+      }
+      return NextResponse.json({
+        success: true,
+        githubReleaseUrl: relRes.data.html_url,
+      });
+    }
+
+    if (action === 'GITHUB_TRIGGER_WORKFLOW') {
+      const projectId = String(body.projectId || '');
+      const workflowFile = String(body.workflowFile || 'deploy.yml').trim();
+      const ref = String(body.ref || 'main').trim();
+      const proj = await prisma.project.findUnique({ where: { id: projectId } });
+      const parsed = parseGitHubOwnerRepo(proj?.githubRepoUrl);
+      if (!proj || !parsed || !workflowFile) {
+        return NextResponse.json({ error: 'Connected GitHub repo and workflowFile are required.' }, { status: 400 });
+      }
+      const token = await resolveProjectGitHubToken(projectId);
+      if (!token) {
+        return NextResponse.json({ error: 'GitHub PAT in Admin Vault is required to trigger GitHub Actions workflows.' }, { status: 400 });
+      }
+      const wfRes = await ghFetch(
+        `/repos/${parsed.owner}/${parsed.repo}/actions/workflows/${encodeURIComponent(workflowFile)}/dispatches`,
+        token,
+        {
+          method: 'POST',
+          body: JSON.stringify({ ref, inputs: body.inputs || {} }),
+        }
+      );
+      if (!wfRes.ok && wfRes.status !== 204) {
+        return NextResponse.json(
+          { error: wfRes.data?.message || `Failed to dispatch workflow ${workflowFile}.` },
+          { status: 400 }
+        );
+      }
+      return NextResponse.json({ success: true, dispatched: true, workflowFile, ref });
+    }
+
+    if (action === 'GITHUB_WEBHOOK_EVENT') {
+      const projectCode = String(body.projectCode || '').trim();
+      const message = String(body.message || body.commitMessage || '');
+      const prState = String(body.prState || '').toUpperCase();
+      const keys = (message.match(/BEMS-\d+/gi) || []).map((k) => k.toUpperCase());
+      const updatedKeys: string[] = [];
+      for (const itemKey of keys) {
+        const wi = await prisma.projectWorkItem.findUnique({ where: { itemKey } });
+        if (!wi) continue;
+        const nextStatus =
+          prState === 'MERGED' || /\b(fix|fixes|close|closes|resolve|resolves)\b/i.test(message)
+            ? 'DONE'
+            : prState === 'OPEN'
+            ? 'IN_REVIEW'
+            : 'IN_PROGRESS';
+        await prisma.projectWorkItem.update({
+          where: { id: wi.id },
+          data: { status: nextStatus, completedAt: nextStatus === 'DONE' ? new Date() : wi.completedAt },
+        });
+        updatedKeys.push(`${itemKey} → ${nextStatus}`);
+      }
+      return NextResponse.json({ success: true, projectCode, updatedKeys });
     }
 
     return NextResponse.json({ error: 'Unsupported project action.' }, { status: 400 });

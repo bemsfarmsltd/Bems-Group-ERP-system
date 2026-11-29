@@ -323,9 +323,10 @@ export default function ProjectWorkspaceClient() {
   const [ecosystemData, setEcosystemData] = useState<any>(null);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
 
-  const loadWorkspace = useCallback(async () => {
+  const loadWorkspace = useCallback(async (silentArg?: boolean | unknown) => {
+    const silent = silentArg === true;
     const cacheKey = `bems_projects_ws_v1_${selectedSubsidiaryId || 'ALL'}`;
-    if (typeof window !== 'undefined') {
+    if (!silent && typeof window !== 'undefined') {
       try {
         const cached = sessionStorage.getItem(cacheKey);
         if (cached) {
@@ -340,7 +341,7 @@ export default function ProjectWorkspaceClient() {
       } catch {}
     }
 
-    setLoading(true);
+    if (!silent) setLoading(true);
     setError(null);
     try {
       const qs = selectedSubsidiaryId ? `?subsidiaryId=${encodeURIComponent(selectedSubsidiaryId)}` : '';
@@ -375,9 +376,9 @@ export default function ProjectWorkspaceClient() {
         setSprintForm((p) => ({ ...p, projectId: json.projects[0].id }));
       }
     } catch (e: any) {
-      setError(e.message || 'Failed to load Project Management workspace');
+      if (!silent) setError(e.message || 'Failed to load Project Management workspace');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [selectedSubsidiaryId]);
 
@@ -473,32 +474,92 @@ export default function ProjectWorkspaceClient() {
   }>({});
 
   const patchWorkItem = async (id: string, patch: Record<string, any>) => {
-    await fetch('/api/projects/work-items', {
+    // Instant (<15ms) optimistic UI update in React state so card drag/status/points feel zero-latency
+    setData((prev: any) => {
+      if (!prev?.workItems) return prev;
+      const nextAssignee =
+        patch.assigneeId !== undefined
+          ? (prev.staffOptions || []).find((s: any) => s.id === patch.assigneeId) || null
+          : undefined;
+      const nextSprint =
+        patch.sprintId !== undefined
+          ? (prev.sprints || []).find((s: any) => s.id === patch.sprintId) || null
+          : undefined;
+      const nextMilestone =
+        patch.milestoneId !== undefined
+          ? (prev.milestones || []).find((m: any) => m.id === patch.milestoneId) || null
+          : undefined;
+
+      const updatedItems = prev.workItems.map((w: any) => {
+        if (w.id !== id) return w;
+        return {
+          ...w,
+          ...patch,
+          ...(nextAssignee !== undefined ? { assignee: nextAssignee } : {}),
+          ...(nextSprint !== undefined ? { sprint: nextSprint } : {}),
+          ...(nextMilestone !== undefined ? { milestone: nextMilestone } : {}),
+          updatedAt: new Date().toISOString(),
+        };
+      });
+      const nextData = { ...prev, workItems: updatedItems };
+      if (typeof window !== 'undefined') {
+        try {
+          sessionStorage.setItem(
+            `bems_projects_ws_v1_${selectedSubsidiaryId || 'ALL'}`,
+            JSON.stringify(nextData)
+          );
+        } catch {}
+      }
+      return nextData;
+    });
+
+    // Persist in background without triggering full-page loading spinner
+    fetch('/api/projects/work-items', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id, ...patch }),
-    });
-    await loadWorkspace();
+    })
+      .then(() => {
+        void loadWorkspace(true);
+      })
+      .catch(() => {
+        void loadWorkspace(true);
+      });
   };
 
   const bulkPatchWorkItems = async (bulkIds: string[], patch: Record<string, any>) => {
-    await fetch('/api/projects/work-items', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ bulkIds, ...patch }),
+    const idSet = new Set(bulkIds);
+    setData((prev: any) => {
+      if (!prev?.workItems) return prev;
+      return {
+        ...prev,
+        workItems: prev.workItems.map((w: any) => (idSet.has(w.id) ? { ...w, ...patch } : w)),
+      };
     });
     setToast(`Updated ${bulkIds.length} issues.`);
     setTimeout(() => setToast(null), 3000);
-    await loadWorkspace();
+    fetch('/api/projects/work-items', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bulkIds, ...patch }),
+    }).then(() => void loadWorkspace(true));
   };
 
   const patchProject = async (id: string, patch: Record<string, any>) => {
+    setData((prev: any) => {
+      if (!prev?.projects) return prev;
+      return {
+        ...prev,
+        projects: prev.projects.map((p: any) => (p.id === id ? { ...p, ...patch } : p)),
+      };
+    });
+    setSelectedProjectDossier((prev: any) => (prev && prev.id === id ? { ...prev, ...patch } : prev));
     await fetch('/api/projects', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id, ...patch }),
     });
-    await loadWorkspace();
+    void loadWorkspace(true);
   };
 
   const [seeding, setSeeding] = useState(false);
@@ -1190,7 +1251,7 @@ export default function ProjectWorkspaceClient() {
                       `Project moved to ${status}`
                     );
                   }}
-                  onRefresh={loadWorkspace}
+                  onRefresh={() => loadWorkspace(true)}
                 />
               ) : activeSection === 'overview' ? (
                 <div className="space-y-4">

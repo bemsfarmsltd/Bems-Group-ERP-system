@@ -2,6 +2,7 @@ import { hasEmployeePermission } from '@/lib/auth';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { resolveProjectContext, logProjectAudit } from '@/lib/projectRouteHelper';
+import { invalidateProjectsWorkspaceCache } from '../route';
 
 async function hasPath(startId: string, targetId: string): Promise<boolean> {
   const visited = new Set<string>();
@@ -24,6 +25,7 @@ async function hasPath(startId: string, targetId: string): Promise<boolean> {
 
 export async function POST(req: Request) {
   try {
+    invalidateProjectsWorkspaceCache();
     const ctx = await resolveProjectContext(req, true);
     if ('error' in ctx) return ctx.error;
     const { actor, allowedSubIds, isExecutive, staffPortal } = ctx;
@@ -300,6 +302,7 @@ export async function POST(req: Request) {
 
 export async function PATCH(req: Request) {
   try {
+    invalidateProjectsWorkspaceCache();
     const ctx = await resolveProjectContext(req, true);
     if ('error' in ctx) return ctx.error;
     const { actor, allowedSubIds, isExecutive, staffPortal } = ctx;
@@ -500,6 +503,7 @@ export async function PATCH(req: Request) {
 
 export async function DELETE(req: Request) {
   try {
+    invalidateProjectsWorkspaceCache();
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
     const { actor, isExecutive, allowedSubIds } = ctx;

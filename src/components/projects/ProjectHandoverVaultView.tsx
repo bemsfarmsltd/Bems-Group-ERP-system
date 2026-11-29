@@ -58,9 +58,14 @@ export default function ProjectHandoverVaultView({
   const [loginUrl, setLoginUrl] = useState('');
   const [username, setUsername] = useState('');
   const [secret, setSecret] = useState('');
+  const [costNgn, setCostNgn] = useState('');
+  const [billingCycle, setBillingCycle] = useState('MONTHLY');
+  const [renewalDate, setRenewalDate] = useState('');
+  const [connectToFinance, setConnectToFinance] = useState(true);
   const [credNotes, setCredNotes] = useState('');
   const [revealedSecrets, setRevealedSecrets] = useState<Record<string, string>>({});
   const [vaultError, setVaultError] = useState<string | null>(null);
+  const [vaultSuccess, setVaultSuccess] = useState<string | null>(null);
 
   // Attachment upload form
   const [uploadTitle, setUploadTitle] = useState('');
@@ -77,8 +82,7 @@ export default function ProjectHandoverVaultView({
   const credentials = useMemo(() => activeProject?.credentialEntries || [], [activeProject]);
   const documents = useMemo(() => activeProject?.documents || [], [activeProject]);
 
-  const isTeamLead = activeProject?.teamLeadId === actor.id;
-  const canVerifyOrReveal = isExecutive || isTeamLead;
+  const canVerifyOrReveal = isExecutive;
 
   const handleAddTech = () => {
     const val = techInput.trim();
@@ -135,6 +139,7 @@ export default function ProjectHandoverVaultView({
     if (!activeProject?.id) return;
     setBusy(true);
     setVaultError(null);
+    setVaultSuccess(null);
     try {
       const res = await fetch('/api/projects/handover', {
         method: 'PUT',
@@ -147,6 +152,10 @@ export default function ProjectHandoverVaultView({
           loginUrl,
           username,
           secret,
+          costNgn: Number(costNgn || 0),
+          billingCycle,
+          renewalDate: renewalDate || null,
+          connectToFinance: connectToFinance && Number(costNgn || 0) > 0,
           notes: credNotes,
         }),
       });
@@ -155,7 +164,14 @@ export default function ProjectHandoverVaultView({
         setLoginUrl('');
         setUsername('');
         setSecret('');
+        setCostNgn('');
+        setRenewalDate('');
         setCredNotes('');
+        setVaultSuccess(
+          connectToFinance && Number(costNgn || 0) > 0
+            ? 'Encrypted credential submitted to Admin Vault & Subscription Requisition sent to Finance!'
+            : 'Encrypted credential submitted to Admin Vault (Visible only to GMD / Super Admin).'
+        );
         await onRefresh();
       }
     } finally {
@@ -415,12 +431,21 @@ export default function ProjectHandoverVaultView({
               {vaultError}
             </div>
           )}
+          {vaultSuccess && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">
+              {vaultSuccess}
+            </div>
+          )}
+          <p className="text-[11px] text-slate-500">
+            Submit project tools, login credentials, API keys, auth tokens, and subscriptions (connected to Finance).{' '}
+            <strong>Only GMD &amp; Super Admin can view and decrypt stored secrets; other teams cannot see them.</strong>
+          </p>
           <form onSubmit={handleAddCredential} className="grid grid-cols-2 gap-2">
             <input
               required
               value={toolName}
               onChange={(e) => setToolName(e.target.value)}
-              placeholder="Tool / Platform (e.g. Supabase, AWS, Canva)"
+              placeholder="Tool / Platform (e.g. Supabase, AWS, GitHub PAT)"
               className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-900"
             />
             <select
@@ -433,11 +458,13 @@ export default function ProjectHandoverVaultView({
                   {c.replace(/_/g, ' ')}
                 </option>
               ))}
+              <option value="SAAS_SUBSCRIPTION">SAAS SUBSCRIPTION</option>
+              <option value="AUTH_OAUTH">AUTH / OAUTH / 2FA</option>
             </select>
             <input
               value={loginUrl}
               onChange={(e) => setLoginUrl(e.target.value)}
-              placeholder="Login URL (https://...)"
+              placeholder="Login / Console URL (https://...)"
               className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs text-slate-900"
             />
             <select
@@ -461,13 +488,51 @@ export default function ProjectHandoverVaultView({
               type="password"
               value={secret}
               onChange={(e) => setSecret(e.target.value)}
-              placeholder="Password / API Key / Token"
+              placeholder="Password / API Key / PAT Token"
               className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs text-slate-900"
             />
+            <div className="col-span-2 rounded-xl border border-orange-200 bg-orange-50/40 p-2.5 space-y-2">
+              <div className="flex items-center justify-between text-[11px] font-bold text-orange-800">
+                <span>Subscription &amp; Finance Connection (Optional)</span>
+                <label className="inline-flex items-center gap-1 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={connectToFinance}
+                    onChange={(e) => setConnectToFinance(e.target.checked)}
+                    className="rounded border-slate-300 text-orange-600"
+                  />
+                  Auto-Raise Finance Requisition
+                </label>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <input
+                  type="number"
+                  value={costNgn}
+                  onChange={(e) => setCostNgn(e.target.value)}
+                  placeholder="Cost (₦)"
+                  className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-bold"
+                />
+                <select
+                  value={billingCycle}
+                  onChange={(e) => setBillingCycle(e.target.value)}
+                  className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-bold"
+                >
+                  <option value="MONTHLY">Monthly</option>
+                  <option value="ANNUAL">Annual</option>
+                  <option value="ONE_OFF">One-Off</option>
+                </select>
+                <input
+                  type="date"
+                  value={renewalDate}
+                  onChange={(e) => setRenewalDate(e.target.value)}
+                  className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs"
+                />
+              </div>
+            </div>
             <input
               value={credNotes}
               onChange={(e) => setCredNotes(e.target.value)}
-              placeholder="2FA / recovery notes (optional)"
+              placeholder="2FA / recovery notes / documentation link (optional)"
               className="col-span-2 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs text-slate-900"
             />
             <button
@@ -475,7 +540,7 @@ export default function ProjectHandoverVaultView({
               disabled={busy}
               className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-700"
             >
-              <KeyRound className="h-3.5 w-3.5" /> Save Encrypted Credential
+              <KeyRound className="h-3.5 w-3.5" /> Save to Admin-Only Encrypted Vault
             </button>
           </form>
 
@@ -492,23 +557,31 @@ export default function ProjectHandoverVaultView({
                       </span>
                     </div>
                     <div className="text-[11px] text-slate-500 truncate">
-                      User: <span className="font-mono">{c.username}</span> · By {c.employee?.legalName}
+                      {canVerifyOrReveal ? (
+                        <>
+                          User: <span className="font-mono">{c.username}</span> · By {c.employee?.legalName}
+                        </>
+                      ) : (
+                        <span>Submitted to Admin Vault (Visible only to GMD / Super Admin)</span>
+                      )}
                     </div>
-                    {revealed && (
+                    {revealed && canVerifyOrReveal && (
                       <div className="mt-1 rounded bg-emerald-50 border border-emerald-200 px-2 py-1 font-mono text-[11px] font-bold text-emerald-900 select-all">
                         {revealed}
                       </div>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleToggleReveal(c.id)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:border-orange-300"
-                    title="Reveal secret (GMD / Super Admin / Team Lead / Submitter)"
-                  >
-                    {revealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                    {revealed ? 'Hide' : 'Reveal'}
-                  </button>
+                  {canVerifyOrReveal && (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleReveal(c.id)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:border-orange-300"
+                      title="Reveal secret (GMD / Super Admin only)"
+                    >
+                      {revealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                      {revealed ? 'Hide' : 'Reveal'}
+                    </button>
+                  )}
                 </div>
               );
             })}
