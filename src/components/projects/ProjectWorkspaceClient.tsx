@@ -1001,13 +1001,23 @@ export default function ProjectWorkspaceClient() {
                               display: 'inline-flex',
                               alignItems: 'center',
                               justifyContent: 'center',
+                              overflow: 'hidden',
+                              padding: sub.logoUrl ? 2 : 0,
                               fontSize: 10.5,
                               fontWeight: 800,
                               color: subColor,
                               flexShrink: 0,
                             }}
                           >
-                            {initials}
+                            {sub.logoUrl ? (
+                              <img
+                                src={sub.logoUrl}
+                                alt={sub.legalName}
+                                style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                              />
+                            ) : (
+                              initials
+                            )}
                           </span>
                           <div style={{ flex: 1, minWidth: 0 }}>
                             <div style={{ fontSize: 12.5, fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
