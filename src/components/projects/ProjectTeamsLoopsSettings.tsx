@@ -63,7 +63,7 @@ export default function ProjectTeamsLoopsSettings({
   onOpenProjectHub,
   onRefresh,
 }: ProjectTeamsLoopsSettingsProps) {
-  const [settingsTab, setSettingsTab] = useState<'cycles' | 'labels' | 'slas' | 'workflows' | 'import_export'>('cycles');
+  const [settingsTab, setSettingsTab] = useState<'cycles' | 'loops' | 'labels' | 'slas' | 'workflows' | 'import_export'>('cycles');
   const [showTeamModal, setShowTeamModal] = useState(false);
   const [teamForm, setTeamForm] = useState({
     name: '',
@@ -580,6 +580,7 @@ export default function ProjectTeamsLoopsSettings({
         <div className="flex flex-wrap gap-1.5">
           {([
             ['cycles', 'Cycles Automation'],
+            ['loops', 'Loops & Triggers'],
             ['labels', 'Labels'],
             ['slas', 'SLAs'],
             ['workflows', 'Statuses & Workflows'],
@@ -598,6 +599,75 @@ export default function ProjectTeamsLoopsSettings({
           ))}
         </div>
       </div>
+
+      {settingsTab === 'loops' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {LOOP_TEMPLATES.map((tpl) => (
+              <div key={tpl.actionType} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm flex flex-col justify-between gap-3">
+                <div>
+                  <div className="text-[11px] font-bold uppercase text-orange-600">{tpl.cadence}</div>
+                  <h4 className="mt-1 text-sm font-bold text-slate-900">{tpl.name}</h4>
+                  <p className="mt-1 text-xs text-slate-600">{tpl.description}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => activateLoopTemplate(tpl)}
+                  className="self-start rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-orange-50 hover:border-orange-300"
+                >
+                  + Enable Loop
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+            <div className="flex items-center justify-between">
+              <h4 className="text-sm font-bold text-slate-900">Active Workspace Loops ({automations.length})</h4>
+              {loopFeedback && (
+                <span className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
+                  {loopFeedback}
+                </span>
+              )}
+            </div>
+            {automations.length === 0 ? (
+              <p className="text-xs text-slate-500">Enable any loop template above to start automating project hygiene.</p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {automations.map((rule) => (
+                  <div key={rule.id} className="py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div>
+                      <div className="font-bold text-slate-900">{rule.name}</div>
+                      <div className="text-slate-500">
+                        {rule.triggerType} · {rule.actionType}
+                        {rule.lastTriggeredAt && ` · Last run ${new Date(rule.lastTriggeredAt).toLocaleString()}`}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => runLoopNow(rule.id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1 font-bold text-orange-700 hover:bg-orange-100"
+                      >
+                        <Play className="h-3 w-3" /> Run Now
+                      </button>
+                      <label className="inline-flex items-center gap-1.5 font-semibold text-slate-600 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={rule.isActive}
+                          onChange={(e) => toggleLoopActive(rule.id, e.target.checked)}
+                          className="rounded border-slate-300 text-orange-600"
+                        />
+                        Active
+                      </label>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {settingsTab === 'cycles' && (
         <div className="space-y-3">

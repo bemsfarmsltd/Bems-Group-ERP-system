@@ -108,12 +108,8 @@ const NAV_GROUPS: { label: string; items: NavItemDef[] }[] = [
     items: [
       { id: 'workload', label: 'Workload & Rebalance', subtitle: 'Drag-to-rebalance, leave & attendance', icon: '◔' },
       { id: 'approvals', label: 'Approvals & Reviews', subtitle: 'Decisions & deliverable acceptance', icon: '✔' },
-      { id: 'releases', label: 'Releases & QA', subtitle: 'Releases, environments & QA test matrix', icon: '⚑' },
-      { id: 'risks', label: 'Risks & Changes', subtitle: 'Blockers, risks & scope changes', icon: '⚠' },
-      { id: 'loops', label: 'Loops & Triggers', subtitle: 'Column triggers, digests & escalations', icon: '∞' },
-      { id: 'ecosystem', label: 'Ecosystem & Finance', subtitle: 'Finance burn, staff leave & KPIs', icon: '⚡' },
       { id: 'reports', label: 'Reports & Analytics', subtitle: 'Burndown, velocity, CFD & workload charts', icon: '▥' },
-      { id: 'settings', label: 'Settings', subtitle: 'Cycles, labels, SLAs, workflows & export', icon: '⚙' },
+      { id: 'settings', label: 'Settings', subtitle: 'Cycles, loops, labels, SLAs, workflows & export', icon: '⚙' },
     ],
   },
 ];
