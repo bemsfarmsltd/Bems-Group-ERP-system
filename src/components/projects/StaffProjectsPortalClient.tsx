@@ -138,6 +138,7 @@ export default function StaffProjectsPortalClient() {
     () => projects.filter((p) => p.teamLeadId === actor.id),
     [projects, actor.id]
   );
+  const isTeamLead = ledProjects.length > 0;
 
   const myStats = useMemo(() => {
     const myOpenTasks = workItems.filter(
@@ -359,7 +360,7 @@ export default function StaffProjectsPortalClient() {
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             </button>
-            {projects.length > 0 && (
+            {isTeamLead && projects.length > 0 && (
               <button
                 type="button"
                 onClick={() => {
@@ -400,10 +401,14 @@ export default function StaffProjectsPortalClient() {
               onOpenProjectHub={(proj) => setSelectedProjectHubId(proj.id)}
               onSelectWorkItem={(item) => setSelectedWorkItemId(item.id)}
               onPatchWorkItem={handlePatchWorkItem}
-              onOpenNewIssue={(projectId, defs) => {
-                setCreateDefaults({ ...defs, projectId });
-                setShowCreateModal(true);
-              }}
+              onOpenNewIssue={
+                selectedProjectHub.teamLeadId === actor.id
+                  ? (projectId, defs) => {
+                      setCreateDefaults({ ...defs, projectId });
+                      setShowCreateModal(true);
+                    }
+                  : undefined
+              }
               onRefresh={loadData}
               staffMode={true}
               actorId={actor.id}
@@ -537,7 +542,7 @@ export default function StaffProjectsPortalClient() {
                   workItems={filteredWorkItems}
                   ecosystem={null}
                   onOpenProjectHub={(proj) => setSelectedProjectHubId(proj.id)}
-                  onOpenNewProject={() => setShowCreateModal(true)}
+                  onOpenNewProject={() => { if (isTeamLead) setShowCreateModal(true); }}
                   onPatchProject={async () => {}}
                 />
               )}
@@ -557,6 +562,7 @@ export default function StaffProjectsPortalClient() {
                   onBulkPatchWorkItems={handleBulkPatchWorkItems}
                   onQuickCreateInline={handleQuickCreateInline}
                   onOpenCreateModal={(defs) => {
+                    if (!isTeamLead) return;
                     setCreateDefaults(defs || {});
                     setShowCreateModal(true);
                   }}

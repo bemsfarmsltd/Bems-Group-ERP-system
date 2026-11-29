@@ -61,6 +61,9 @@ export async function POST(req: Request) {
         ...(staffPortal ? { OR: [{ teamLeadId: actor.id }, { members: { some: { employeeId: actor.id } } }] } : {}),
       } });
       if (!project) return NextResponse.json({ error: 'Project not found.' }, { status: 404 });
+      if (!isExecutive && project.teamLeadId !== actor.id) {
+        return NextResponse.json({ error: 'Only Project Leads or Admins can create project issues.' }, { status: 403 });
+      }
 
       const count = await prisma.projectWorkItem.count();
       const itemKey = `BEMS-${count + 101}`;
