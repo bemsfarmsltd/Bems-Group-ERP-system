@@ -40,6 +40,72 @@ async function resolveProjectGitHubToken(projectId: string): Promise<string | nu
   return process.env.GITHUB_TOKEN || process.env.GH_TOKEN || null;
 }
 
+async function resolveProjectProviderToken(projectId: string, category: string): Promise<{ token: string | null; entry: any | null }> {
+  const entries = await prisma.projectCredentialEntry.findMany({
+    where: { projectId, category },
+    orderBy: { createdAt: 'desc' },
+  });
+  for (const entry of entries) {
+    if (entry.encryptedSecret && entry.iv && entry.authTag) {
+      try {
+        const plain = decryptCredentialSecret({
+          encryptedSecret: entry.encryptedSecret,
+          iv: entry.iv,
+          authTag: entry.authTag,
+        });
+        if (plain && plain !== 'no-secret-stored') return { token: plain.trim(), entry };
+      } catch {}
+    }
+  }
+  return { token: null, entry: entries[0] || null };
+}
+
+async function upsertEncryptedProviderCredential(params: {
+  projectId: string;
+  actorId: string;
+  category: string;
+  toolName: string;
+  loginUrl: string;
+  username: string;
+  token: string;
+  notesObj: Record<string, any>;
+}) {
+  const enc = encryptCredentialSecret(params.token);
+  const existing = await prisma.projectCredentialEntry.findFirst({
+    where: { projectId: params.projectId, category: params.category },
+    orderBy: { createdAt: 'desc' },
+  });
+  if (existing) {
+    return prisma.projectCredentialEntry.update({
+      where: { id: existing.id },
+      data: {
+        toolName: params.toolName,
+        loginUrl: params.loginUrl,
+        username: params.username,
+        encryptedSecret: enc.encryptedSecret,
+        iv: enc.iv,
+        authTag: enc.authTag,
+        notes: JSON.stringify(params.notesObj),
+      },
+    });
+  }
+  return prisma.projectCredentialEntry.create({
+    data: {
+      projectId: params.projectId,
+      employeeId: params.actorId,
+      toolName: params.toolName,
+      category: params.category,
+      environment: 'PROD',
+      loginUrl: params.loginUrl,
+      username: params.username,
+      encryptedSecret: enc.encryptedSecret,
+      iv: enc.iv,
+      authTag: enc.authTag,
+      notes: JSON.stringify(params.notesObj),
+    },
+  });
+}
+
 async function ghFetch(path: string, token: string | null, init?: RequestInit) {
   const headers: Record<string, string> = {
     Accept: 'application/vnd.github+json',
@@ -1609,6 +1675,681 @@ export async function POST(req: Request) {
         success: true,
         bug,
         note: `Created CRITICAL Production Bug ${bug.itemKey} on ${proj.projectCode} board!`,
+      });
+    }
+
+    // =========================================================================
+    // 2. GITLAB 1-CLICK AUTH, AUTO-PROJECT DISCOVERY, WEBHOOK & 2-WAY EXECUTION
+    // =========================================================================
+    if (action === 'GITLAB_ONE_CLICK_CONNECT' || action === 'GITLAB_LIST_PROJECTS') {
+      const projectId = String(body.projectId || '');
+      const baseHost = String(body.gitlabHost || 'https://gitlab.com').trim().replace(/\/+$/, '');
+      let token = body.token ? String(body.token).trim() : null;
+      if (!token && projectId) {
+        const saved = await resolveProjectProviderToken(projectId, 'GITLAB_BITBUCKET');
+        token = saved.token;
+      }
+      if (!token) {
+        return NextResponse.json({ connected: false, projects: [] });
+      }
+      const userRes = await fetch(`${baseHost}/api/v4/user`, {
+        headers: { 'PRIVATE-TOKEN': token, Authorization: `Bearer ${token}` },
+      });
+      const userData = await userRes.json().catch(() => ({}));
+      if (!userRes.ok || !userData?.username) {
+        return NextResponse.json(
+          { error: userData?.message || 'GitLab rejected this token. Ensure your Personal Access Token has api & read_repository scopes.' },
+          { status: 400 }
+        );
+      }
+      if (action === 'GITLAB_ONE_CLICK_CONNECT' && projectId) {
+        await upsertEncryptedProviderCredential({
+          projectId,
+          actorId: actor.id,
+          category: 'GITLAB_BITBUCKET',
+          toolName: `GitLab (@${userData.username})`,
+          loginUrl: userData.web_url || baseHost,
+          username: userData.username,
+          token,
+          notesObj: {
+            text: `Authenticated GitLab account @${userData.username} (${userData.name || ''})`,
+            host: baseHost,
+            authType: 'GITLAB_PAT',
+          },
+        });
+        invalidateProjectsWorkspaceCache();
+      }
+      const projRes = await fetch(`${baseHost}/api/v4/projects?membership=true&simple=true&per_page=50&order_by=updated_at`, {
+        headers: { 'PRIVATE-TOKEN': token, Authorization: `Bearer ${token}` },
+      });
+      const projList = await projRes.json().catch(() => []);
+      const projects = Array.isArray(projList)
+        ? projList.map((p: any) => ({
+            id: String(p.id),
+            pathWithNamespace: p.path_with_namespace,
+            webUrl: p.web_url,
+            defaultBranch: p.default_branch || 'main',
+          }))
+        : [];
+      return NextResponse.json({
+        success: true,
+        connected: true,
+        username: userData.username,
+        host: baseHost,
+        projects,
+      });
+    }
+
+    if (action === 'GITLAB_BIND_AND_SYNC') {
+      const projectId = String(body.projectId || '');
+      const gitlabProjectId = String(body.gitlabProjectId || '').trim();
+      const baseHost = String(body.gitlabHost || 'https://gitlab.com').trim().replace(/\/+$/, '');
+      const saved = await resolveProjectProviderToken(projectId, 'GITLAB_BITBUCKET');
+      if (!saved.token || !gitlabProjectId) {
+        return NextResponse.json({ error: 'Authenticate GitLab first and select a GitLab repository.' }, { status: 400 });
+      }
+      const headers = { 'PRIVATE-TOKEN': saved.token, Authorization: `Bearer ${saved.token}` };
+      const encodedId = encodeURIComponent(gitlabProjectId);
+      const [projRes, commitsRes, mrsRes, branchesRes] = await Promise.all([
+        fetch(`${baseHost}/api/v4/projects/${encodedId}`, { headers }),
+        fetch(`${baseHost}/api/v4/projects/${encodedId}/repository/commits?per_page=10`, { headers }),
+        fetch(`${baseHost}/api/v4/projects/${encodedId}/merge_requests?per_page=10`, { headers }),
+        fetch(`${baseHost}/api/v4/projects/${encodedId}/repository/branches?per_page=15`, { headers }),
+      ]);
+      const projData = await projRes.json().catch(() => ({}));
+      if (!projRes.ok) {
+        return NextResponse.json({ error: projData?.message || 'Unable to load GitLab repository.' }, { status: 400 });
+      }
+      // Auto-install webhook on GitLab project if public callback available
+      const webhookUrl = `${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:4000'}/api/projects`;
+      if (!/localhost|127\.0\.0\.1/i.test(webhookUrl)) {
+        await fetch(`${baseHost}/api/v4/projects/${encodedId}/hooks`, {
+          method: 'POST',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            url: webhookUrl,
+            push_events: true,
+            merge_requests_events: true,
+          }),
+        }).catch(() => null);
+      }
+      const commitsRaw = await commitsRes.json().catch(() => []);
+      const mrsRaw = await mrsRes.json().catch(() => []);
+      const branchesRaw = await branchesRes.json().catch(() => []);
+
+      if (saved.entry) {
+        await prisma.projectCredentialEntry.update({
+          where: { id: saved.entry.id },
+          data: {
+            loginUrl: projData.web_url || saved.entry.loginUrl,
+            notes: JSON.stringify({
+              text: `Bound to GitLab repo ${projData.path_with_namespace}`,
+              gitlabProjectId: String(projData.id),
+              pathWithNamespace: projData.path_with_namespace,
+              defaultBranch: projData.default_branch || 'main',
+              host: baseHost,
+            }),
+          },
+        });
+        invalidateProjectsWorkspaceCache();
+      }
+      return NextResponse.json({
+        success: true,
+        repo: {
+          id: String(projData.id),
+          fullName: projData.path_with_namespace,
+          webUrl: projData.web_url,
+          defaultBranch: projData.default_branch || 'main',
+        },
+        commits: Array.isArray(commitsRaw)
+          ? commitsRaw.map((c: any) => ({
+              sha: c.short_id,
+              message: c.title || c.message,
+              author: c.author_name,
+              date: c.created_at,
+              url: c.web_url,
+              linkedKeys: (String(c.message || '').match(/BEMS-\d+/gi) || []).map((k: string) => k.toUpperCase()),
+            }))
+          : [],
+        mergeRequests: Array.isArray(mrsRaw)
+          ? mrsRaw.map((mr: any) => ({
+              iid: mr.iid,
+              title: mr.title,
+              state: String(mr.state || '').toUpperCase(),
+              author: mr.author?.username,
+              sourceBranch: mr.source_branch,
+              targetBranch: mr.target_branch,
+              url: mr.web_url,
+            }))
+          : [],
+        branches: Array.isArray(branchesRaw) ? branchesRaw.map((b: any) => b.name) : [],
+      });
+    }
+
+    if (action === 'GITLAB_CREATE_BRANCH') {
+      const projectId = String(body.projectId || '');
+      const gitlabProjectId = String(body.gitlabProjectId || '').trim();
+      const branchName = String(body.branchName || '').trim();
+      const ref = String(body.baseBranch || 'main').trim();
+      const baseHost = String(body.gitlabHost || 'https://gitlab.com').trim().replace(/\/+$/, '');
+      const saved = await resolveProjectProviderToken(projectId, 'GITLAB_BITBUCKET');
+      if (!saved.token || !gitlabProjectId || !branchName) {
+        return NextResponse.json({ error: 'Connected GitLab project and branchName are required.' }, { status: 400 });
+      }
+      const res = await fetch(
+        `${baseHost}/api/v4/projects/${encodeURIComponent(gitlabProjectId)}/repository/branches?branch=${encodeURIComponent(branchName)}&ref=${encodeURIComponent(ref)}`,
+        {
+          method: 'POST',
+          headers: { 'PRIVATE-TOKEN': saved.token, Authorization: `Bearer ${saved.token}` },
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return NextResponse.json({ error: data?.message || 'Failed to create branch on GitLab.' }, { status: 400 });
+      }
+      if (body.workItemId) {
+        await prisma.projectWorkItem.update({
+          where: { id: String(body.workItemId) },
+          data: { status: 'IN_PROGRESS' },
+        });
+        invalidateProjectsWorkspaceCache();
+      }
+      return NextResponse.json({ success: true, branchName: data.name || branchName });
+    }
+
+    if (action === 'GITLAB_CREATE_MR') {
+      const projectId = String(body.projectId || '');
+      const gitlabProjectId = String(body.gitlabProjectId || '').trim();
+      const title = String(body.title || '').trim();
+      const sourceBranch = String(body.sourceBranch || '').trim();
+      const targetBranch = String(body.targetBranch || 'main').trim();
+      const baseHost = String(body.gitlabHost || 'https://gitlab.com').trim().replace(/\/+$/, '');
+      const saved = await resolveProjectProviderToken(projectId, 'GITLAB_BITBUCKET');
+      if (!saved.token || !gitlabProjectId || !title || !sourceBranch) {
+        return NextResponse.json({ error: 'Connected GitLab project, MR title, and source branch are required.' }, { status: 400 });
+      }
+      const res = await fetch(`${baseHost}/api/v4/projects/${encodeURIComponent(gitlabProjectId)}/merge_requests`, {
+        method: 'POST',
+        headers: {
+          'PRIVATE-TOKEN': saved.token,
+          Authorization: `Bearer ${saved.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          source_branch: sourceBranch,
+          target_branch: targetBranch,
+          title,
+          description: body.description || '',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return NextResponse.json({ error: data?.message || 'Failed to create Merge Request on GitLab.' }, { status: 400 });
+      }
+      return NextResponse.json({
+        success: true,
+        mr: { iid: data.iid, title: data.title, url: data.web_url },
+      });
+    }
+
+    // =========================================================================
+    // 3. VERCEL CLOUD 1-CLICK AUTH, AUTO-PROJECT PICKER, DEPLOYMENTS & REDEPLOY
+    // =========================================================================
+    if (action === 'VERCEL_ONE_CLICK_CONNECT' || action === 'VERCEL_LIST_PROJECTS') {
+      const projectId = String(body.projectId || '');
+      let token = body.token ? String(body.token).trim() : null;
+      if (!token && projectId) {
+        const saved = await resolveProjectProviderToken(projectId, 'CLOUD_UPTIME');
+        token = saved.token;
+      }
+      if (!token) {
+        return NextResponse.json({ connected: false, projects: [] });
+      }
+      const [userRes, projRes] = await Promise.all([
+        fetch('https://api.vercel.com/v2/user', { headers: { Authorization: `Bearer ${token}` } }),
+        fetch('https://api.vercel.com/v9/projects?limit=50', { headers: { Authorization: `Bearer ${token}` } }),
+      ]);
+      const userData = await userRes.json().catch(() => ({}));
+      const projData = await projRes.json().catch(() => ({}));
+      if (!userRes.ok || !userData?.user) {
+        return NextResponse.json(
+          { error: userData?.error?.message || 'Vercel rejected this token. Generate a valid token from vercel.com/account/tokens.' },
+          { status: 400 }
+        );
+      }
+      const username = userData.user.username || userData.user.email || 'vercel-user';
+      if (action === 'VERCEL_ONE_CLICK_CONNECT' && projectId) {
+        await upsertEncryptedProviderCredential({
+          projectId,
+          actorId: actor.id,
+          category: 'CLOUD_UPTIME',
+          toolName: `Vercel Cloud (@${username})`,
+          loginUrl: 'https://vercel.com/dashboard',
+          username,
+          token,
+          notesObj: {
+            text: `Authenticated Vercel account @${username}`,
+            authType: 'VERCEL_API_TOKEN',
+          },
+        });
+        invalidateProjectsWorkspaceCache();
+      }
+      const projects = Array.isArray(projData?.projects)
+        ? projData.projects.map((p: any) => {
+            const alias = p.targets?.production?.alias?.[0] || `${p.name}.vercel.app`;
+            return {
+              id: p.id,
+              name: p.name,
+              framework: p.framework || 'nextjs',
+              productionUrl: `https://${alias}`,
+              updatedAt: p.updatedAt,
+            };
+          })
+        : [];
+      return NextResponse.json({
+        success: true,
+        connected: true,
+        username,
+        projects,
+      });
+    }
+
+    if (action === 'VERCEL_BIND_AND_SYNC') {
+      const projectId = String(body.projectId || '');
+      const vercelProjectId = String(body.vercelProjectId || '').trim();
+      const saved = await resolveProjectProviderToken(projectId, 'CLOUD_UPTIME');
+      if (!saved.token || !vercelProjectId) {
+        return NextResponse.json({ error: 'Authenticate Vercel first and select a Vercel project.' }, { status: 400 });
+      }
+      const headers = { Authorization: `Bearer ${saved.token}` };
+      const [projRes, depRes] = await Promise.all([
+        fetch(`https://api.vercel.com/v9/projects/${encodeURIComponent(vercelProjectId)}`, { headers }),
+        fetch(`https://api.vercel.com/v6/deployments?projectId=${encodeURIComponent(vercelProjectId)}&limit=8`, { headers }),
+      ]);
+      const pData = await projRes.json().catch(() => ({}));
+      const dData = await depRes.json().catch(() => ({}));
+      if (!projRes.ok) {
+        return NextResponse.json({ error: pData?.error?.message || 'Unable to load Vercel project.' }, { status: 400 });
+      }
+      const alias = pData.targets?.production?.alias?.[0] || `${pData.name}.vercel.app`;
+      const prodUrl = `https://${alias}`;
+      if (saved.entry) {
+        await prisma.projectCredentialEntry.update({
+          where: { id: saved.entry.id },
+          data: {
+            toolName: `Vercel · ${pData.name}`,
+            loginUrl: prodUrl,
+            notes: JSON.stringify({
+              text: `Bound to Vercel project ${pData.name} (${prodUrl})`,
+              vercelProjectId: pData.id,
+              vercelProjectName: pData.name,
+              productionUrl: prodUrl,
+            }),
+          },
+        });
+        invalidateProjectsWorkspaceCache();
+      }
+      const deployments = Array.isArray(dData?.deployments)
+        ? dData.deployments.map((d: any) => ({
+            uid: d.uid,
+            name: d.name,
+            url: d.url ? `https://${d.url}` : prodUrl,
+            state: d.state || d.readyState || 'READY',
+            target: d.target || 'preview',
+            commitMessage: d.meta?.githubCommitMessage || d.meta?.gitlabCommitMessage || 'Deployment build',
+            commitSha: String(d.meta?.githubCommitSha || d.meta?.gitlabCommitSha || '').slice(0, 7),
+            createdAt: d.createdAt,
+          }))
+        : [];
+      return NextResponse.json({
+        success: true,
+        project: { id: pData.id, name: pData.name, framework: pData.framework, productionUrl: prodUrl },
+        deployments,
+      });
+    }
+
+    if (action === 'VERCEL_TRIGGER_REDEPLOY') {
+      const projectId = String(body.projectId || '');
+      const vercelProjectName = String(body.vercelProjectName || '').trim();
+      const deploymentId = String(body.deploymentId || '').trim();
+      const saved = await resolveProjectProviderToken(projectId, 'CLOUD_UPTIME');
+      if (!saved.token || (!vercelProjectName && !deploymentId)) {
+        return NextResponse.json({ error: 'Connected Vercel project and deployment target are required.' }, { status: 400 });
+      }
+      const res = await fetch('https://api.vercel.com/v13/deployments', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${saved.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: vercelProjectName || 'bems-app',
+          deploymentId: deploymentId || undefined,
+          target: 'production',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return NextResponse.json({ error: data?.error?.message || 'Failed to trigger Vercel production redeploy.' }, { status: 400 });
+      }
+      return NextResponse.json({
+        success: true,
+        deployment: { id: data.id, url: data.url ? `https://${data.url}` : '', status: data.readyState || 'BUILDING' },
+        note: `Triggered live Vercel production deployment (${data.id})!`,
+      });
+    }
+
+    // =========================================================================
+    // 4. FIGMA 1-CLICK AUTH, ACCOUNT VERIFICATION & LIVE FILE / FRAME INSPECTOR
+    // =========================================================================
+    if (action === 'FIGMA_ONE_CLICK_CONNECT' || action === 'FIGMA_STATUS') {
+      const projectId = String(body.projectId || '');
+      let token = body.token ? String(body.token).trim() : null;
+      if (!token && projectId) {
+        const saved = await resolveProjectProviderToken(projectId, 'FIGMA_DESIGN');
+        token = saved.token;
+      }
+      if (!token) {
+        return NextResponse.json({ connected: false });
+      }
+      const meRes = await fetch('https://api.figma.com/v1/me', {
+        headers: { 'X-Figma-Token': token },
+      });
+      const meData = await meRes.json().catch(() => ({}));
+      if (!meRes.ok || !meData?.handle) {
+        return NextResponse.json(
+          { error: meData?.err || 'Figma rejected this token. Generate a Personal Access Token in Figma Settings.' },
+          { status: 400 }
+        );
+      }
+      if (action === 'FIGMA_ONE_CLICK_CONNECT' && projectId) {
+        await upsertEncryptedProviderCredential({
+          projectId,
+          actorId: actor.id,
+          category: 'FIGMA_DESIGN',
+          toolName: `Figma (@${meData.handle})`,
+          loginUrl: 'https://www.figma.com',
+          username: meData.handle,
+          token,
+          notesObj: {
+            text: `Authenticated Figma user @${meData.handle} (${meData.email || ''})`,
+            authType: 'FIGMA_PAT',
+          },
+        });
+        invalidateProjectsWorkspaceCache();
+      }
+      return NextResponse.json({
+        success: true,
+        connected: true,
+        handle: meData.handle,
+        email: meData.email,
+        imgUrl: meData.img_url,
+      });
+    }
+
+    if (action === 'FIGMA_INSPECT_FILE') {
+      const projectId = String(body.projectId || '');
+      const figmaUrl = String(body.figmaUrl || '').trim();
+      const saved = await resolveProjectProviderToken(projectId, 'FIGMA_DESIGN');
+      if (!saved.token) {
+        return NextResponse.json({ error: 'Authenticate your Figma account in 1 click first.' }, { status: 400 });
+      }
+      const keyMatch =
+        figmaUrl.match(/figma\.com\/(?:file|design|proto|board)\/([a-zA-Z0-9]+)/i) ||
+        figmaUrl.match(/^([a-zA-Z0-9]{15,35})$/);
+      if (!keyMatch) {
+        return NextResponse.json({ error: 'Enter a valid Figma file/design URL or File Key.' }, { status: 400 });
+      }
+      const fileKey = keyMatch[1];
+      const fileRes = await fetch(`https://api.figma.com/v1/files/${encodeURIComponent(fileKey)}?depth=2`, {
+        headers: { 'X-Figma-Token': saved.token },
+      });
+      const fileData = await fileRes.json().catch(() => ({}));
+      if (!fileRes.ok || !fileData?.name) {
+        return NextResponse.json({ error: fileData?.err || 'Could not load Figma file via Figma API.' }, { status: 400 });
+      }
+      const pages = Array.isArray(fileData.document?.children)
+        ? fileData.document.children.map((page: any) => ({
+            id: page.id,
+            name: page.name,
+            framesCount: Array.isArray(page.children) ? page.children.length : 0,
+            frameNames: Array.isArray(page.children) ? page.children.slice(0, 8).map((f: any) => f.name) : [],
+          }))
+        : [];
+      const canonicalUrl = figmaUrl.startsWith('http') ? figmaUrl : `https://www.figma.com/design/${fileKey}`;
+      if (saved.entry) {
+        await prisma.projectCredentialEntry.update({
+          where: { id: saved.entry.id },
+          data: {
+            toolName: `Figma · ${fileData.name}`,
+            loginUrl: canonicalUrl,
+            notes: JSON.stringify({
+              text: `Synced Figma file "${fileData.name}" (${pages.length} pages · v${fileData.version})`,
+              fileKey,
+              fileName: fileData.name,
+              lastModified: fileData.lastModified,
+              thumbnailUrl: fileData.thumbnailUrl,
+              pages,
+            }),
+          },
+        });
+        invalidateProjectsWorkspaceCache();
+      }
+      return NextResponse.json({
+        success: true,
+        file: {
+          key: fileKey,
+          name: fileData.name,
+          lastModified: fileData.lastModified,
+          version: fileData.version,
+          thumbnailUrl: fileData.thumbnailUrl,
+          url: canonicalUrl,
+          pages,
+        },
+      });
+    }
+
+    // =========================================================================
+    // 5. SLACK WORKSPACE API & SENTRY API 1-CLICK AUTH & LIVE EXECUTION
+    // =========================================================================
+    if (action === 'SLACK_ONE_CLICK_CONNECT' || action === 'SLACK_LIST_CHANNELS') {
+      const projectId = String(body.projectId || '');
+      let token = body.token ? String(body.token).trim() : null;
+      if (!token && projectId) {
+        const saved = await resolveProjectProviderToken(projectId, 'SLACK_WHATSAPP');
+        token = saved.token;
+      }
+      if (!token) {
+        return NextResponse.json({ connected: false, channels: [] });
+      }
+      const authRes = await fetch('https://slack.com/api/auth.test', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/x-www-form-urlencoded' },
+      });
+      const authData = await authRes.json().catch(() => ({}));
+      if (!authData?.ok) {
+        return NextResponse.json(
+          { error: `Slack API error: ${authData?.error || 'invalid_auth'}. Paste a valid Slack Bot/User OAuth Token (xoxb-... or xoxp-...).` },
+          { status: 400 }
+        );
+      }
+      if (action === 'SLACK_ONE_CLICK_CONNECT' && projectId) {
+        await upsertEncryptedProviderCredential({
+          projectId,
+          actorId: actor.id,
+          category: 'SLACK_WHATSAPP',
+          toolName: `Slack (${authData.team} · @${authData.user})`,
+          loginUrl: authData.url || 'https://slack.com',
+          username: authData.user || 'slack-bot',
+          token,
+          notesObj: {
+            text: `Connected to Slack Workspace "${authData.team}" as @${authData.user}`,
+            team: authData.team,
+            teamId: authData.team_id,
+          },
+        });
+        invalidateProjectsWorkspaceCache();
+      }
+      const chRes = await fetch('https://slack.com/api/conversations.list?types=public_channel,private_channel&limit=100&exclude_archived=true', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const chData = await chRes.json().catch(() => ({}));
+      const channels = Array.isArray(chData?.channels)
+        ? chData.channels.map((c: any) => ({
+            id: c.id,
+            name: `#${c.name}`,
+            isPrivate: Boolean(c.is_private),
+            numMembers: c.num_members || 0,
+          }))
+        : [];
+      return NextResponse.json({
+        success: true,
+        connected: true,
+        team: authData.team,
+        user: authData.user,
+        channels,
+      });
+    }
+
+    if (action === 'SLACK_POST_LIVE_MESSAGE') {
+      const projectId = String(body.projectId || '');
+      const channelId = String(body.channelId || '').trim();
+      const message = String(body.message || '').trim();
+      const saved = await resolveProjectProviderToken(projectId, 'SLACK_WHATSAPP');
+      if (!saved.token || !channelId || !message) {
+        return NextResponse.json({ error: 'Connected Slack workspace, channelId, and message are required.' }, { status: 400 });
+      }
+      const proj = await prisma.project.findUnique({ where: { id: projectId } });
+      const res = await fetch('https://slack.com/api/chat.postMessage', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${saved.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          channel: channelId,
+          text: `*[${proj?.projectCode || 'BEMS'} · ${proj?.title || 'Project'}]* ${message} _(sent by ${actor.legalName})_`,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!data?.ok) {
+        return NextResponse.json({ error: `Slack API error: ${data?.error || 'failed_to_post'}` }, { status: 400 });
+      }
+      return NextResponse.json({
+        success: true,
+        ts: data.ts,
+        channel: data.channel,
+        note: `Posted live message to Slack channel (${data.channel})!`,
+      });
+    }
+
+    if (action === 'SENTRY_ONE_CLICK_CONNECT' || action === 'SENTRY_LIST_PROJECTS') {
+      const projectId = String(body.projectId || '');
+      let token = body.token ? String(body.token).trim() : null;
+      if (!token && projectId) {
+        const saved = await resolveProjectProviderToken(projectId, 'SENTRY_MONITOR');
+        token = saved.token;
+      }
+      if (!token) {
+        return NextResponse.json({ connected: false, projects: [] });
+      }
+      const projRes = await fetch('https://sentry.io/api/0/projects/', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const projList = await projRes.json().catch(() => []);
+      if (!projRes.ok || !Array.isArray(projList)) {
+        return NextResponse.json(
+          { error: 'Sentry rejected this Auth Token. Generate a token with project:read & event:read at sentry.io/settings/account/api/auth-tokens/.' },
+          { status: 400 }
+        );
+      }
+      if (action === 'SENTRY_ONE_CLICK_CONNECT' && projectId) {
+        const orgSlug = projList[0]?.organization?.slug || 'sentry-org';
+        await upsertEncryptedProviderCredential({
+          projectId,
+          actorId: actor.id,
+          category: 'SENTRY_MONITOR',
+          toolName: `Sentry (${orgSlug})`,
+          loginUrl: `https://${orgSlug}.sentry.io`,
+          username: orgSlug,
+          token,
+          notesObj: {
+            text: `Connected to Sentry organization "${orgSlug}" (${projList.length} projects)`,
+            orgSlug,
+          },
+        });
+        invalidateProjectsWorkspaceCache();
+      }
+      return NextResponse.json({
+        success: true,
+        connected: true,
+        projects: projList.map((p: any) => ({
+          id: String(p.id),
+          slug: p.slug,
+          name: p.name,
+          orgSlug: p.organization?.slug || '',
+          platform: p.platform || 'javascript',
+        })),
+      });
+    }
+
+    if (action === 'SENTRY_SYNC_ISSUES_TO_BUGS') {
+      const projectId = String(body.projectId || '');
+      const orgSlug = String(body.orgSlug || '').trim();
+      const projectSlug = String(body.projectSlug || '').trim();
+      const saved = await resolveProjectProviderToken(projectId, 'SENTRY_MONITOR');
+      if (!saved.token || !orgSlug || !projectSlug) {
+        return NextResponse.json({ error: 'Connected Sentry account and selected Sentry project are required.' }, { status: 400 });
+      }
+      const issuesRes = await fetch(
+        `https://sentry.io/api/0/projects/${encodeURIComponent(orgSlug)}/${encodeURIComponent(projectSlug)}/issues/?query=is:unresolved&limit=10`,
+        { headers: { Authorization: `Bearer ${saved.token}` } }
+      );
+      const issuesList = await issuesRes.json().catch(() => []);
+      if (!issuesRes.ok || !Array.isArray(issuesList)) {
+        return NextResponse.json({ error: 'Unable to fetch unresolved issues from Sentry API.' }, { status: 400 });
+      }
+      const proj = await prisma.project.findUnique({ where: { id: projectId } });
+      const createdBugs: string[] = [];
+      if (body.importAsBugs && proj) {
+        for (const iss of issuesList.slice(0, 5)) {
+          const title = `[SENTRY ${iss.shortId || ''}] ${iss.title}`;
+          const exists = await prisma.projectWorkItem.findFirst({
+            where: { projectId: proj.id, title },
+          });
+          if (!exists) {
+            let seq = (await prisma.projectWorkItem.count()) + 1;
+            let itemKey = `BEMS-${seq}`;
+            while (await prisma.projectWorkItem.findUnique({ where: { itemKey }, select: { id: true } })) {
+              seq += 1;
+              itemKey = `BEMS-${seq}`;
+            }
+            await prisma.projectWorkItem.create({
+              data: {
+                itemKey,
+                projectId: proj.id,
+                organizationId: proj.organizationId,
+                itemType: 'BUG',
+                title,
+                description: `**Sentry Issue:** ${iss.permalink || ''}\n**Culprit:** ${iss.culprit || ''}\n**Events:** ${iss.count || 1} occurrences`,
+                status: 'TODO',
+                priority: 'URGENT',
+                severity: 'CRITICAL',
+                reporterId: actor.id,
+              },
+            });
+            createdBugs.push(itemKey);
+          }
+        }
+        if (createdBugs.length > 0) invalidateProjectsWorkspaceCache();
+      }
+      return NextResponse.json({
+        success: true,
+        issues: issuesList.map((i: any) => ({
+          id: i.id,
+          shortId: i.shortId,
+          title: i.title,
+          culprit: i.culprit,
+          count: i.count,
+          level: i.level,
+          permalink: i.permalink,
+          lastSeen: i.lastSeen,
+        })),
+        createdBugs,
       });
     }
 

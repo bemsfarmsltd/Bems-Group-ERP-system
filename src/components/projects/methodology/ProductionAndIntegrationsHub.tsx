@@ -143,7 +143,7 @@ export default function ProductionAndIntegrationsHub({
     ref: project.githubBranch || 'main',
   });
 
-  // Multi-System Ecosystem Connectors (GitLab/Bitbucket, Cloud Uptime, Figma, Slack/WhatsApp & Sentry)
+  // Multi-System Ecosystem Connectors (GitLab, Vercel, Figma, Slack & Sentry — Real 1-Click API Integrations)
   const findSavedConnector = (cat: string) =>
     connectors.find((c: any) => String(c.category || '').toUpperCase() === cat);
 
@@ -151,35 +151,77 @@ export default function ProductionAndIntegrationsHub({
   const savedCloud = findSavedConnector('CLOUD_UPTIME');
   const savedFigma = findSavedConnector('FIGMA_DESIGN');
   const savedChannel = findSavedConnector('SLACK_WHATSAPP');
+  const savedSentry = findSavedConnector('SENTRY_MONITOR');
 
-  const [gitAltForm, setGitAltForm] = useState({
-    provider: savedGitLab?.toolName || 'GitLab Enterprise',
-    repoUrl: savedGitLab?.loginUrl || '',
-    branch: savedGitLab?.username || 'main',
-    notes: savedGitLab?.notes || '',
-  });
+  // Universal 1-Click Auth Popup Modal State for Providers 2-5
+  const [providerAuthModal, setProviderAuthModal] = useState<
+    null | 'GITLAB' | 'VERCEL' | 'FIGMA' | 'SLACK' | 'SENTRY'
+  >(null);
+  const [providerTokenInput, setProviderTokenInput] = useState('');
+  const [providerHostInput, setProviderHostInput] = useState('https://gitlab.com');
+  const [providerConnecting, setProviderConnecting] = useState(false);
 
-  const [cloudForm, setCloudForm] = useState({
-    provider: savedCloud?.toolName || 'Vercel / Cloud Production',
-    productionUrl: savedCloud?.loginUrl || '',
-    deployWebhookUrl: savedCloud?.notes || '',
-  });
+  // Provider 2: GitLab Live State
+  const [glUsername, setGlUsername] = useState<string | null>(savedGitLab?.username || null);
+  const [glProjects, setGlProjects] = useState<any[]>([]);
+  const [selectedGlProjectId, setSelectedGlProjectId] = useState('');
+  const [glTelemetry, setGlTelemetry] = useState<any>(null);
+  const [glBranchForm, setGlBranchForm] = useState({ workItemId: '', branchName: '', baseBranch: 'main' });
+  const [glMrForm, setGlMrForm] = useState({ title: '', sourceBranch: '', targetBranch: 'main' });
+
+  // Provider 3: Vercel Cloud Live State
+  const [vercelUsername, setVercelUsername] = useState<string | null>(savedCloud?.username || null);
+  const [vercelProjects, setVercelProjects] = useState<any[]>([]);
+  const [selectedVercelProjectId, setSelectedVercelProjectId] = useState('');
+  const [vercelTelemetry, setVercelTelemetry] = useState<any>(null);
   const [pingResult, setPingResult] = useState<any>(null);
   const [pinging, setPinging] = useState(false);
 
-  const [figmaForm, setFigmaForm] = useState({
-    title: savedFigma?.toolName || `${project.title} — UI/UX & Architecture Spec`,
-    figmaUrl: savedFigma?.loginUrl || '',
-    notes: savedFigma?.notes || '',
-  });
+  // Provider 4: Figma Cloud Live State
+  const [figmaHandle, setFigmaHandle] = useState<string | null>(savedFigma?.username || null);
+  const [figmaUrlInput, setFigmaUrlInput] = useState(savedFigma?.loginUrl || '');
+  const [figmaFileData, setFigmaFileData] = useState<any>(null);
 
-  const [channelForm, setChannelForm] = useState({
-    channelName: savedChannel?.toolName || `#${String(project.projectCode || 'proj').toLowerCase()}-alerts`,
-    webhookUrl: savedChannel?.loginUrl || '',
-    meetingUrl: savedChannel?.username && savedChannel.username !== 'system-connector' ? savedChannel.username : 'https://meet.google.com/new',
-    testMessage: `Milestone & release check for ${project.projectCode} (${project.title})`,
-  });
-  const [incidentSimTitle, setIncidentSimTitle] = useState('TypeError: PaymentGateway timeout on /api/checkout');
+  // Provider 5: Slack Workspace & Sentry API Live State
+  const [slackTeam, setSlackTeam] = useState<string | null>(savedChannel?.toolName || null);
+  const [slackChannels, setSlackChannels] = useState<any[]>([]);
+  const [selectedSlackChannelId, setSelectedSlackChannelId] = useState('');
+  const [slackMessageInput, setSlackMessageInput] = useState(
+    `Milestone & deployment status update for ${project.projectCode} (${project.title})`
+  );
+  const [sentryProjects, setSentryProjects] = useState<any[]>([]);
+  const [selectedSentrySlug, setSelectedSentrySlug] = useState('');
+  const [sentryIssues, setSentryIssues] = useState<any[]>([]);
+
+  React.useEffect(() => {
+    void postProjectAction({ action: 'GITLAB_LIST_PROJECTS', projectId: project.id }).then((res) => {
+      if (res?.connected) {
+        setGlUsername(res.username);
+        setGlProjects(res.projects || []);
+      }
+    });
+    void postProjectAction({ action: 'VERCEL_LIST_PROJECTS', projectId: project.id }).then((res) => {
+      if (res?.connected) {
+        setVercelUsername(res.username);
+        setVercelProjects(res.projects || []);
+      }
+    });
+    void postProjectAction({ action: 'FIGMA_STATUS', projectId: project.id }).then((res) => {
+      if (res?.connected) setFigmaHandle(res.handle);
+    });
+    void postProjectAction({ action: 'SLACK_LIST_CHANNELS', projectId: project.id }).then((res) => {
+      if (res?.connected) {
+        setSlackTeam(`${res.team} (@${res.user})`);
+        setSlackChannels(res.channels || []);
+        if (res.channels?.[0]?.id) setSelectedSlackChannelId(res.channels[0].id);
+      }
+    });
+    void postProjectAction({ action: 'SENTRY_LIST_PROJECTS', projectId: project.id }).then((res) => {
+      if (res?.connected) {
+        setSentryProjects(res.projects || []);
+      }
+    });
+  }, [project.id]);
 
   // Encrypted Vault + Finance Subscription State
   const [vaultForm, setVaultForm] = useState({
@@ -662,32 +704,32 @@ export default function ProductionAndIntegrationsHub({
               {
                 id: 'GITHUB',
                 title: '1. GitHub Cloud',
-                subtitle: project.githubRepoUrl ? 'Repo Connected' : '1-Click Auth & 2-Way Sync',
+                subtitle: ghUsername ? `Connected (@${ghUsername})` : project.githubRepoUrl ? 'Repo Connected' : '1-Click Auth & 2-Way Sync',
                 connected: Boolean(project.githubRepoUrl || ghUsername),
               },
               {
                 id: 'GITLAB_BITBUCKET',
-                title: '2. GitLab & Bitbucket',
-                subtitle: savedGitLab?.loginUrl ? 'Enterprise Git Linked' : 'Self-Hosted / Cloud Git',
-                connected: Boolean(savedGitLab?.loginUrl),
+                title: '2. GitLab Cloud / Self',
+                subtitle: glUsername ? `Connected (@${glUsername})` : '1-Click Auth & MR Engine',
+                connected: Boolean(glUsername || savedGitLab),
               },
               {
                 id: 'CLOUD_UPTIME',
-                title: '3. Cloud & Live Server',
-                subtitle: savedCloud?.loginUrl ? 'Uptime & Deploy Hook' : 'Vercel / AWS / Hostinger',
-                connected: Boolean(savedCloud?.loginUrl),
+                title: '3. Vercel & Cloud Edge',
+                subtitle: vercelUsername ? `Connected (@${vercelUsername})` : '1-Click Auth & Redeploy',
+                connected: Boolean(vercelUsername || savedCloud),
               },
               {
                 id: 'FIGMA_DESIGN',
-                title: '4. Figma & UI Studio',
-                subtitle: savedFigma?.loginUrl ? 'Design Embed Active' : 'Live Prototype & Specs',
-                connected: Boolean(savedFigma?.loginUrl),
+                title: '4. Figma Design API',
+                subtitle: figmaHandle ? `Connected (@${figmaHandle})` : '1-Click Auth & Frame Sync',
+                connected: Boolean(figmaHandle || savedFigma),
               },
               {
                 id: 'SLACK_SENTRY',
-                title: '5. Slack, Meet & Sentry',
-                subtitle: savedChannel?.loginUrl ? 'Alerts & War-Room Active' : 'Notifications & Auto-Bugs',
-                connected: Boolean(savedChannel?.loginUrl),
+                title: '5. Slack & Sentry API',
+                subtitle: slackTeam || sentryProjects.length > 0 ? 'Live Channels & Bugs Active' : '1-Click Auth & Crash Sync',
+                connected: Boolean(slackTeam || sentryProjects.length > 0 || savedChannel || savedSentry),
               },
             ].map((sys) => {
               const active = integrationProvider === sys.id;
@@ -1206,322 +1248,719 @@ export default function ProductionAndIntegrationsHub({
           )}
 
           {/* =================================================================
-              PROVIDER 2: GITLAB & BITBUCKET ENTERPRISE SOURCE CONTROL
+              UNIVERSAL 1-CLICK AUTHORIZATION POPUP MODAL FOR GITLAB, VERCEL, FIGMA, SLACK & SENTRY
              ================================================================= */}
-          {integrationProvider === 'GITLAB_BITBUCKET' && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                <div>
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-orange-600">
-                    Alternative Git Providers · GitLab Self-Hosted / Cloud &amp; Atlassian Bitbucket
-                  </span>
-                  <h4 className="text-sm font-black text-slate-900">
-                    Connect GitLab or Bitbucket Repository &amp; Auto-Advance Tickets on Merge Request
-                  </h4>
-                </div>
-                {savedGitLab?.loginUrl && (
-                  <a
-                    href={savedGitLab.loginUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 font-bold text-emerald-800"
-                  >
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                    {savedGitLab.toolName} Linked <ExternalLink className="h-3 w-3" />
-                  </a>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-                <div className="md:col-span-3">
-                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Git Provider</label>
-                  <select
-                    value={gitAltForm.provider}
-                    onChange={(e) => setGitAltForm({ ...gitAltForm, provider: e.target.value })}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-bold"
-                  >
-                    <option value="GitLab Enterprise">GitLab (Cloud / Self-Hosted)</option>
-                    <option value="Bitbucket Cloud">Atlassian Bitbucket</option>
-                    <option value="Gitea / Self-Hosted Git">Gitea / Custom Git Server</option>
-                  </select>
-                </div>
-                <div className="md:col-span-5">
-                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Repository URL</label>
-                  <input
-                    value={gitAltForm.repoUrl}
-                    onChange={(e) => setGitAltForm({ ...gitAltForm, repoUrl: e.target.value })}
-                    placeholder="https://gitlab.com/bems-group/smartairs-core"
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-semibold"
-                  />
-                </div>
-                <div className="md:col-span-2">
-                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Default Branch</label>
-                  <input
-                    value={gitAltForm.branch}
-                    onChange={(e) => setGitAltForm({ ...gitAltForm, branch: e.target.value })}
-                    placeholder="main"
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono"
-                  />
-                </div>
-                <div className="md:col-span-2 flex items-end">
+          {providerAuthModal && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4">
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!providerTokenInput.trim()) return;
+                  setProviderConnecting(true);
+                  setErrMsg(null);
+                  try {
+                    const actionMap = {
+                      GITLAB: 'GITLAB_ONE_CLICK_CONNECT',
+                      VERCEL: 'VERCEL_ONE_CLICK_CONNECT',
+                      FIGMA: 'FIGMA_ONE_CLICK_CONNECT',
+                      SLACK: 'SLACK_ONE_CLICK_CONNECT',
+                      SENTRY: 'SENTRY_ONE_CLICK_CONNECT',
+                    } as const;
+                    const res = await postProjectAction({
+                      action: actionMap[providerAuthModal],
+                      projectId: project.id,
+                      token: providerTokenInput.trim(),
+                      gitlabHost: providerHostInput.trim() || 'https://gitlab.com',
+                    });
+                    if (res.error) {
+                      setErrMsg(res.error);
+                    } else {
+                      if (providerAuthModal === 'GITLAB') {
+                        setGlUsername(res.username);
+                        setGlProjects(res.projects || []);
+                        notify(`Connected to GitLab as @${res.username}! Loaded ${res.projects?.length || 0} repositories.`);
+                      } else if (providerAuthModal === 'VERCEL') {
+                        setVercelUsername(res.username);
+                        setVercelProjects(res.projects || []);
+                        notify(`Connected to Vercel Cloud as @${res.username}! Loaded ${res.projects?.length || 0} projects.`);
+                      } else if (providerAuthModal === 'FIGMA') {
+                        setFigmaHandle(res.handle);
+                        notify(`Connected to Figma as @${res.handle} (${res.email})!`);
+                      } else if (providerAuthModal === 'SLACK') {
+                        setSlackTeam(`${res.team} (@${res.user})`);
+                        setSlackChannels(res.channels || []);
+                        if (res.channels?.[0]?.id) setSelectedSlackChannelId(res.channels[0].id);
+                        notify(`Connected to Slack Workspace "${res.team}"! Loaded ${res.channels?.length || 0} channels.`);
+                      } else if (providerAuthModal === 'SENTRY') {
+                        setSentryProjects(res.projects || []);
+                        notify(`Connected to Sentry! Loaded ${res.projects?.length || 0} monitored projects.`);
+                      }
+                      setProviderTokenInput('');
+                      setProviderAuthModal(null);
+                      await onRefresh();
+                    }
+                  } finally {
+                    setProviderConnecting(false);
+                  }
+                }}
+                className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl space-y-4 text-xs"
+              >
+                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                  <h3 className="text-sm font-black text-slate-900">
+                    1-Click {providerAuthModal} Account Authorization
+                  </h3>
                   <button
                     type="button"
-                    disabled={busy}
-                    onClick={async () => {
-                      setBusy(true);
-                      try {
-                        await postProjectAction({
-                          action: 'SAVE_PROJECT_INTEGRATION_CONNECTOR',
-                          projectId: project.id,
-                          category: 'GITLAB_BITBUCKET',
-                          toolName: gitAltForm.provider,
-                          loginUrl: gitAltForm.repoUrl,
-                          username: gitAltForm.branch,
-                          notes: gitAltForm.notes,
-                        });
-                        await onRefresh();
-                        notify(`${gitAltForm.provider} repository bound to ${project.projectCode}!`);
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                    className="w-full rounded-xl bg-orange-600 py-2 font-bold text-white hover:bg-orange-700"
+                    onClick={() => setProviderAuthModal(null)}
+                    className="text-slate-400 hover:text-slate-700"
                   >
-                    Bind Repository
+                    ✕
                   </button>
                 </div>
-              </div>
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2 text-slate-600">
+                  <div className="font-bold text-slate-900">
+                    We just opened {providerAuthModal}&apos;s official authorization window in a popup:
+                  </div>
+                  <p>
+                    Generate or copy your {providerAuthModal} token from the popup window and paste it below. BEMS ERP will verify your account against the live {providerAuthModal} REST API, encrypt the token in the Admin Vault (`AES-256-GCM`), and automatically load your live {providerAuthModal} resources into the dropdown picker.
+                  </p>
+                </div>
+
+                {providerAuthModal === 'GITLAB' && (
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                      GitLab Instance URL (Cloud or Self-Hosted)
+                    </label>
+                    <input
+                      value={providerHostInput}
+                      onChange={(e) => setProviderHostInput(e.target.value)}
+                      placeholder="https://gitlab.com"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                    Paste Authorized {providerAuthModal} API Token
+                  </label>
+                  <input
+                    autoFocus
+                    required
+                    type="password"
+                    value={providerTokenInput}
+                    onChange={(e) => setProviderTokenInput(e.target.value)}
+                    placeholder={
+                      providerAuthModal === 'GITLAB'
+                        ? 'glpat-xxxxxxxxxxxxxxxxxxxx'
+                        : providerAuthModal === 'VERCEL'
+                        ? 'Vercel API Token...'
+                        : providerAuthModal === 'FIGMA'
+                        ? 'figd_xxxxxxxxxxxxxxxxxxxx'
+                        : providerAuthModal === 'SLACK'
+                        ? 'xoxb-xxxxxxxxxxxx-xxxxxxxxxxxx'
+                        : 'sntrys_xxxxxxxxxxxxxxxxxxxx'
+                    }
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-mono text-xs text-slate-900"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setProviderAuthModal(null)}
+                    className="rounded-xl border border-slate-200 px-4 py-2 font-bold text-slate-600"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={providerConnecting}
+                    className="rounded-xl bg-orange-600 px-4 py-2 font-bold text-white hover:bg-orange-700"
+                  >
+                    {providerConnecting ? `Verifying with ${providerAuthModal}...` : `Connect ${providerAuthModal} & Load Live Data →`}
+                  </button>
+                </div>
+              </form>
             </div>
           )}
 
           {/* =================================================================
-              PROVIDER 3: CLOUD, VERCEL, AWS & LIVE SERVER UPTIME MONITOR + 1-CLICK DEPLOY HOOK
+              PROVIDER 2: GITLAB 1-CLICK AUTH, REPO DROPDOWN & 2-WAY EXECUTION
              ================================================================= */}
-          {integrationProvider === 'CLOUD_UPTIME' && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                <div>
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-orange-600">
-                    Vercel · AWS · Hostinger · DigitalOcean · Production Server Uptime &amp; Deploy Hook
-                  </span>
-                  <h4 className="text-sm font-black text-slate-900">
-                    Live Production Health Ping (HTTP Status &amp; Latency) + 1-Click Cloud Deploy Trigger
-                  </h4>
-                </div>
-                {pingResult && (
-                  <span
-                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-extrabold ${
-                      pingResult.online
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                        : 'border-rose-200 bg-rose-50 text-rose-800'
-                    }`}
-                  >
-                    <Globe className="h-3.5 w-3.5" />
-                    {pingResult.online ? `ONLINE (${pingResult.statusCode})` : `DOWN (${pingResult.statusText})`} ·{' '}
-                    {pingResult.latencyMs}ms · {pingResult.server}
-                  </span>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-                <div className="md:col-span-3">
-                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Hosting Platform</label>
-                  <select
-                    value={cloudForm.provider}
-                    onChange={(e) => setCloudForm({ ...cloudForm, provider: e.target.value })}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-bold"
-                  >
-                    <option value="Vercel Cloud">Vercel Cloud</option>
-                    <option value="AWS / EC2 / ECS">AWS (EC2 / ECS / Amplify)</option>
-                    <option value="Hostinger VPS / Cloud">Hostinger VPS / Cloud</option>
-                    <option value="DigitalOcean / Render">DigitalOcean / Render / Railway</option>
-                    <option value="On-Premise / Custom Server">On-Premise / Custom Server</option>
-                  </select>
-                </div>
-                <div className="md:col-span-4">
-                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                    Live Production / Health URL
-                  </label>
-                  <input
-                    value={cloudForm.productionUrl}
-                    onChange={(e) => setCloudForm({ ...cloudForm, productionUrl: e.target.value })}
-                    placeholder="https://app.bemsgroup.com or https://.../api/health"
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-semibold"
-                  />
-                </div>
-                <div className="md:col-span-5">
-                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                    Deploy Webhook URL (Vercel / Render / Cloud Hook)
-                  </label>
-                  <input
-                    value={cloudForm.deployWebhookUrl}
-                    onChange={(e) => setCloudForm({ ...cloudForm, deployWebhookUrl: e.target.value })}
-                    placeholder="https://api.vercel.com/v1/integrations/deploy/prj_..."
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono"
-                  />
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={async () => {
-                    setBusy(true);
-                    try {
-                      await postProjectAction({
-                        action: 'SAVE_PROJECT_INTEGRATION_CONNECTOR',
-                        projectId: project.id,
-                        category: 'CLOUD_UPTIME',
-                        toolName: cloudForm.provider,
-                        loginUrl: cloudForm.productionUrl,
-                        notes: cloudForm.deployWebhookUrl,
-                      });
-                      await onRefresh();
-                      notify(`Saved ${cloudForm.provider} production URL & deploy webhook!`);
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                  className="rounded-xl bg-slate-900 px-4 py-2 font-bold text-white hover:bg-slate-800"
-                >
-                  Save Cloud Endpoints
-                </button>
-                <button
-                  type="button"
-                  disabled={pinging || !cloudForm.productionUrl.trim()}
-                  onClick={async () => {
-                    setPinging(true);
-                    try {
-                      const res = await postProjectAction({
-                        action: 'PING_LIVE_ENVIRONMENT',
-                        targetUrl: cloudForm.productionUrl.trim(),
-                      });
-                      if (res.error) setErrMsg(res.error);
-                      else {
-                        setPingResult(res);
-                        notify(
-                          `Health check: ${res.online ? 'ONLINE' : 'UNREACHABLE'} (HTTP ${res.statusCode} in ${res.latencyMs}ms)`
+          {integrationProvider === 'GITLAB_BITBUCKET' && (
+            <div className="space-y-4 text-xs">
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-orange-600">
+                      1-Click Automated GitLab Integration &amp; 2-Way Execution Engine
+                    </span>
+                    <h4 className="text-sm font-black text-slate-900">
+                      Authenticate GitLab in 1 Click, Pick a Repository from Dropdown &amp; Auto-Install Webhook
+                    </h4>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {glUsername && (
+                      <span className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 font-extrabold text-emerald-800">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                        GitLab Connected (@{glUsername})
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        window.open(
+                          `${providerHostInput.replace(/\/+$/, '')}/-/user_settings/personal_access_tokens?name=BEMS+ERP+1-Click+Integration&scopes=api,read_user,read_repository,write_repository`,
+                          'bems_gitlab_auth',
+                          'width=780,height=780'
                         );
-                      }
-                    } finally {
-                      setPinging(false);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 font-bold text-slate-800 hover:border-orange-300"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${pinging ? 'animate-spin' : ''}`} />
-                  {pinging ? 'Pinging Server...' : '⚡ Ping Live Server Now'}
-                </button>
-                {cloudForm.deployWebhookUrl.trim() && (
+                        setProviderAuthModal('GITLAB');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 font-extrabold text-white hover:bg-slate-800"
+                    >
+                      <FolderGit2 className="h-3.5 w-3.5 text-orange-400" />
+                      {glUsername ? 'Reconnect GitLab Account' : '🔗 1-Click Authenticate GitLab'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
+                  <div className="md:col-span-8">
+                    <select
+                      value={selectedGlProjectId}
+                      onChange={async (e) => {
+                        const pid = e.target.value;
+                        if (!pid) return;
+                        setSelectedGlProjectId(pid);
+                        setBusy(true);
+                        try {
+                          const res = await postProjectAction({
+                            action: 'GITLAB_BIND_AND_SYNC',
+                            projectId: project.id,
+                            gitlabProjectId: pid,
+                            gitlabHost: providerHostInput,
+                          });
+                          if (res.error) setErrMsg(res.error);
+                          else {
+                            setGlTelemetry(res);
+                            await onRefresh();
+                            notify(`Bound GitLab repository ${res.repo?.fullName} & pulled live commits/MRs!`);
+                          }
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-bold text-slate-900"
+                    >
+                      <option value="">
+                        {glProjects.length > 0
+                          ? `Select from ${glProjects.length} Detected GitLab Repositories...`
+                          : 'Authenticate GitLab above to load your repositories...'}
+                      </option>
+                      {glProjects.map((p: any) => (
+                        <option key={p.id} value={p.id}>
+                          {p.pathWithNamespace} ({p.defaultBranch})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                   <button
                     type="button"
-                    disabled={busy}
+                    disabled={busy || !selectedGlProjectId}
                     onClick={async () => {
                       setBusy(true);
                       try {
                         const res = await postProjectAction({
-                          action: 'TRIGGER_DEPLOY_WEBHOOK',
-                          deployHookUrl: cloudForm.deployWebhookUrl.trim(),
-                          environment: 'PRODUCTION',
+                          action: 'GITLAB_BIND_AND_SYNC',
+                          projectId: project.id,
+                          gitlabProjectId: selectedGlProjectId,
+                          gitlabHost: providerHostInput,
                         });
-                        if (res.error) setErrMsg(res.error);
-                        else notify(res.note || 'Cloud deployment triggered!');
+                        if (!res.error) setGlTelemetry(res);
                       } finally {
                         setBusy(false);
                       }
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-orange-600 px-4 py-2 font-bold text-white hover:bg-orange-700"
+                    className="md:col-span-4 inline-flex items-center justify-center gap-1.5 rounded-xl bg-orange-600 px-3 py-2 font-bold text-white hover:bg-orange-700"
                   >
-                    <Rocket className="h-3.5 w-3.5" /> Trigger Cloud Deploy Hook →
+                    <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} /> Pull Live GitLab Commits &amp; Merge Requests
                   </button>
-                )}
+                </div>
               </div>
+
+              {/* 2-Way GitLab Execution Cards */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!selectedGlProjectId || !glBranchForm.branchName.trim()) return;
+                    setBusy(true);
+                    try {
+                      const res = await postProjectAction({
+                        action: 'GITLAB_CREATE_BRANCH',
+                        projectId: project.id,
+                        gitlabProjectId: selectedGlProjectId,
+                        gitlabHost: providerHostInput,
+                        ...glBranchForm,
+                      });
+                      if (res.error) setErrMsg(res.error);
+                      else {
+                        notify(`Created branch "${res.branchName}" directly on GitLab!`);
+                        await onRefresh();
+                      }
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-2.5"
+                >
+                  <div className="flex items-center gap-2">
+                    <GitBranch className="h-4 w-4 text-orange-600" />
+                    <h5 className="font-black text-slate-900">1. Create Feature Branch on GitLab</h5>
+                  </div>
+                  <select
+                    value={glBranchForm.workItemId}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      const item = workItems.find((w) => w.id === id);
+                      const slug = item
+                        ? `feature/${item.itemKey}-${String(item.title || '')
+                            .toLowerCase()
+                            .replace(/[^a-z0-9]+/g, '-')
+                            .slice(0, 24)}`
+                        : '';
+                      setGlBranchForm({ ...glBranchForm, workItemId: id, branchName: slug || glBranchForm.branchName });
+                    }}
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-semibold"
+                  >
+                    <option value="">Select BEMS Task to branch from...</option>
+                    {workItems.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.itemKey} · {w.title}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="grid grid-cols-3 gap-2">
+                    <input
+                      required
+                      value={glBranchForm.branchName}
+                      onChange={(e) => setGlBranchForm({ ...glBranchForm, branchName: e.target.value })}
+                      placeholder="feature/BEMS-101"
+                      className="col-span-2 rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono"
+                    />
+                    <input
+                      value={glBranchForm.baseBranch}
+                      onChange={(e) => setGlBranchForm({ ...glBranchForm, baseBranch: e.target.value })}
+                      placeholder="main"
+                      className="rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono"
+                    />
+                  </div>
+                  <button type="submit" disabled={busy} className="w-full rounded-lg bg-slate-900 py-2 font-bold text-white">
+                    Create Branch on GitLab →
+                  </button>
+                </form>
+
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!selectedGlProjectId || !glMrForm.title.trim()) return;
+                    setBusy(true);
+                    try {
+                      const res = await postProjectAction({
+                        action: 'GITLAB_CREATE_MR',
+                        projectId: project.id,
+                        gitlabProjectId: selectedGlProjectId,
+                        gitlabHost: providerHostInput,
+                        ...glMrForm,
+                      });
+                      if (res.error) setErrMsg(res.error);
+                      else notify(`Opened Merge Request !${res.mr?.iid} on GitLab!`);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-2.5"
+                >
+                  <div className="flex items-center gap-2">
+                    <GitPullRequest className="h-4 w-4 text-indigo-600" />
+                    <h5 className="font-black text-slate-900">2. Open Merge Request on GitLab</h5>
+                  </div>
+                  <input
+                    required
+                    value={glMrForm.title}
+                    onChange={(e) => setGlMrForm({ ...glMrForm, title: e.target.value })}
+                    placeholder="MR Title (e.g. feat(BEMS-101): implement revenue gateway)"
+                    className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 font-semibold"
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      required
+                      value={glMrForm.sourceBranch}
+                      onChange={(e) => setGlMrForm({ ...glMrForm, sourceBranch: e.target.value })}
+                      placeholder="Source branch (feature/...)"
+                      className="rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono"
+                    />
+                    <input
+                      required
+                      value={glMrForm.targetBranch}
+                      onChange={(e) => setGlMrForm({ ...glMrForm, targetBranch: e.target.value })}
+                      placeholder="Target branch (main)"
+                      className="rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono"
+                    />
+                  </div>
+                  <button type="submit" disabled={busy} className="w-full rounded-lg bg-indigo-600 py-2 font-bold text-white">
+                    Open Merge Request on GitLab →
+                  </button>
+                </form>
+              </div>
+
+              {glTelemetry && (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-2">
+                    <h5 className="font-black text-slate-900">Recent GitLab Commits ({glTelemetry.commits?.length || 0})</h5>
+                    <div className="divide-y divide-slate-100 max-h-60 overflow-y-auto">
+                      {(glTelemetry.commits || []).map((c: any) => (
+                        <div key={c.sha} className="py-2 flex items-center justify-between gap-2">
+                          <span className="truncate font-semibold text-slate-800">
+                            <span className="font-mono text-orange-600 mr-1.5">{c.sha}</span>
+                            {c.message}
+                          </span>
+                          <span className="text-[10px] text-slate-400 shrink-0">{c.author}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-2">
+                    <h5 className="font-black text-slate-900">GitLab Merge Requests ({glTelemetry.mergeRequests?.length || 0})</h5>
+                    <div className="divide-y divide-slate-100 max-h-60 overflow-y-auto">
+                      {(glTelemetry.mergeRequests || []).map((mr: any) => (
+                        <div key={mr.iid} className="py-2 flex items-center justify-between gap-2">
+                          <a href={mr.url} target="_blank" rel="noreferrer" className="font-bold text-slate-900 hover:text-orange-600 truncate">
+                            !{mr.iid} · {mr.title}
+                          </a>
+                          <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-bold">{mr.state}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
           {/* =================================================================
-              PROVIDER 4: FIGMA & UI/UX CREATIVE DESIGN STUDIO EMBED
+              PROVIDER 3: VERCEL CLOUD 1-CLICK AUTH, PROJECT PICKER, DEPLOYMENTS & REDEPLOY
              ================================================================= */}
-          {integrationProvider === 'FIGMA_DESIGN' && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                <div>
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-orange-600">
-                    Figma · FigJam · Studio Arella UI/UX &amp; Creative Prototype Bridge
-                  </span>
-                  <h4 className="text-sm font-black text-slate-900">
-                    Bind Live Figma File or Interactive UI Prototype Directly Inside the Project
-                  </h4>
+          {integrationProvider === 'CLOUD_UPTIME' && (
+            <div className="space-y-4 text-xs">
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-orange-600">
+                      1-Click Automated Vercel Cloud Integration &amp; Production Deployment Engine
+                    </span>
+                    <h4 className="text-sm font-black text-slate-900">
+                      Authenticate Vercel in 1 Click, Pick a Cloud Project from Dropdown &amp; Trigger Live Redeploys
+                    </h4>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {vercelUsername && (
+                      <span className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 font-extrabold text-emerald-800">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                        Vercel Connected (@{vercelUsername})
+                      </span>
+                    )}
+                    {pingResult && (
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-extrabold ${
+                          pingResult.online
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                            : 'border-rose-200 bg-rose-50 text-rose-800'
+                        }`}
+                      >
+                        <Globe className="h-3.5 w-3.5" />
+                        {pingResult.online ? `ONLINE (${pingResult.statusCode})` : 'OFFLINE'} · {pingResult.latencyMs}ms
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        window.open('https://vercel.com/account/tokens', 'bems_vercel_auth', 'width=780,height=780');
+                        setProviderAuthModal('VERCEL');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 font-extrabold text-white hover:bg-slate-800"
+                    >
+                      <Globe className="h-3.5 w-3.5 text-orange-400" />
+                      {vercelUsername ? 'Reconnect Vercel Account' : '🔗 1-Click Authenticate Vercel'}
+                    </button>
+                  </div>
                 </div>
-                {figmaForm.figmaUrl && (
-                  <a
-                    href={figmaForm.figmaUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 font-bold text-slate-800 hover:border-orange-300"
-                  >
-                    Open in Figma <ExternalLink className="h-3.5 w-3.5 text-orange-600" />
-                  </a>
-                )}
-              </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-                <div className="md:col-span-4">
-                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Design Board Title</label>
-                  <input
-                    value={figmaForm.title}
-                    onChange={(e) => setFigmaForm({ ...figmaForm, title: e.target.value })}
-                    placeholder="SmartAIRS Mobile & Admin UI System"
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-semibold"
-                  />
-                </div>
-                <div className="md:col-span-6">
-                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                    Figma File / Prototype Share URL
-                  </label>
-                  <input
-                    value={figmaForm.figmaUrl}
-                    onChange={(e) => setFigmaForm({ ...figmaForm, figmaUrl: e.target.value })}
-                    placeholder="https://www.figma.com/file/... or https://www.figma.com/design/..."
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono"
-                  />
-                </div>
-                <div className="md:col-span-2 flex items-end">
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
+                  <div className="md:col-span-6">
+                    <select
+                      value={selectedVercelProjectId}
+                      onChange={async (e) => {
+                        const pid = e.target.value;
+                        if (!pid) return;
+                        setSelectedVercelProjectId(pid);
+                        setBusy(true);
+                        try {
+                          const res = await postProjectAction({
+                            action: 'VERCEL_BIND_AND_SYNC',
+                            projectId: project.id,
+                            vercelProjectId: pid,
+                          });
+                          if (res.error) setErrMsg(res.error);
+                          else {
+                            setVercelTelemetry(res);
+                            await onRefresh();
+                            notify(`Synced Vercel project "${res.project?.name}" & loaded live deployments!`);
+                            if (res.project?.productionUrl) {
+                              const ping = await postProjectAction({
+                                action: 'PING_LIVE_ENVIRONMENT',
+                                targetUrl: res.project.productionUrl,
+                              });
+                              if (!ping.error) setPingResult(ping);
+                            }
+                          }
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-bold text-slate-900"
+                    >
+                      <option value="">
+                        {vercelProjects.length > 0
+                          ? `Select from ${vercelProjects.length} Detected Vercel Cloud Projects...`
+                          : 'Authenticate Vercel above to load your cloud projects...'}
+                      </option>
+                      {vercelProjects.map((p: any) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} ({p.productionUrl})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                   <button
                     type="button"
-                    disabled={busy}
+                    disabled={pinging || !vercelTelemetry?.project?.productionUrl}
+                    onClick={async () => {
+                      if (!vercelTelemetry?.project?.productionUrl) return;
+                      setPinging(true);
+                      try {
+                        const res = await postProjectAction({
+                          action: 'PING_LIVE_ENVIRONMENT',
+                          targetUrl: vercelTelemetry.project.productionUrl,
+                        });
+                        setPingResult(res);
+                        notify(`Live Edge Ping: HTTP ${res.statusCode} in ${res.latencyMs}ms`);
+                      } finally {
+                        setPinging(false);
+                      }
+                    }}
+                    className="md:col-span-3 inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 font-bold text-slate-800 hover:border-orange-300"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${pinging ? 'animate-spin' : ''}`} /> Ping Live Production Edge
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || !vercelTelemetry?.project?.name}
                     onClick={async () => {
                       setBusy(true);
                       try {
-                        await postProjectAction({
-                          action: 'SAVE_PROJECT_INTEGRATION_CONNECTOR',
+                        const res = await postProjectAction({
+                          action: 'VERCEL_TRIGGER_REDEPLOY',
                           projectId: project.id,
-                          category: 'FIGMA_DESIGN',
-                          toolName: figmaForm.title,
-                          loginUrl: figmaForm.figmaUrl,
-                          notes: figmaForm.notes,
+                          vercelProjectName: vercelTelemetry?.project?.name,
+                          deploymentId: vercelTelemetry?.deployments?.[0]?.uid,
                         });
-                        await onRefresh();
-                        notify('Figma design canvas bound to project!');
+                        if (res.error) setErrMsg(res.error);
+                        else notify(res.note || 'Triggered Vercel production deployment!');
                       } finally {
                         setBusy(false);
                       }
                     }}
-                    className="w-full rounded-xl bg-orange-600 py-2 font-bold text-white hover:bg-orange-700"
+                    className="md:col-span-3 inline-flex items-center justify-center gap-1.5 rounded-xl bg-orange-600 px-3 py-2 font-bold text-white hover:bg-orange-700"
                   >
-                    Save Figma Link
+                    <Rocket className="h-3.5 w-3.5" /> 1-Click Redeploy Production →
                   </button>
                 </div>
               </div>
 
-              {figmaForm.figmaUrl && figmaForm.figmaUrl.includes('figma.com') && (
+              {vercelTelemetry?.deployments && (
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h5 className="font-black text-slate-900">
+                      Live Vercel Deployments for {vercelTelemetry.project?.name} ({vercelTelemetry.deployments.length})
+                    </h5>
+                    <a
+                      href={vercelTelemetry.project?.productionUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 font-bold text-orange-600 hover:underline"
+                    >
+                      {vercelTelemetry.project?.productionUrl} <ExternalLink className="h-3 w-3" />
+                    </a>
+                  </div>
+                  <div className="divide-y divide-slate-100">
+                    {vercelTelemetry.deployments.map((d: any) => (
+                      <div key={d.uid} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`rounded px-2 py-0.5 text-[10px] font-extrabold ${
+                                d.state === 'READY'
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : d.state === 'ERROR'
+                                  ? 'bg-rose-50 text-rose-700'
+                                  : 'bg-amber-50 text-amber-700'
+                              }`}
+                            >
+                              {d.state} · {String(d.target || 'preview').toUpperCase()}
+                            </span>
+                            <span className="font-bold text-slate-900">{d.commitMessage}</span>
+                          </div>
+                          <div className="text-[10px] text-slate-500 mt-0.5 font-mono">
+                            {d.commitSha} · {d.url}
+                          </div>
+                        </div>
+                        <a
+                          href={d.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:border-orange-300"
+                        >
+                          Inspect Build ↗
+                        </a>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* =================================================================
+              PROVIDER 4: FIGMA 1-CLICK AUTH, LIVE API FILE/PAGE INSPECTOR & CANVAS EMBED
+             ================================================================= */}
+          {integrationProvider === 'FIGMA_DESIGN' && (
+            <div className="space-y-4 text-xs">
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-orange-600">
+                      1-Click Automated Figma REST API Integration &amp; Live Frame Inspector
+                    </span>
+                    <h4 className="text-sm font-black text-slate-900">
+                      Authenticate Figma Account in 1 Click &amp; Sync Live Pages, Frames, Version &amp; Canvas via Figma API
+                    </h4>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {figmaHandle && (
+                      <span className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 font-extrabold text-emerald-800">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                        Figma Connected (@{figmaHandle})
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        window.open('https://www.figma.com/settings', 'bems_figma_auth', 'width=780,height=780');
+                        setProviderAuthModal('FIGMA');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 font-extrabold text-white hover:bg-slate-800"
+                    >
+                      {figmaHandle ? 'Reconnect Figma Account' : '🔗 1-Click Authenticate Figma'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
+                  <input
+                    value={figmaUrlInput}
+                    onChange={(e) => setFigmaUrlInput(e.target.value)}
+                    placeholder="Paste Figma File URL or File Key (https://www.figma.com/design/...)"
+                    className="md:col-span-9 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-slate-900"
+                  />
+                  <button
+                    type="button"
+                    disabled={busy || !figmaUrlInput.trim()}
+                    onClick={async () => {
+                      setBusy(true);
+                      setErrMsg(null);
+                      try {
+                        const res = await postProjectAction({
+                          action: 'FIGMA_INSPECT_FILE',
+                          projectId: project.id,
+                          figmaUrl: figmaUrlInput.trim(),
+                        });
+                        if (res.error) setErrMsg(res.error);
+                        else {
+                          setFigmaFileData(res.file);
+                          await onRefresh();
+                          notify(
+                            `Synced Figma file "${res.file.name}" (${res.file.pages?.length || 0} pages · v${res.file.version})!`
+                          );
+                        }
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className="md:col-span-3 inline-flex items-center justify-center gap-1.5 rounded-xl bg-orange-600 px-3 py-2 font-bold text-white hover:bg-orange-700"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} /> Pull Live Figma API Specs
+                  </button>
+                </div>
+              </div>
+
+              {figmaFileData && (
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h5 className="font-black text-slate-900">{figmaFileData.name}</h5>
+                      <div className="text-[11px] text-slate-500">
+                        Last modified: {fmtDate(figmaFileData.lastModified)} · Version: {figmaFileData.version}
+                      </div>
+                    </div>
+                    <a
+                      href={figmaFileData.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 font-bold text-orange-600 hover:underline"
+                    >
+                      Open in Figma <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
+                    {(figmaFileData.pages || []).map((pg: any) => (
+                      <div key={pg.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="font-black text-slate-900">{pg.name}</span>
+                          <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-bold text-orange-800">
+                            {pg.framesCount} frames
+                          </span>
+                        </div>
+                        {pg.frameNames?.length > 0 && (
+                          <div className="text-[10px] text-slate-500 truncate">
+                            {pg.frameNames.join(' · ')}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {figmaUrlInput && figmaUrlInput.includes('figma.com') && (
                 <div className="rounded-2xl border border-slate-200 overflow-hidden bg-slate-50 h-[420px]">
                   <iframe
                     title="Figma Live Embed"
                     className="w-full h-full border-0"
                     allowFullScreen
-                    src={`https://www.figma.com/embed?embed_host=share&url=${encodeURIComponent(figmaForm.figmaUrl)}`}
+                    src={`https://www.figma.com/embed?embed_host=share&url=${encodeURIComponent(figmaUrlInput)}`}
                   />
                 </div>
               )}
@@ -1529,156 +1968,227 @@ export default function ProductionAndIntegrationsHub({
           )}
 
           {/* =================================================================
-              PROVIDER 5: SLACK / WHATSAPP ALERT BRIDGE, WAR-ROOM MEET LINK & SENTRY ERROR-TO-BUG
+              PROVIDER 5: SLACK WORKSPACE API & SENTRY CRASH API (1-CLICK AUTH & LIVE EXECUTION)
              ================================================================= */}
           {integrationProvider === 'SLACK_SENTRY' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 text-xs">
-              <div className="lg:col-span-7 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-3">
-                <div>
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-orange-600">
-                    Slack · WhatsApp Business · Microsoft Teams · Google Meet / Zoom War-Room
-                  </span>
-                  <h4 className="text-sm font-black text-slate-900">
-                    Project Channel Alert Webhook &amp; 1-Click Standup / War-Room Bridge
-                  </h4>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {/* Left: Real 1-Click Slack Workspace OAuth & Channel Picker */}
+              <div className="lg:col-span-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
                   <div>
-                    <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                      Channel Name / Group Label
-                    </label>
-                    <input
-                      value={channelForm.channelName}
-                      onChange={(e) => setChannelForm({ ...channelForm, channelName: e.target.value })}
-                      placeholder="#smartairs-engineering"
-                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-bold"
-                    />
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-orange-600">
+                      1-Click Slack Workspace REST API Integration
+                    </span>
+                    <h4 className="text-sm font-black text-slate-900">
+                      Authenticate Slack Workspace, Pick a Real Channel &amp; Post Live Updates
+                    </h4>
                   </div>
-                  <div>
-                    <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                      Standup / War-Room Video Link (Google Meet / Zoom)
-                    </label>
-                    <input
-                      value={channelForm.meetingUrl}
-                      onChange={(e) => setChannelForm({ ...channelForm, meetingUrl: e.target.value })}
-                      placeholder="https://meet.google.com/..."
-                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2"
-                    />
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      window.open('https://api.slack.com/apps', 'bems_slack_auth', 'width=780,height=780');
+                      setProviderAuthModal('SLACK');
+                    }}
+                    className="rounded-xl bg-slate-900 px-3 py-1.5 font-extrabold text-white hover:bg-slate-800"
+                  >
+                    {slackTeam ? 'Reconnect Slack' : '🔗 1-Click Authenticate Slack'}
+                  </button>
                 </div>
+
+                {slackTeam && (
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 font-bold text-emerald-800 flex items-center gap-1.5">
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                    Connected to Slack Workspace: {slackTeam}
+                  </div>
+                )}
+
                 <div>
                   <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                    Inbound Slack / WhatsApp / Teams Webhook URL
+                    Select Detected Slack Channel ({slackChannels.length})
                   </label>
-                  <input
-                    value={channelForm.webhookUrl}
-                    onChange={(e) => setChannelForm({ ...channelForm, webhookUrl: e.target.value })}
-                    placeholder="https://hooks.slack.com/services/... or WhatsApp Gateway URL"
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono"
+                  <select
+                    value={selectedSlackChannelId}
+                    onChange={(e) => setSelectedSlackChannelId(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-bold text-slate-900"
+                  >
+                    <option value="">
+                      {slackChannels.length > 0
+                        ? `Select from ${slackChannels.length} Slack Channels...`
+                        : 'Authenticate Slack above to load your workspace channels...'}
+                    </option>
+                    {slackChannels.map((c: any) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} ({c.numMembers} members)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                    Live Slack Channel Message
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={slackMessageInput}
+                    onChange={(e) => setSlackMessageInput(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 font-medium"
                   />
                 </div>
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={async () => {
-                      setBusy(true);
-                      try {
-                        await postProjectAction({
-                          action: 'SAVE_PROJECT_INTEGRATION_CONNECTOR',
-                          projectId: project.id,
-                          category: 'SLACK_WHATSAPP',
-                          toolName: channelForm.channelName,
-                          loginUrl: channelForm.webhookUrl,
-                          username: channelForm.meetingUrl,
-                        });
-                        await onRefresh();
-                        notify(`Saved ${channelForm.channelName} webhook & war-room link!`);
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                    className="rounded-xl bg-slate-900 px-3.5 py-2 font-bold text-white hover:bg-slate-800"
-                  >
-                    Save Channel &amp; Meeting Room
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={async () => {
-                      setBusy(true);
-                      try {
-                        const res = await postProjectAction({
-                          action: 'SEND_CHANNEL_ALERT',
-                          projectId: project.id,
-                          webhookUrl: channelForm.webhookUrl,
-                          channelType: channelForm.channelName,
-                          message: channelForm.testMessage,
-                        });
-                        notify(res.note || 'Broadcast sent!');
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                    className="rounded-xl bg-orange-600 px-3.5 py-2 font-bold text-white hover:bg-orange-700"
-                  >
-                    📢 Send Test Alert to Channel
-                  </button>
-                  {channelForm.meetingUrl && (
-                    <a
-                      href={channelForm.meetingUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3.5 py-2 font-bold text-slate-800 hover:border-orange-300"
-                    >
-                      Join Standup / War-Room <ExternalLink className="h-3 w-3 text-orange-600" />
-                    </a>
-                  )}
-                </div>
-              </div>
 
-              {/* Right Card: Sentry / Production Crash-to-Bug Intake */}
-              <div className="lg:col-span-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-3">
-                <div>
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-rose-600">
-                    Sentry · Datadog · Production Exception Intake
-                  </span>
-                  <h4 className="text-sm font-black text-slate-900">
-                    Auto-Create `CRITICAL` Board Bugs from Production Crashes
-                  </h4>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Any unhandled exception posted to this project&apos;s incident webhook automatically creates an `URGENT / CRITICAL` Bug ticket on the board.
-                  </p>
-                </div>
-                <input
-                  value={incidentSimTitle}
-                  onChange={(e) => setIncidentSimTitle(e.target.value)}
-                  placeholder="Exception title..."
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-[11px]"
-                />
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || !selectedSlackChannelId || !slackMessageInput.trim()}
                   onClick={async () => {
                     setBusy(true);
                     try {
                       const res = await postProjectAction({
-                        action: 'SENTRY_INCIDENT_WEBHOOK',
+                        action: 'SLACK_POST_LIVE_MESSAGE',
                         projectId: project.id,
-                        projectCode: project.projectCode,
-                        title: incidentSimTitle,
-                        culprit: 'production-api-worker',
+                        channelId: selectedSlackChannelId,
+                        message: slackMessageInput.trim(),
                       });
-                      await onRefresh();
-                      notify(res.note || 'Created CRITICAL production bug on project board!');
+                      if (res.error) setErrMsg(res.error);
+                      else notify(res.note || 'Posted live message to Slack channel!');
                     } finally {
                       setBusy(false);
                     }
                   }}
-                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-rose-600 py-2.5 font-bold text-white hover:bg-rose-700"
+                  className="w-full rounded-xl bg-orange-600 py-2.5 font-bold text-white hover:bg-orange-700"
                 >
-                  <Bug className="h-3.5 w-3.5" /> Simulate Production Crash → Auto-Create Critical Bug
+                  📢 Post Live Update to Selected Slack Channel →
                 </button>
+              </div>
+
+              {/* Right: Real 1-Click Sentry API Integration & Crash-to-Bug Sync */}
+              <div className="lg:col-span-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                  <div>
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-rose-600">
+                      1-Click Sentry Production Error REST API Integration
+                    </span>
+                    <h4 className="text-sm font-black text-slate-900">
+                      Authenticate Sentry, Pick a Monitored Project &amp; Sync Unresolved Crashes into Board Bugs
+                    </h4>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      window.open(
+                        'https://sentry.io/settings/account/api/auth-tokens/',
+                        'bems_sentry_auth',
+                        'width=780,height=780'
+                      );
+                      setProviderAuthModal('SENTRY');
+                    }}
+                    className="rounded-xl bg-slate-900 px-3 py-1.5 font-extrabold text-white hover:bg-slate-800"
+                  >
+                    {sentryProjects.length > 0 || savedSentry ? 'Reconnect Sentry' : '🔗 1-Click Authenticate Sentry'}
+                  </button>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                    Select Detected Sentry Project ({sentryProjects.length})
+                  </label>
+                  <select
+                    value={selectedSentrySlug}
+                    onChange={(e) => setSelectedSentrySlug(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-bold text-slate-900"
+                  >
+                    <option value="">
+                      {sentryProjects.length > 0
+                        ? `Select from ${sentryProjects.length} Sentry Projects...`
+                        : 'Authenticate Sentry above to load your monitored projects...'}
+                    </option>
+                    {sentryProjects.map((p: any) => (
+                      <option key={p.id} value={`${p.orgSlug}::${p.slug}`}>
+                        {p.orgSlug} / {p.name} ({p.platform})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={busy || !selectedSentrySlug}
+                    onClick={async () => {
+                      const [orgSlug, projectSlug] = selectedSentrySlug.split('::');
+                      setBusy(true);
+                      try {
+                        const res = await postProjectAction({
+                          action: 'SENTRY_SYNC_ISSUES_TO_BUGS',
+                          projectId: project.id,
+                          orgSlug,
+                          projectSlug,
+                          importAsBugs: false,
+                        });
+                        if (res.error) setErrMsg(res.error);
+                        else {
+                          setSentryIssues(res.issues || []);
+                          notify(`Pulled ${res.issues?.length || 0} unresolved production issues from Sentry!`);
+                        }
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className="rounded-xl border border-slate-200 bg-white py-2 font-bold text-slate-800 hover:border-orange-300"
+                  >
+                    Pull Live Sentry Issues
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || !selectedSentrySlug}
+                    onClick={async () => {
+                      const [orgSlug, projectSlug] = selectedSentrySlug.split('::');
+                      setBusy(true);
+                      try {
+                        const res = await postProjectAction({
+                          action: 'SENTRY_SYNC_ISSUES_TO_BUGS',
+                          projectId: project.id,
+                          orgSlug,
+                          projectSlug,
+                          importAsBugs: true,
+                        });
+                        if (res.error) setErrMsg(res.error);
+                        else {
+                          setSentryIssues(res.issues || []);
+                          await onRefresh();
+                          notify(
+                            `Imported ${res.createdBugs?.length || 0} Sentry crashes as CRITICAL Bugs on the board!`
+                          );
+                        }
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className="rounded-xl bg-rose-600 py-2 font-bold text-white hover:bg-rose-700"
+                  >
+                    ⚡ Auto-Import Crashes as Board Bugs
+                  </button>
+                </div>
+
+                {sentryIssues.length > 0 && (
+                  <div className="divide-y divide-slate-100 max-h-48 overflow-y-auto pt-1">
+                    {sentryIssues.map((iss: any) => (
+                      <div key={iss.id} className="py-2 flex items-center justify-between gap-2">
+                        <a
+                          href={iss.permalink}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="font-bold text-slate-900 hover:text-rose-600 truncate"
+                        >
+                          <span className="font-mono text-rose-600 mr-1.5">{iss.shortId}</span>
+                          {iss.title}
+                        </a>
+                        <span className="rounded bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700 shrink-0">
+                          {iss.count} events
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           )}

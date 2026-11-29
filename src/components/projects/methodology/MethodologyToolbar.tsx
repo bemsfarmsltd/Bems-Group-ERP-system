@@ -200,17 +200,59 @@ export default function MethodologyToolbar({
   };
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-3">
-      {/* Row 1: Search, Avatar Strip, Swimlanes, Custom Columns, Automation, Saved Views */}
+    <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-2.5">
+      {/* Row 1: Primary View Switcher (Left) + Search & Assignee Quick Filter Strip (Right) */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
-          <div className="relative w-56">
+        {/* Universal Methodology Mode Switcher: Board | Cycles & Blueprints | Timeline | Calendar */}
+        {onChangeViewOverride ? (
+          <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50 p-1 text-[11px] font-bold">
+            <button
+              type="button"
+              onClick={() => onChangeViewOverride('METHODOLOGY')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${
+                viewOverride === 'METHODOLOGY' ? 'bg-slate-900 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" /> Board
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeViewOverride('CYCLES_BLUEPRINTS')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${
+                viewOverride === 'CYCLES_BLUEPRINTS' ? 'bg-slate-900 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <RefreshCw className="h-3.5 w-3.5" /> Cycles &amp; Blueprints
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeViewOverride('TIMELINE')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${
+                viewOverride === 'TIMELINE' ? 'bg-slate-900 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <GanttChart className="h-3.5 w-3.5" /> Timeline
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeViewOverride('CALENDAR')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${
+                viewOverride === 'CALENDAR' ? 'bg-slate-900 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <CalendarIcon className="h-3.5 w-3.5" /> Calendar
+            </button>
+          </div>
+        ) : <div />}
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative w-52 sm:w-60">
             <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
               value={filters.search}
               onChange={(e) => onChangeFilters({ ...filters, search: e.target.value })}
               placeholder="Search key, title, assignee..."
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-2.5 py-1.5 text-xs focus:bg-white focus:border-orange-300 outline-none"
+              className="w-full h-8 rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-2.5 text-xs focus:bg-white focus:border-orange-300 outline-none"
             />
           </div>
 
@@ -219,7 +261,7 @@ export default function MethodologyToolbar({
             <button
               type="button"
               onClick={() => onChangeFilters({ ...filters, assigneeId: '' })}
-              className={`rounded-full px-2 py-1 text-[10px] font-bold ${
+              className={`rounded-full px-2.5 py-1 text-[10px] font-bold transition ${
                 !filters.assigneeId ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
               }`}
             >
@@ -230,7 +272,7 @@ export default function MethodologyToolbar({
               onClick={() =>
                 onChangeFilters({ ...filters, assigneeId: filters.assigneeId === 'UNASSIGNED' ? '' : 'UNASSIGNED' })
               }
-              className={`rounded-full px-2 py-1 text-[10px] font-bold ${
+              className={`rounded-full px-2.5 py-1 text-[10px] font-bold transition ${
                 filters.assigneeId === 'UNASSIGNED'
                   ? 'bg-orange-600 text-white'
                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -259,7 +301,7 @@ export default function MethodologyToolbar({
             <button
               type="button"
               onClick={() => onChangeFilters({ ...filters, blockedOnly: !filters.blockedOnly })}
-              className={`ml-1 rounded-full px-2 py-1 text-[10px] font-bold ${
+              className={`ml-1 rounded-full px-2.5 py-1 text-[10px] font-bold transition ${
                 filters.blockedOnly ? 'bg-red-600 text-white' : 'bg-red-50 text-red-700 border border-red-200 hover:bg-red-100'
               }`}
             >
@@ -267,51 +309,11 @@ export default function MethodologyToolbar({
             </button>
           </div>
         </div>
+      </div>
 
-        {/* Right Enterprise Controls */}
+      {/* Row 2: Board Display & Workflow Controls (Left) + Saved Views & Bookmark (Right) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
         <div className="flex flex-wrap items-center gap-1.5">
-          {/* Universal Methodology Mode Switcher: Board | Cycles & Blueprints | Timeline | Calendar */}
-          {onChangeViewOverride && (
-            <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
-              <button
-                type="button"
-                onClick={() => onChangeViewOverride('METHODOLOGY')}
-                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition ${
-                  viewOverride === 'METHODOLOGY' ? 'bg-slate-900 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <LayoutGrid className="h-3 w-3" /> Board
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeViewOverride('CYCLES_BLUEPRINTS')}
-                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition ${
-                  viewOverride === 'CYCLES_BLUEPRINTS' ? 'bg-slate-900 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <RefreshCw className="h-3 w-3" /> Cycles &amp; Blueprints
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeViewOverride('TIMELINE')}
-                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition ${
-                  viewOverride === 'TIMELINE' ? 'bg-slate-900 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <GanttChart className="h-3 w-3" /> Timeline
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeViewOverride('CALENDAR')}
-                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition ${
-                  viewOverride === 'CALENDAR' ? 'bg-slate-900 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <CalendarIcon className="h-3 w-3" /> Calendar
-              </button>
-            </div>
-          )}
-
           {/* Swimlane Selector (flat custom select) */}
           <div className="relative inline-flex items-center h-8 rounded-lg border border-slate-200 bg-white pl-2.5 pr-6 text-[11px] hover:bg-slate-50 transition">
             <Layers className="h-3.5 w-3.5 text-slate-400 mr-1.5 shrink-0" />
@@ -353,7 +355,7 @@ export default function MethodologyToolbar({
               <CheckSquare className="h-3.5 w-3.5 text-slate-400" /> Cards
             </button>
             {showCardMenu && (
-              <div className="absolute right-0 mt-1.5 w-56 rounded-xl border border-slate-200 bg-white p-3 shadow-xl z-40 space-y-2 text-xs">
+              <div className="absolute left-0 mt-1.5 w-56 rounded-xl border border-slate-200 bg-white p-3 shadow-xl z-40 space-y-2 text-xs">
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-slate-700">Density</span>
                   <div className="flex rounded-lg border border-slate-200 overflow-hidden text-[10px] font-bold">
@@ -416,36 +418,36 @@ export default function MethodologyToolbar({
           >
             <Zap className="h-3.5 w-3.5 text-amber-500" /> Rules ({projRules.filter((r) => r.isActive).length})
           </button>
+        </div>
 
-          {/* Saved Views (flat custom select) */}
-          <div className="inline-flex items-center gap-1">
-            <div className="relative inline-flex items-center h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 transition">
-              <select
-                value=""
-                onChange={(e) => {
-                  const v = savedViews.find((sv) => sv.id === e.target.value);
-                  if (v) applySavedView(v);
-                }}
-                className="appearance-none bg-transparent pl-2.5 pr-6 h-full text-[11px] font-semibold text-slate-700 outline-none cursor-pointer"
-              >
-                <option value="">Saved Views ({savedViews.length})</option>
-                {savedViews.map((sv) => (
-                  <option key={sv.id} value={sv.id}>
-                    ★ {sv.name}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none h-3 w-3 text-slate-400 absolute right-2" />
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowSaveViewModal(true)}
-              title="Save current filter & view"
-              className="inline-flex items-center justify-center h-8 w-8 rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-orange-50 hover:text-orange-600 hover:border-orange-200 transition"
+        {/* Saved Views (Flush Right on Row 2) */}
+        <div className="inline-flex items-center gap-1.5">
+          <div className="relative inline-flex items-center h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 transition">
+            <select
+              value=""
+              onChange={(e) => {
+                const v = savedViews.find((sv) => sv.id === e.target.value);
+                if (v) applySavedView(v);
+              }}
+              className="appearance-none bg-transparent pl-2.5 pr-6 h-full text-[11px] font-semibold text-slate-700 outline-none cursor-pointer"
             >
-              <Bookmark className="h-3.5 w-3.5" />
-            </button>
+              <option value="">Saved Views ({savedViews.length})</option>
+              {savedViews.map((sv) => (
+                <option key={sv.id} value={sv.id}>
+                  ★ {sv.name}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none h-3 w-3 text-slate-400 absolute right-2" />
           </div>
+          <button
+            type="button"
+            onClick={() => setShowSaveViewModal(true)}
+            title="Save current filter & view"
+            className="inline-flex items-center justify-center h-8 w-8 rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-orange-50 hover:text-orange-600 hover:border-orange-200 transition"
+          >
+            <Bookmark className="h-3.5 w-3.5" />
+          </button>
         </div>
       </div>
 
