@@ -481,7 +481,7 @@ export async function GET(req: Request) {
 
     const visibleProjectIds = new Set(visibleProjects.map((p) => p.id));
     const leadProjectIds = new Set(
-      visibleProjects.filter((p) => p.teamLeadId === actor.id || p.managerId === actor.id).map((p) => p.id)
+      visibleProjects.filter((p) => p.teamLeadId === actor.id).map((p) => p.id)
     );
     const visibleWorkItems = effectiveExecutive
       ? workItems

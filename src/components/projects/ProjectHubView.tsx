@@ -84,8 +84,7 @@ export default function ProjectHubView({
   actorId,
 }: ProjectHubViewProps) {
   const isProjectLead =
-    !staffMode ||
-    (Boolean(actorId) && (project?.teamLeadId === actorId || project?.managerId === actorId));
+    !staffMode || (Boolean(actorId) && project?.teamLeadId === actorId);
   const isRegularStaff = staffMode && !isProjectLead;
   const [tab, setTabState] = useState<string>(() => {
     if (typeof window !== 'undefined') {
