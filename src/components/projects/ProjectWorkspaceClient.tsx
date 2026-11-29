@@ -1678,98 +1678,13 @@ export default function ProjectWorkspaceClient() {
                   String(it.projectType || '').startsWith('FULL_PROJECT::')
                 );
                 return (
-                <div className="space-y-6">
-                  {/* Top Bar: Save Any Existing Project System as a Full Reusable Template */}
-                  <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <span className="inline-flex items-center gap-1 rounded-full bg-orange-50 border border-orange-200 px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-orange-700">
-                          ✦ Full Project System Blueprints
-                        </span>
-                        <h3 className="text-base font-black text-slate-900 mt-1">
-                          Save Any Project as a Complete Reusable System Template
-                        </h3>
-                        <p className="text-xs text-slate-500">
-                          Captures the project&apos;s Methodology, Custom Workflow Columns, Sub-Projects Tree, Milestones/Stage Gates, Sprints, 14-Section PRD/Docs, QA Test Suite &amp; Starter User Stories. Launch a new project from it in 1 click—only changing the new project&apos;s name &amp; dates.
-                        </p>
-                      </div>
-                    </div>
-
-                    <form
-                      onSubmit={async (e) => {
-                        e.preventDefault();
-                        const srcId = saveAsTemplateSourceId || projects[0]?.id;
-                        if (!srcId) return;
-                        const srcProj = projects.find((p) => p.id === srcId);
-                        const ok = await postAction(
-                          '/api/projects',
-                          {
-                            action: 'SAVE_PROJECT_AS_TEMPLATE',
-                            projectId: srcId,
-                            templateName:
-                              saveAsTemplateName.trim() ||
-                              `${srcProj?.title || 'Project'} (${srcProj?.methodology || 'SCRUM'} Full System Blueprint)`,
-                          },
-                          'Saved full project system template!'
-                        );
-                        if (ok) setSaveAsTemplateName('');
-                      }}
-                      className="grid grid-cols-1 gap-2.5 md:grid-cols-12 items-end rounded-xl border border-slate-200 bg-slate-50 p-3.5"
-                    >
-                      <div className="md:col-span-5">
-                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                          Select Existing Project to Save as Template
-                        </label>
-                        <select
-                          value={saveAsTemplateSourceId || projects[0]?.id || ''}
-                          onChange={(e) => setSaveAsTemplateSourceId(e.target.value)}
-                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-900"
-                        >
-                          {projects.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.projectCode} · {p.title} ({p.methodology})
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="md:col-span-4">
-                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                          Custom Template Name (Optional)
-                        </label>
-                        <input
-                          value={saveAsTemplateName}
-                          onChange={(e) => setSaveAsTemplateName(e.target.value)}
-                          placeholder="e.g. SmartAIRS State Rollout Master Blueprint"
-                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-900"
-                        />
-                      </div>
-                      <div className="md:col-span-3">
-                        <button
-                          type="submit"
-                          disabled={submitting || projects.length === 0}
-                          className="w-full rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-700 shadow-2xs"
-                        >
-                          ✦ Save Full Project Template
-                        </button>
-                      </div>
-                    </form>
-                  </div>
-
-                  {/* Section 1: Saved Full-Project System Templates */}
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <h4 className="text-sm font-black text-slate-900">
-                        Your Saved Full-Project System Templates ({savedProjectTemplates.length})
-                      </h4>
-                      <span className="text-xs text-slate-500">
-                        Clones full methodology, sub-projects, milestones, sprints, PRDs, QA tests &amp; starter stories
-                      </span>
-                    </div>
-
+                  <div className="space-y-4">
                     {savedProjectTemplates.length === 0 ? (
-                      <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-xs text-slate-500">
-                        No saved full-project templates yet. Select any project above and click{' '}
-                        <strong>✦ Save Full Project Template</strong> (or click <strong>Save as Template</strong> inside any Project Hub).
+                      <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-14 text-center space-y-2">
+                        <div className="text-sm font-black text-slate-800">No Saved Project Templates Yet</div>
+                        <p className="text-xs text-slate-500 max-w-md mx-auto">
+                          Open any project and click <strong>✦ Save as Template</strong> in the project header to save its full configuration (methodology, custom workflow columns, sub-projects, milestones, cycles, PRDs, QA tests &amp; starter stories) here.
+                        </p>
                       </div>
                     ) : (
                       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -1785,7 +1700,7 @@ export default function ProjectWorkspaceClient() {
                           return (
                             <div
                               key={st.id}
-                              className="rounded-2xl border-2 border-orange-200 bg-white p-5 shadow-2xs flex flex-col justify-between gap-4"
+                              className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs flex flex-col justify-between gap-4 hover:border-orange-300 transition"
                             >
                               <div className="space-y-2">
                                 <div className="flex items-center justify-between gap-2">
@@ -1848,7 +1763,7 @@ export default function ProjectWorkspaceClient() {
                                 }}
                                 className="w-full rounded-xl bg-slate-900 py-2 text-xs font-bold text-white hover:bg-slate-800 shadow-2xs"
                               >
-                                Launch Project from This System →
+                                Use Template →
                               </button>
                             </div>
                           );
@@ -1856,46 +1771,6 @@ export default function ProjectWorkspaceClient() {
                       </div>
                     )}
                   </div>
-
-                  {/* Section 2: Built-In Industry Starter Blueprints */}
-                  <div className="space-y-3">
-                    <h4 className="text-sm font-black text-slate-900">
-                      Built-In BEMS Industry Project Templates ({templates.length})
-                    </h4>
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                      {templates.map((tpl) => (
-                        <div
-                          key={tpl.key}
-                          className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs flex flex-col justify-between gap-3"
-                        >
-                          <div>
-                            <div className="text-xs font-bold uppercase text-slate-500">
-                              {tpl.projectType} · {tpl.methodology}
-                            </div>
-                            <h4 className="mt-1 text-base font-bold text-slate-900">{tpl.name}</h4>
-                            <p className="mt-1 text-xs text-slate-600">{tpl.description}</p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setProjectForm((p) => ({
-                                ...p,
-                                templateKey: tpl.key,
-                                projectType: tpl.projectType,
-                                methodology: tpl.methodology,
-                                description: tpl.description,
-                              }));
-                              setShowCreateProjectModal(true);
-                            }}
-                            className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100"
-                          >
-                            Use Template →
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
                 );
               })() : activeSection === 'releases' ? (
                 <ProjectReleasesView
