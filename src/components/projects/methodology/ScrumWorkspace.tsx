@@ -238,7 +238,11 @@ export default function ScrumWorkspace(props: DeepMethodologyProps) {
               </>
             ) : (
               <span className="text-xs font-semibold text-slate-600">
-                No active sprint — click <strong>+ New Sprint</strong> to timebox stories &amp; track velocity.
+                {props.canManage !== false ? (
+                  <>No active sprint — click <strong>+ New Sprint</strong> to timebox stories &amp; track velocity.</>
+                ) : (
+                  <>No active sprint yet.</>
+                )}
               </span>
             )}
           </div>

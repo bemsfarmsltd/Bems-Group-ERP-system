@@ -244,6 +244,7 @@ export default function ProjectMethodologyWorkspace(props: MethodologyWorkspaceP
           onClose={() => setInspectedItemId(null)}
           onPatchWorkItem={onPatchWorkItem}
           onRefresh={onRefresh}
+          canManage={props.canManage !== false}
         />
       )}
     </div>

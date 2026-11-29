@@ -778,6 +778,7 @@ export default function StaffProjectsPortalClient() {
           onClose={() => setSelectedWorkItemId(null)}
           onPatchWorkItem={handlePatchWorkItem}
           onRefresh={loadData}
+          canManage={selectedItemProject?.teamLeadId === actor.id}
         />
       )}
     </div>

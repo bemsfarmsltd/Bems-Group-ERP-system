@@ -27,6 +27,7 @@ interface JiraIssueSidePanelProps {
   onClose: () => void;
   onPatchWorkItem: (id: string, patch: Record<string, any>) => Promise<void>;
   onRefresh: () => Promise<void>;
+  canManage?: boolean;
 }
 
 export default function JiraIssueSidePanel({
@@ -41,6 +42,7 @@ export default function JiraIssueSidePanel({
   onClose,
   onPatchWorkItem,
   onRefresh,
+  canManage = true,
 }: JiraIssueSidePanelProps) {
   const [title, setTitle] = useState(item.title || '');
   const [description, setDescription] = useState(item.description || '');
@@ -80,6 +82,15 @@ export default function JiraIssueSidePanel({
   const saveTextFields = async () => {
     setBusy(true);
     try {
+      if (!canManage) {
+        await onPatchWorkItem(item.id, {
+          customFieldsJson: JSON.stringify({
+            ...customFields,
+            githubPrUrl: prUrl.trim(),
+          }),
+        });
+        return;
+      }
       await onPatchWorkItem(item.id, {
         title: title.trim() || item.title,
         description,
@@ -229,12 +240,16 @@ export default function JiraIssueSidePanel({
         </div>
 
         <div className="p-5 space-y-5 text-xs">
-          {/* Editable Title */}
-          <input
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            className="w-full text-lg font-black text-slate-900 border border-transparent hover:border-slate-200 focus:border-orange-300 rounded-lg px-2 py-1 outline-none"
-          />
+          {/* Title */}
+          {canManage ? (
+            <input
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              className="w-full text-lg font-black text-slate-900 border border-transparent hover:border-slate-200 focus:border-orange-300 rounded-lg px-2 py-1 outline-none"
+            />
+          ) : (
+            <h3 className="text-lg font-black text-slate-900 px-1">{item.title}</h3>
+          )}
 
           {/* Metadata Grid (Jira Right-Rail Fields) */}
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
@@ -254,9 +269,10 @@ export default function JiraIssueSidePanel({
             <div>
               <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Priority</label>
               <select
+                disabled={!canManage}
                 value={item.priority || 'MEDIUM'}
                 onChange={(e) => void onPatchWorkItem(item.id, { priority: e.target.value })}
-                className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 font-bold text-slate-800"
+                className="w-full rounded-lg border border-slate-200 bg-white disabled:bg-slate-100/70 disabled:text-slate-600 disabled:cursor-not-allowed px-2 py-1.5 font-bold text-slate-800"
               >
                 {['URGENT', 'HIGH', 'MEDIUM', 'LOW'].map((p) => (
                   <option key={p} value={p}>{p}</option>
@@ -266,9 +282,10 @@ export default function JiraIssueSidePanel({
             <div>
               <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Assignee</label>
               <select
+                disabled={!canManage}
                 value={item.assigneeId || ''}
                 onChange={(e) => void onPatchWorkItem(item.id, { assigneeId: e.target.value || null })}
-                className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 font-semibold text-slate-800"
+                className="w-full rounded-lg border border-slate-200 bg-white disabled:bg-slate-100/70 disabled:text-slate-600 disabled:cursor-not-allowed px-2 py-1.5 font-semibold text-slate-800"
               >
                 <option value="">Unassigned</option>
                 {staffOptions.map((s) => (
@@ -281,17 +298,19 @@ export default function JiraIssueSidePanel({
               <input
                 type="number"
                 min={0}
+                disabled={!canManage}
                 defaultValue={item.storyPoints ?? 0}
                 onBlur={(e) => void onPatchWorkItem(item.id, { storyPoints: Number(e.target.value || 0) })}
-                className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 font-bold text-slate-800"
+                className="w-full rounded-lg border border-slate-200 bg-white disabled:bg-slate-100/70 disabled:text-slate-600 disabled:cursor-not-allowed px-2 py-1.5 font-bold text-slate-800"
               />
             </div>
             <div>
               <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Sprint</label>
               <select
+                disabled={!canManage}
                 value={item.sprintId || ''}
                 onChange={(e) => void onPatchWorkItem(item.id, { sprintId: e.target.value || null })}
-                className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 font-semibold text-slate-800"
+                className="w-full rounded-lg border border-slate-200 bg-white disabled:bg-slate-100/70 disabled:text-slate-600 disabled:cursor-not-allowed px-2 py-1.5 font-semibold text-slate-800"
               >
                 <option value="">Backlog (No Sprint)</option>
                 {sprints.map((sp) => (
@@ -302,9 +321,10 @@ export default function JiraIssueSidePanel({
             <div>
               <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Phase / Milestone</label>
               <select
+                disabled={!canManage}
                 value={item.milestoneId || ''}
                 onChange={(e) => void onPatchWorkItem(item.id, { milestoneId: e.target.value || null })}
-                className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 font-semibold text-slate-800"
+                className="w-full rounded-lg border border-slate-200 bg-white disabled:bg-slate-100/70 disabled:text-slate-600 disabled:cursor-not-allowed px-2 py-1.5 font-semibold text-slate-800"
               >
                 <option value="">None</option>
                 {milestones.map((ms) => (
@@ -316,18 +336,20 @@ export default function JiraIssueSidePanel({
               <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Start Date</label>
               <input
                 type="date"
+                disabled={!canManage}
                 defaultValue={item.startDate || ''}
                 onChange={(e) => void onPatchWorkItem(item.id, { startDate: e.target.value || null })}
-                className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-slate-800"
+                className="w-full rounded-lg border border-slate-200 bg-white disabled:bg-slate-100/70 disabled:text-slate-600 disabled:cursor-not-allowed px-2 py-1.5 text-slate-800"
               />
             </div>
             <div>
               <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Due Date</label>
               <input
                 type="date"
+                disabled={!canManage}
                 defaultValue={item.dueDate || ''}
                 onChange={(e) => void onPatchWorkItem(item.id, { dueDate: e.target.value || null })}
-                className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-slate-800"
+                className="w-full rounded-lg border border-slate-200 bg-white disabled:bg-slate-100/70 disabled:text-slate-600 disabled:cursor-not-allowed px-2 py-1.5 text-slate-800"
               />
             </div>
             <div>
@@ -336,9 +358,10 @@ export default function JiraIssueSidePanel({
                 type="number"
                 min={0}
                 step="0.5"
+                disabled={!canManage}
                 defaultValue={item.estimatedHours ?? 0}
                 onBlur={(e) => void onPatchWorkItem(item.id, { estimatedHours: Number(e.target.value || 0) })}
-                className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 font-bold text-slate-800"
+                className="w-full rounded-lg border border-slate-200 bg-white disabled:bg-slate-100/70 disabled:text-slate-600 disabled:cursor-not-allowed px-2 py-1.5 font-bold text-slate-800"
               />
             </div>
           </div>
@@ -354,30 +377,33 @@ export default function JiraIssueSidePanel({
               </div>
               <textarea
                 rows={2}
+                readOnly={!canManage}
                 value={userStory}
                 onChange={(e) => setUserStory(e.target.value)}
                 placeholder="As a [user persona], I want to [capability/action], so that [business value/outcome]..."
-                className="w-full rounded-lg border border-indigo-200 bg-white px-3 py-2 text-xs font-medium text-slate-800"
+                className="w-full rounded-lg border border-indigo-200 bg-white read-only:bg-indigo-50/30 read-only:text-slate-700 px-3 py-2 text-xs font-medium text-slate-800"
               />
             </div>
             <div>
               <label className="block text-[11px] font-extrabold uppercase text-slate-600 mb-1">Technical Description</label>
               <textarea
                 rows={3}
+                readOnly={!canManage}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Add technical specs, context, or steps to reproduce..."
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                className="w-full rounded-xl border border-slate-200 read-only:bg-slate-50 read-only:text-slate-700 px-3 py-2 text-xs"
               />
             </div>
             <div>
               <label className="block text-[11px] font-extrabold uppercase text-slate-600 mb-1">Acceptance Criteria / Definition of Done</label>
               <textarea
                 rows={2}
+                readOnly={!canManage}
                 value={acceptanceCriteria}
                 onChange={(e) => setAcceptanceCriteria(e.target.value)}
                 placeholder="Given / When / Then sign-off criteria..."
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                className="w-full rounded-xl border border-slate-200 read-only:bg-slate-50 read-only:text-slate-700 px-3 py-2 text-xs"
               />
             </div>
             <div>
