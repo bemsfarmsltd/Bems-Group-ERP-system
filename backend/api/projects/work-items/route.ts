@@ -136,6 +136,30 @@ export async function POST(req: Request) {
         create: { workItemId: item.id, employeeId: actor.id },
       });
 
+      // Automatically provision a dedicated Issue Chat Loop channel (#BEMS-XXX) for this work item
+      const issueLoopSlug = `issue-${item.itemKey.toLowerCase()}`;
+      await prisma.projectChatChannel
+        .upsert({
+          where: { projectId_slug: { projectId, slug: issueLoopSlug } },
+          update: {},
+          create: {
+            projectId,
+            channelType: 'ISSUE_LOOP',
+            slug: issueLoopSlug,
+            name: `${item.itemKey} · ${item.title.slice(0, 55)}`,
+            description: JSON.stringify({
+              topic: `[${item.itemType} · ${item.priority}] ${item.itemKey}: ${item.title}`,
+              scopeType: 'ISSUE',
+              workItemId: item.id,
+              itemKey: item.itemKey,
+              itemType: item.itemType,
+              canvasMarkdown: `# Issue Loop Runbook: ${item.itemKey}\n**${item.title}**\n\n${item.description || 'Track implementation updates, QA verification, and decisions for this issue here.'}`,
+            }),
+            createdById: actor.id,
+          },
+        })
+        .catch(() => null);
+
       await prisma.projectActivityLog.create({
         data: {
           organizationId: project.organizationId,

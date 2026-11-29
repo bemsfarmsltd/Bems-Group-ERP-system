@@ -100,7 +100,7 @@ const NAV_GROUPS: { label: string; items: NavItemDef[] }[] = [
     label: 'PLAN & EXECUTE',
     items: [
       { id: 'inbox', label: 'Intake & Triage', subtitle: 'Incoming requests & triage queue', icon: '✉' },
-      { id: 'project_chat', label: 'Project Chat (Teams)', subtitle: 'Department & group chats, threads & pins', icon: '💬' },
+      { id: 'project_chat', label: 'Project Chat (Slack)', subtitle: 'Project, Sub-Project, Issue & DM loops, /slash commands & huddles', icon: '💬' },
     ],
   },
   {
