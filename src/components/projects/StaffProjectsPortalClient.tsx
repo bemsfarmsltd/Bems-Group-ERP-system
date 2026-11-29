@@ -29,8 +29,10 @@ import ProjectHubView from '@/components/projects/ProjectHubView';
 import ProjectsDirectoryView from '@/components/projects/ProjectsDirectoryView';
 import JiraIssueSidePanel from '@/components/projects/methodology/JiraIssueSidePanel';
 import { parseWorkflowColumns } from '@/components/projects/methodology/types';
+import StaffGoalsView from '@/components/projects/StaffGoalsView';
+import { Target } from 'lucide-react';
 
-type StaffSection = 'overview' | 'tasks' | 'projects' | 'timesheets' | 'chat' | 'handover' | 'team_lead';
+type StaffSection = 'overview' | 'tasks' | 'goals' | 'projects' | 'timesheets' | 'chat' | 'handover' | 'team_lead';
 
 function computeDaysDelta(targetDate?: string | null): { text: string; overdue: boolean } {
   if (!targetDate) return { text: 'No deadline set', overdue: false };
@@ -104,7 +106,7 @@ export default function StaffProjectsPortalClient() {
       window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
         const staffToken = getStaffPortalToken();
-        if (staffToken && url.startsWith('/api/projects')) {
+        if (staffToken && (url.startsWith('/api/projects') || url.startsWith('/api/staff-goals'))) {
           const nextHeaders = new Headers(init?.headers || (input instanceof Request ? input.headers : undefined));
           if (!nextHeaders.has('Authorization')) {
             nextHeaders.set('Authorization', `Bearer ${staffToken}`);
@@ -254,6 +256,7 @@ export default function StaffProjectsPortalClient() {
       items: [
         { id: 'overview', label: 'Overview', subtitle: 'Assigned projects, SLA & deliverables', icon: LayoutGrid },
         { id: 'tasks', label: 'My Issues', subtitle: 'Board, Table, Calendar & User Stories', icon: ListChecks },
+        { id: 'goals', label: 'My Goals (Monthly/Annual)', subtitle: 'Track assigned targets, progress & excuses', icon: Target },
       ],
     },
     {
@@ -592,6 +595,8 @@ export default function StaffProjectsPortalClient() {
                   </div>
                 </div>
               )}
+
+              {section === 'goals' && <StaffGoalsView staffMode={true} />}
 
               {section === 'projects' && (
                 <ProjectsDirectoryView

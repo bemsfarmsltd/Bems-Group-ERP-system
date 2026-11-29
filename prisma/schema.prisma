@@ -52,6 +52,7 @@ model Organization {
   trainingCourses      TrainingCourse[]
   projectPortfolios    ProjectPortfolio[]
   projectGoals         ProjectGoal[]
+  staffGoals           StaffGoal[]
   projects             Project[]
   projectWorkflows     ProjectWorkflow[]
   projectIntakeForms   ProjectIntakeForm[]
@@ -212,6 +213,7 @@ model Employee {
   hrRequestTickets      HrRequestTicket[]
   employeeDocuments     EmployeeDocument[]
   kpiDefinitions        KpiDefinition[]
+  staffGoals            StaffGoal[] @relation("EmployeeStaffGoals")
   evaluationsReceived   PerformanceEvaluation[] @relation("EvaluationSubject")
   evaluationsGiven      PerformanceEvaluation[] @relation("EvaluationReviewer")
   pipsReceived          PerformanceImprovementPlan[] @relation("PipSubject")
@@ -1765,6 +1767,41 @@ model ProjectGoal {
   updatedAt         DateTime          @updatedAt
 
   projects          Project[]
+}
+
+model StaffGoal {
+  id                    String       @id @default(uuid())
+  organizationId        String
+  organization          Organization @relation(fields: [organizationId], references: [id])
+  employeeId            String
+  employee              Employee     @relation("EmployeeStaffGoals", fields: [employeeId], references: [id])
+  createdById           String
+  title                 String
+  description           String?
+  periodType            String       @default("MONTHLY") // MONTHLY | ANNUAL
+  periodLabel           String       // e.g. 2026-11 or 2026
+  deadline              String       // YYYY-MM-DD
+  targetValue           Float        @default(1)
+  achievedValue         Float        @default(0)
+  unit                  String       @default("tasks") // posts | builds | tasks | % | calls
+  progressNote          String?
+  status                String       @default("IN_PROGRESS") // IN_PROGRESS | ACHIEVED | MISSED | EXCUSED_WAIVED
+  penaltyPercent        Float        @default(5.0)
+  graceDays             Int          @default(1)
+  penaltyApplied        Boolean      @default(false)
+  penaltyMinor          BigInt       @default(0)
+  deductionAdjustmentId String?
+  excuseNote            String?
+  excuseSubmittedAt     DateTime?
+  excuseStatus          String?      // PENDING | APPROVED_WAIVED | REJECTED
+  excuseReviewedById    String?
+  excuseReviewedAt      DateTime?
+  excuseReviewNote      String?
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+
+  @@index([organizationId, periodType, periodLabel])
+  @@index([employeeId, status])
 }
 
 model ProjectWorkflow {

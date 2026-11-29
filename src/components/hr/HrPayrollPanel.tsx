@@ -236,7 +236,7 @@ export default function HrPayrollPanel({
             <option value="EARNING">Bonus / Allowance</option>
           </select>
           <select value={dedForm.category} onChange={(e) => setDedForm({ ...dedForm, category: e.target.value })} style={{ padding: '9px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '12.5px' }}>
-            {['PROJECT_SLA_PENALTY', 'LATENESS', 'ABSENCE', 'DAMAGE', 'LOAN_REPAYMENT', 'TAX_ADJUSTMENT', 'BONUS', 'ALLOWANCE', 'OTHER'].map((c) => (
+            {['PROJECT_SLA_PENALTY', 'STAFF_GOAL_PENALTY', 'LATENESS', 'ABSENCE', 'DAMAGE', 'LOAN_REPAYMENT', 'TAX_ADJUSTMENT', 'BONUS', 'ALLOWANCE', 'OTHER'].map((c) => (
               <option key={c} value={c}>{c.replace(/_/g, ' ')}</option>
             ))}
           </select>

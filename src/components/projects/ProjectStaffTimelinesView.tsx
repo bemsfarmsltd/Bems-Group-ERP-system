@@ -13,11 +13,13 @@ import {
   Plus,
   ShieldCheck,
   Sliders,
+  Target,
   Trash2,
   UserCheck,
   X,
 } from 'lucide-react';
 import { AssigneeAvatarChip } from '@/components/projects/pmUiPrimitives';
+import StaffGoalsView from '@/components/projects/StaffGoalsView';
 
 interface ProjectStaffTimelinesViewProps {
   projects: any[];
@@ -118,6 +120,7 @@ export default function ProjectStaffTimelinesView({
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
 
   const [deductionModalMember, setDeductionModalMember] = useState<any | null>(null);
+  const [subTab, setSubTab] = useState<'timelines' | 'goals'>('timelines');
   const [deductionAmountNgn, setDeductionAmountNgn] = useState('5000');
   const [deductionReason, setDeductionReason] = useState('');
   const [showAddMember, setShowAddMember] = useState(false);
@@ -332,6 +335,32 @@ export default function ProjectStaffTimelinesView({
 
   return (
     <div className="space-y-5">
+      {/* Shared Switcher: Task Timelines & SLA vs Monthly & Annual Staff Goals */}
+      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-sm">
+        <button
+          type="button"
+          onClick={() => setSubTab('timelines')}
+          className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition ${
+            subTab === 'timelines' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <Clock className="h-3.5 w-3.5" /> Task Timelines &amp; SLA
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('goals')}
+          className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition ${
+            subTab === 'goals' ? 'bg-orange-600 text-white' : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <Target className="h-3.5 w-3.5" /> Monthly &amp; Annual Staff Goals
+        </button>
+      </div>
+
+      {subTab === 'goals' ? (
+        <StaffGoalsView isExecutive={isExecutive} staffMode={false} />
+      ) : (
+        <>
       {/* Header & Project Selector */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
@@ -905,6 +934,8 @@ export default function ProjectStaffTimelinesView({
             </div>
           </form>
         </div>
+      )}
+        </>
       )}
     </div>
   );

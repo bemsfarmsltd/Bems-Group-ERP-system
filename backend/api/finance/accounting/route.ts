@@ -49,7 +49,7 @@ export async function GET(request: Request) {
     const [result, projectSlaDeductions] = await Promise.all([
       readFinanceWorkspace({ organizationId: org.id, bookIds, consolidated, month }),
       prisma.payrollDeductionAdjustment.findMany({
-        where: { organizationId: { in: bookIds }, category: 'PROJECT_SLA_PENALTY' },
+        where: { organizationId: { in: bookIds }, category: { in: ['PROJECT_SLA_PENALTY', 'STAFF_GOAL_PENALTY'] } },
         include: { employee: { select: { id: true, legalName: true, employeeNumber: true } } },
         orderBy: { createdAt: 'desc' },
         take: 40,
