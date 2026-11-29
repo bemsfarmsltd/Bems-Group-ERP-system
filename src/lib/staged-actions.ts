@@ -3598,15 +3598,14 @@ export async function executeBusinessCommand(tx: Prisma.TransactionClient, input
         const activeStaff = await tx.employee.findMany({
           where: { status: 'ACTIVE', approvalStatus: 'APPROVED', role: { in: ['STAFF','CUSTOM_ADMIN'] }, ...(payrollOrgId ? { assignments: { some: { subsidiaryId: payrollOrgId, status: 'ACTIVE' } } } : {}) },
           include: {
-            assignments: { where: { status: 'ACTIVE' }, orderBy: { isPrimary: 'desc' } },
+            assignments: { where: { status: 'ACTIVE' }, orderBy: [{ isPrimary: 'desc' }, { startsOn: 'desc' }] },
             employmentAgreements: {
-              where: { status: 'ACTIVE', ...(payrollOrgId ? { employerEntityId: payrollOrgId } : {}) },
+              where: { status: 'ACTIVE' },
               orderBy: { startDate: 'desc' },
               include: {
                 compensations: {
                   orderBy: [{ version: 'desc' }, { effectiveFrom: 'desc' }],
                   take: 1,
-                  include: { costAllocations: true },
                 },
               },
             },
@@ -3675,33 +3674,18 @@ export async function executeBusinessCommand(tx: Prisma.TransactionClient, input
           totalGross += grossMinor;
           totalNet += grossMinor;
 
-          const allocations = (comp.costAllocations || []).filter(allocation => !allocation.effectiveTo || allocation.effectiveTo >= period.startsOn);
-          if (allocations.length && (allocations.some(allocation => !Number.isFinite(allocation.percentage) || allocation.percentage < 0) || Math.abs(allocations.reduce((sum, allocation) => sum + allocation.percentage, 0) - 100) > 0.001)) throw new Error('Payroll cost allocations must total 100 percent.');
-          if (allocations.length > 0) {
-            let allocated = BigInt(0);
-            for (const alloc of allocations) {
-              const allocationMinor = alloc === allocations[allocations.length - 1] ? grossMinor - allocated : grossMinor * BigInt(Math.round(alloc.percentage * 10000)) / BigInt(1000000);
-              allocated += allocationMinor;
-              await tx.payrollItemAllocation.create({
-                data: {
-                  itemId: item.id,
-                  subsidiaryId: alloc.subsidiaryId,
-                  allocableCostMinor: allocationMinor,
-                  percentage: alloc.percentage,
-                },
-              });
-            }
-          } else {
-            const subId = staff.assignments[0]?.subsidiaryId || agreement.employerEntityId || defaultSubId;
-            await tx.payrollItemAllocation.create({
-              data: {
-                itemId: item.id,
-                subsidiaryId: subId,
-                allocableCostMinor: grossMinor,
-                percentage: 100,
-              },
-            });
+          const subsidiaryId = staff.assignments[0]?.subsidiaryId;
+          if (!subsidiaryId) {
+            throw new Error(`Staff member ${staff.legalName} must have an active subsidiary assignment before payroll can be prepared.`);
           }
+          await tx.payrollItemAllocation.create({
+            data: {
+              itemId: item.id,
+              subsidiaryId,
+              allocableCostMinor: grossMinor,
+              percentage: 100,
+            },
+          });
         }
 
         const nextVersion = isRegeneration ? batch.version + 1 : batch.version;
@@ -3747,7 +3731,21 @@ export async function executeBusinessCommand(tx: Prisma.TransactionClient, input
             items: {
               include: {
                 allocations: true,
-                employee: { select: { id: true, legalName: true, employeeNumber: true, workEmail: true, role: true } },
+                employee: {
+                  select: {
+                    id: true,
+                    legalName: true,
+                    employeeNumber: true,
+                    workEmail: true,
+                    role: true,
+                    assignments: {
+                      where: { status: 'ACTIVE' },
+                      orderBy: [{ isPrimary: 'desc' }, { startsOn: 'desc' }],
+                      take: 1,
+                      select: { subsidiaryId: true },
+                    },
+                  },
+                },
               },
             },
           },
@@ -3791,6 +3789,19 @@ export async function executeBusinessCommand(tx: Prisma.TransactionClient, input
             )
           ) {
             throw new Error('Payroll allocations must reconcile exactly to gross amounts.');
+          }
+          if (
+            batch.items.some((item) => {
+              const assignment = item.employee.assignments[0];
+              return (
+                !assignment ||
+                item.allocations.length !== 1 ||
+                item.allocations[0].subsidiaryId !== assignment.subsidiaryId ||
+                item.allocations[0].percentage !== 100
+              );
+            })
+          ) {
+            throw new Error('Payroll allocations must match each employee’s active primary subsidiary assignment before approval. Refresh the payroll register and review the updated allocation.');
           }
           const snapshotHash = payrollSnapshotHash(batch.items);
           resolvedSubsidiaryId = paymentEntityId;

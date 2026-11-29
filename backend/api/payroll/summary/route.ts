@@ -32,9 +32,6 @@ export async function GET(req: Request) {
         },
         select: {
           grossMinor: true,
-          costAllocations: {
-            select: { subsidiaryId: true, percentage: true },
-          },
           employmentAgreement: {
             select: {
               employerEntityId: true,
@@ -42,7 +39,7 @@ export async function GET(req: Request) {
                 select: {
                   assignments: {
                     where: { status: 'ACTIVE' },
-                    orderBy: { isPrimary: 'desc' },
+                    orderBy: [{ isPrimary: 'desc' }, { startsOn: 'desc' }],
                     take: 1,
                     select: { subsidiaryId: true },
                   },
@@ -67,18 +64,10 @@ export async function GET(req: Request) {
     let totalAllocatedMinor = 0;
     for (const c of activeCompAgreements) {
       const gross = Number(c.grossMinor);
-      if (c.costAllocations && c.costAllocations.length > 0) {
-        for (const alloc of c.costAllocations) {
-          const portion = gross * (alloc.percentage / 100);
-          subCostMap.set(alloc.subsidiaryId, (subCostMap.get(alloc.subsidiaryId) || 0) + portion);
-          totalAllocatedMinor += portion;
-        }
-      } else {
-        const fallbackSubId = c.employmentAgreement?.employee?.assignments?.[0]?.subsidiaryId || c.employmentAgreement?.employerEntityId;
-        if (fallbackSubId) {
-          subCostMap.set(fallbackSubId, (subCostMap.get(fallbackSubId) || 0) + gross);
-          totalAllocatedMinor += gross;
-        }
+      const subsidiaryId = c.employmentAgreement?.employee?.assignments?.[0]?.subsidiaryId;
+      if (subsidiaryId) {
+        subCostMap.set(subsidiaryId, (subCostMap.get(subsidiaryId) || 0) + gross);
+        totalAllocatedMinor += gross;
       }
     }
 

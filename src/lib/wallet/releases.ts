@@ -36,7 +36,7 @@ async function sourceItems(tx:Prisma.TransactionClient,type:string,id:string):Pr
     return {sourceHash:hash({...source,requester:{id:source.requester.id,role:source.requester.role,status:source.requester.status,approvalStatus:source.requester.approvalStatus,legalName:source.requester.legalName,workEmail:source.requester.workEmail,employeeNumber:source.requester.employeeNumber}}),items:[{sourceType:'REQUEST',sourceId:id,sourceKey:'REQUEST:'+id,employeeId:source.requestedById,organizationId:source.subsidiaryId,amountMinor:source.amountMinor,category,employeeName:source.requester.legalName,employeeNumber:source.requester.employeeNumber,title:source.title}]};
   }
   if (type!=='PAYROLL_BATCH') throw new WalletError('SOURCE_NOT_SUPPORTED','Choose a staff request or a whole payroll batch.');
-  const batch=await tx.payrollBatch.findUnique({where:{id},include:{period:true,items:{include:{employee:true,disbursement:true,allocations:true},orderBy:{id:'asc'}}}});
+  const batch=await tx.payrollBatch.findUnique({where:{id},include:{period:true,items:{include:{employee:{include:{assignments:{where:{status:'ACTIVE'},orderBy:[{isPrimary:'desc'},{startsOn:'desc'}],take:1,select:{subsidiaryId:true}}}},disbursement:true,allocations:true},orderBy:{id:'asc'}}}});
   if (!batch || !['SUBMITTED','APPROVED'].includes(batch.status) || !batch.items.length || batch.bulkFundedAt || (batch.bulkFundedAmountMinor && batch.bulkFundedAmountMinor>BigInt(0))) throw new WalletError('SOURCE_NOT_ELIGIBLE','Choose an unpaid submitted payroll batch without legacy clearing-account funding.');
   if(new Set(batch.items.map(i=>i.employeeId)).size!==batch.items.length)throw new WalletError('DUPLICATE_PAYROLL_EMPLOYEE','A batch must contain one net-pay item per employee.');
   if(batch.items.reduce((n,i)=>n+i.grossMinor,BigInt(0))!==batch.totalGrossMinor)throw new WalletError('PAYROLL_TOTAL_MISMATCH','Gross payroll total does not reconcile.');
@@ -48,6 +48,8 @@ async function sourceItems(tx:Prisma.TransactionClient,type:string,id:string):Pr
     const allocations=[...item.allocations].sort((a,b)=>a.subsidiaryId.localeCompare(b.subsidiaryId));
     const weight=allocations.reduce((n,a)=>n+a.allocableCostMinor,BigInt(0));
     if (!allocations.length || allocations.some(a=>a.allocableCostMinor<=BigInt(0)||!Number.isFinite(a.percentage)||a.percentage<0||a.percentage>100) || weight!==item.grossMinor || weight<=BigInt(0)) throw new WalletError('INVALID_PAYROLL_ALLOCATIONS','Payroll allocation weights must reconcile to gross pay.');
+    const primaryAssignment=item.employee.assignments[0];
+    if (!primaryAssignment || allocations.length!==1 || allocations[0].subsidiaryId!==primaryAssignment.subsidiaryId || allocations[0].percentage!==100) throw new WalletError('INVALID_PAYROLL_ASSIGNMENT','Payroll allocation must match the employee’s active primary subsidiary assignment.');
     let assigned=BigInt(0);
     for(let i=0;i<allocations.length;i++) {
       const a=allocations[i]; const amount=i===allocations.length-1?item.netMinor-assigned:item.netMinor*a.allocableCostMinor/weight;assigned+=amount;

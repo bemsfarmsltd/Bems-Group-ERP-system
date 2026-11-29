@@ -156,7 +156,7 @@ export async function GET(req: NextRequest) {
                     salaryAccountName: true,
                     assignments: {
                       where: { status: 'ACTIVE' },
-                      orderBy: { isPrimary: 'desc' },
+                      orderBy: [{ isPrimary: 'desc' }, { startsOn: 'desc' }],
                       take: 1,
                       include: { subsidiary: { select: { id: true, legalName: true } } }
                     },
@@ -223,6 +223,34 @@ export async function GET(req: NextRequest) {
           }).catch(() => {});
           alloc.allocableCostMinor = allocMinor;
         }
+      }
+
+      const activeSubsidiaryId = item.employee.assignments[0]?.subsidiaryId;
+      if (
+        activeSubsidiaryId &&
+        batch.status === 'SUBMITTED' &&
+        !batch.bulkFundedAt &&
+        !item.disbursement &&
+        (item.allocations.length !== 1 ||
+          item.allocations[0]?.subsidiaryId !== activeSubsidiaryId ||
+          item.allocations[0]?.percentage !== 100 ||
+          item.allocations[0]?.allocableCostMinor !== item.grossMinor)
+      ) {
+        const allocationData = {
+          subsidiaryId: activeSubsidiaryId,
+          allocableCostMinor: item.grossMinor,
+          percentage: 100,
+        };
+        const existingAllocation = item.allocations[0];
+        const syncedAllocation = existingAllocation
+          ? await prisma.payrollItemAllocation.update({ where: { id: existingAllocation.id }, data: allocationData })
+          : await prisma.payrollItemAllocation.create({ data: { itemId: item.id, ...allocationData } });
+        if (item.allocations.length > 1) {
+          await prisma.payrollItemAllocation.deleteMany({
+            where: { id: { in: item.allocations.slice(1).map((allocation) => allocation.id) } },
+          });
+        }
+        item.allocations = [syncedAllocation];
       }
     }
 

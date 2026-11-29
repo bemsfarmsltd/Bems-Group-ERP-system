@@ -290,6 +290,8 @@ export async function applyCanonicalCompensationChange(
     });
   }
 
+  const payrollSubsidiaryId = activeAssignmentSubId || agreement.employerEntityId;
+
   const allComps = agreement.compensations || [];
   const maxVersion = allComps.reduce((max, c) => Math.max(max, c.version), 0);
 
@@ -373,7 +375,7 @@ export async function applyCanonicalCompensationChange(
   await tx.costAllocation.create({
     data: {
       compensationAgreementId: compensation.id,
-      subsidiaryId: agreement.employerEntityId,
+      subsidiaryId: payrollSubsidiaryId,
       percentage: 100,
       effectiveFrom: effectiveDate,
     },
@@ -459,17 +461,16 @@ export async function applyCanonicalCompensationChange(
         },
       });
 
-      if (it.allocations.length > 0) {
-        for (const alloc of it.allocations) {
-          await tx.payrollItemAllocation.update({
-            where: { id: alloc.id },
-            data: {
-              allocableCostMinor: BigInt(
-                Math.round(Number(newGrossMinor) * (alloc.percentage / 100))
-              ),
-            },
-          });
-        }
+      await tx.payrollItemAllocation.deleteMany({ where: { itemId: it.id } });
+      if (newGrossMinor > BigInt(0)) {
+        await tx.payrollItemAllocation.create({
+          data: {
+            itemId: it.id,
+            subsidiaryId: payrollSubsidiaryId,
+            allocableCostMinor: newGrossMinor,
+            percentage: 100,
+          },
+        });
       }
 
       const batchItems = await tx.payrollItem.findMany({
@@ -520,7 +521,7 @@ export async function applyCanonicalCompensationChange(
           await tx.payrollItemAllocation.create({
             data: {
               itemId: createdItem.id,
-              subsidiaryId: agreement.employerEntityId,
+              subsidiaryId: payrollSubsidiaryId,
               percentage: 100,
               allocableCostMinor: newGrossMinor,
             },
