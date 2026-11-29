@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -572,6 +573,11 @@ class _StaffModuleGalleryScreenState extends State<StaffModuleGalleryScreen> wit
         icon: Icons.assignment_turned_in_rounded,
         gradient: [const Color(0xFF0284C7), const Color(0xFF0369A1)],
         onTap: (ctx) async {
+          if (kIsWeb) {
+            final uri = Uri.parse('${Uri.base.origin}/staff/projects');
+            await launchUrl(uri, webOnlyWindowName: '_self');
+            return;
+          }
           await Navigator.push(
             ctx,
             MaterialPageRoute(builder: (_) => StaffProjectsScreen(user: user)),
