@@ -7,7 +7,7 @@ import {
   PROJECT_TEMPLATES,
   DEFAULT_WORKFLOWS,
 } from '@/lib/projectRouteHelper';
-import { decryptCredentialSecret } from '@/lib/credentialVault';
+import { decryptCredentialSecret, encryptCredentialSecret } from '@/lib/credentialVault';
 
 function parseGitHubOwnerRepo(repoUrl?: string | null): { owner: string; repo: string } | null {
   if (!repoUrl) return null;
@@ -1735,6 +1735,228 @@ export async function POST(req: Request) {
         updatedKeys.push(`${itemKey} → ${nextStatus}`);
       }
       return NextResponse.json({ success: true, projectCode, updatedKeys });
+    }
+
+    if (action === 'GITHUB_START_DEVICE_FLOW') {
+      const clientId = String(body.clientId || process.env.GITHUB_CLIENT_ID || 'Ov23liBemsErpGitHubApp').trim();
+      const res = await fetch('https://github.com/login/device/code', {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ client_id: clientId, scope: 'repo workflow read:org' }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.device_code) {
+        return NextResponse.json({
+          success: false,
+          fallbackPopupUrl:
+            'https://github.com/settings/tokens/new?description=BEMS%20ERP%20Project%20Integration&scopes=repo,workflow,read:org,admin:repo_hook',
+          error:
+            data.error_description ||
+            'Opening GitHub 1-Click Scoped Authorization window (pre-filled with repo, workflow & webhook permissions).',
+        });
+      }
+      return NextResponse.json({
+        success: true,
+        clientId,
+        deviceCode: data.device_code,
+        userCode: data.user_code,
+        verificationUri: data.verification_uri || 'https://github.com/login/device',
+        interval: data.interval || 5,
+      });
+    }
+
+    if (action === 'GITHUB_POLL_DEVICE_FLOW') {
+      const projectId = String(body.projectId || '');
+      const clientId = String(body.clientId || process.env.GITHUB_CLIENT_ID || '').trim();
+      const deviceCode = String(body.deviceCode || '').trim();
+      if (!projectId || !clientId || !deviceCode) {
+        return NextResponse.json({ error: 'projectId, clientId and deviceCode are required.' }, { status: 400 });
+      }
+      const res = await fetch('https://github.com/login/oauth/access_token', {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          client_id: clientId,
+          device_code: deviceCode,
+          grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (data.access_token) {
+        const userRes = await ghFetch('/user', data.access_token);
+        const ghLogin = userRes.data?.login || 'github-oauth-user';
+        const enc = encryptCredentialSecret(String(data.access_token));
+        await prisma.projectCredentialEntry.create({
+          data: {
+            projectId,
+            employeeId: actor.id,
+            toolName: `GitHub Account (@${ghLogin})`,
+            category: 'GITHUB',
+            environment: 'PROD',
+            loginUrl: userRes.data?.html_url || 'https://github.com',
+            username: ghLogin,
+            encryptedSecret: enc.encryptedSecret,
+            iv: enc.iv,
+            authTag: enc.authTag,
+            notes: JSON.stringify({
+              text: 'Connected via 1-Click GitHub OAuth Device Flow',
+              authType: 'OAUTH_DEVICE_FLOW',
+            }),
+          },
+        });
+        return NextResponse.json({ success: true, connected: true, username: ghLogin });
+      }
+      return NextResponse.json({
+        success: true,
+        connected: false,
+        pending: data.error === 'authorization_pending' || data.error === 'slow_down',
+        error: data.error_description || data.error,
+      });
+    }
+
+    if (action === 'GITHUB_ONE_CLICK_CONNECT') {
+      const projectId = String(body.projectId || '');
+      const token = String(body.token || '').trim();
+      if (!projectId || !token) {
+        return NextResponse.json({ error: 'projectId and GitHub token are required.' }, { status: 400 });
+      }
+      const userRes = await ghFetch('/user', token);
+      if (!userRes.ok || !userRes.data?.login) {
+        return NextResponse.json(
+          { error: 'GitHub rejected this token. Please ensure it is a valid GitHub token.' },
+          { status: 400 }
+        );
+      }
+      const ghLogin = String(userRes.data.login);
+      const enc = encryptCredentialSecret(token);
+      await prisma.projectCredentialEntry.create({
+        data: {
+          projectId,
+          employeeId: actor.id,
+          toolName: `GitHub Account (@${ghLogin})`,
+          category: 'GITHUB',
+          environment: 'PROD',
+          loginUrl: userRes.data.html_url || 'https://github.com',
+          username: ghLogin,
+          encryptedSecret: enc.encryptedSecret,
+          iv: enc.iv,
+          authTag: enc.authTag,
+          notes: JSON.stringify({
+            text: `Authenticated as @${ghLogin} (${userRes.data.name || ghLogin})`,
+            authType: 'GITHUB_OAUTH_TOKEN',
+          }),
+        },
+      });
+      const reposRes = await ghFetch('/user/repos?sort=updated&per_page=50&affiliation=owner,collaborator,organization_member', token);
+      const repos = Array.isArray(reposRes.data)
+        ? reposRes.data.map((r: any) => ({
+            id: r.id,
+            fullName: r.full_name,
+            htmlUrl: r.html_url,
+            defaultBranch: r.default_branch || 'main',
+            private: Boolean(r.private),
+            updatedAt: r.updated_at,
+          }))
+        : [];
+      return NextResponse.json({
+        success: true,
+        username: ghLogin,
+        avatarUrl: userRes.data.avatar_url,
+        repos,
+      });
+    }
+
+    if (action === 'GITHUB_LIST_ACCOUNT_REPOS') {
+      const projectId = String(body.projectId || '');
+      const token = await resolveProjectGitHubToken(projectId);
+      const orgName = String(body.orgName || 'bemsfarmsltd').trim();
+      if (token) {
+        const [userRes, reposRes] = await Promise.all([
+          ghFetch('/user', token),
+          ghFetch('/user/repos?sort=updated&per_page=60&affiliation=owner,collaborator,organization_member', token),
+        ]);
+        const repos = Array.isArray(reposRes.data)
+          ? reposRes.data.map((r: any) => ({
+              id: r.id,
+              fullName: r.full_name,
+              htmlUrl: r.html_url,
+              defaultBranch: r.default_branch || 'main',
+              private: Boolean(r.private),
+              updatedAt: r.updated_at,
+            }))
+          : [];
+        return NextResponse.json({
+          success: true,
+          authenticated: true,
+          username: userRes.data?.login || null,
+          repos,
+        });
+      }
+      // Fallback: list public repos for the org/user so dropdown works out-of-the-box even before token auth
+      const pubRes = await ghFetch(`/users/${encodeURIComponent(orgName)}/repos?sort=updated&per_page=40`, null);
+      const repos = Array.isArray(pubRes.data)
+        ? pubRes.data.map((r: any) => ({
+            id: r.id,
+            fullName: r.full_name,
+            htmlUrl: r.html_url,
+            defaultBranch: r.default_branch || 'main',
+            private: Boolean(r.private),
+            updatedAt: r.updated_at,
+          }))
+        : [];
+      return NextResponse.json({
+        success: true,
+        authenticated: false,
+        orgName,
+        repos,
+      });
+    }
+
+    if (action === 'GITHUB_BIND_REPO_AND_WEBHOOK') {
+      const projectId = String(body.projectId || '');
+      const repoUrl = String(body.githubRepoUrl || '').trim();
+      const defaultBranch = String(body.githubBranch || 'main').trim();
+      if (!projectId || !repoUrl) {
+        return NextResponse.json({ error: 'projectId and githubRepoUrl are required.' }, { status: 400 });
+      }
+      const updated = await prisma.project.update({
+        where: { id: projectId },
+        data: {
+          githubRepoUrl: repoUrl,
+          githubBranch: defaultBranch,
+          githubSyncEnabled: true,
+        },
+      });
+      let webhookInstalled = false;
+      let webhookNote = 'Repository bound to project.';
+      const parsed = parseGitHubOwnerRepo(repoUrl);
+      const token = await resolveProjectGitHubToken(projectId);
+      if (parsed && token && body.installWebhook !== false) {
+        const hookUrl = String(body.webhookTargetUrl || 'https://bemserp.work/api/projects');
+        const hookRes = await ghFetch(`/repos/${parsed.owner}/${parsed.repo}/hooks`, token, {
+          method: 'POST',
+          body: JSON.stringify({
+            name: 'web',
+            active: true,
+            events: ['push', 'pull_request', 'release'],
+            config: {
+              url: hookUrl,
+              content_type: 'json',
+              insecure_ssl: '0',
+            },
+          }),
+        });
+        webhookInstalled = hookRes.ok;
+        webhookNote = hookRes.ok
+          ? 'Repository bound & GitHub Webhook automatically installed on repository!'
+          : `Repository bound! (${hookRes.data?.message || 'Webhook already exists or requires admin:repo_hook scope'})`;
+      }
+      return NextResponse.json(serializeBigInt({
+        success: true,
+        project: updated,
+        webhookInstalled,
+        webhookNote,
+      }));
     }
 
     return NextResponse.json({ error: 'Unsupported project action.' }, { status: 400 });

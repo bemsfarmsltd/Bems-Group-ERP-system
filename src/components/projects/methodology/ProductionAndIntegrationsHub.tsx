@@ -109,6 +109,22 @@ export default function ProductionAndIntegrationsHub({
   const [repoBranchInput, setRepoBranchInput] = useState(project.githubBranch || 'main');
   const [ghData, setGhData] = useState<any>(null);
   const [ghLoading, setGhLoading] = useState(false);
+  const [accountRepos, setAccountRepos] = useState<any[]>([]);
+  const [ghUsername, setGhUsername] = useState<string | null>(null);
+  const [showGhConnectModal, setShowGhConnectModal] = useState(false);
+  const [ghTokenInput, setGhTokenInput] = useState('');
+  const [ghConnecting, setGhConnecting] = useState(false);
+
+  React.useEffect(() => {
+    void postProjectAction({
+      action: 'GITHUB_LIST_ACCOUNT_REPOS',
+      projectId: project.id,
+      orgName: 'bemsfarmsltd',
+    }).then((res) => {
+      if (res?.repos) setAccountRepos(res.repos);
+      if (res?.username) setGhUsername(res.username);
+    });
+  }, [project.id]);
 
   const [newBranchForm, setNewBranchForm] = useState({
     workItemId: '',
@@ -606,38 +622,89 @@ export default function ProductionAndIntegrationsHub({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <span className="text-[10px] font-extrabold uppercase tracking-wider text-orange-600">
-                  Live GitHub REST API v2022-11-28 Execution Bridge
+                  1-Click Automated GitHub Integration &amp; Execution Engine
                 </span>
                 <h4 className="text-sm font-black text-slate-900">
-                  Connect Repository, Pull Live Commits/PRs/Actions &amp; Execute Branch / PR / Workflow Operations
+                  Authenticate GitHub Account in 1 Click, Pick a Repo from Dropdown &amp; Auto-Install Webhook
                 </h4>
               </div>
-              {ghData?.repo && (
-                <a
-                  href={ghData.repo.htmlUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-800 hover:border-orange-300"
+              <div className="flex flex-wrap items-center gap-2">
+                {ghUsername ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-extrabold text-emerald-800">
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                    GitHub Connected (@{ghUsername})
+                  </span>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => {
+                    window.open(
+                      'https://github.com/settings/tokens/new?description=BEMS%20ERP%201-Click%20Project%20Integration&scopes=repo,workflow,read:org,admin:repo_hook',
+                      'bems_github_auth',
+                      'width=760,height=780'
+                    );
+                    setShowGhConnectModal(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-slate-800 shadow-2xs"
                 >
-                  <FolderGit2 className="h-3.5 w-3.5 text-orange-600" />
-                  {ghData.repo.fullName} ({ghData.repo.private ? 'Private' : 'Public'})
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-              )}
+                  <FolderGit2 className="h-3.5 w-3.5 text-orange-400" />
+                  {ghUsername ? 'Reconnect GitHub Account' : '🔗 1-Click Authenticate GitHub'}
+                </button>
+              </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-2 md:grid-cols-12">
+            {/* Automated Repository Picker Dropdown + 1-Click Bind & Auto-Webhook */}
+            <div className="grid grid-cols-1 gap-2 md:grid-cols-12 items-center">
+              <div className="md:col-span-5">
+                <select
+                  value={repoUrlInput}
+                  onChange={async (e) => {
+                    const url = e.target.value;
+                    if (!url) return;
+                    setRepoUrlInput(url);
+                    const found = accountRepos.find((r) => r.htmlUrl === url);
+                    const branch = found?.defaultBranch || 'main';
+                    setRepoBranchInput(branch);
+                    setGhLoading(true);
+                    try {
+                      const bindRes = await postProjectAction({
+                        action: 'GITHUB_BIND_REPO_AND_WEBHOOK',
+                        projectId: project.id,
+                        githubRepoUrl: url,
+                        githubBranch: branch,
+                        installWebhook: true,
+                      });
+                      await onRefresh();
+                      notify(bindRes.webhookNote || 'GitHub repository bound & webhook configured!');
+                      const syncRes = await postProjectAction({
+                        action: 'GITHUB_SYNC_TELEMETRY',
+                        projectId: project.id,
+                        githubRepoUrl: url,
+                      });
+                      if (!syncRes.error) setGhData(syncRes);
+                    } finally {
+                      setGhLoading(false);
+                    }
+                  }}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-900"
+                >
+                  <option value="">
+                    {accountRepos.length > 0
+                      ? `Select from ${accountRepos.length} Detected GitHub Repositories...`
+                      : 'Select GitHub Repository...'}
+                  </option>
+                  {accountRepos.map((r: any) => (
+                    <option key={r.id || r.fullName} value={r.htmlUrl}>
+                      {r.fullName} ({r.private ? 'Private' : 'Public'} · {r.defaultBranch})
+                    </option>
+                  ))}
+                </select>
+              </div>
               <input
                 value={repoUrlInput}
                 onChange={(e) => setRepoUrlInput(e.target.value)}
-                placeholder="https://github.com/bemsfarmsltd/Bems-Group-ERP-system"
-                className="md:col-span-6 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-900"
-              />
-              <input
-                value={repoBranchInput}
-                onChange={(e) => setRepoBranchInput(e.target.value)}
-                placeholder="Default branch (e.g. main)"
-                className="md:col-span-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-mono font-bold text-slate-900"
+                placeholder="Or paste https://github.com/owner/repo"
+                className="md:col-span-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-900"
               />
               <button
                 type="button"
@@ -658,11 +725,117 @@ export default function ProductionAndIntegrationsHub({
                 ⚡ Sync &amp; Advance Issues
               </button>
             </div>
-
-            <p className="text-[11px] text-slate-500">
-              <strong>Private Repo Authentication:</strong> To execute write operations (create branches, open/merge PRs, publish releases, trigger GitHub Actions) or read private repos, save a GitHub Personal Access Token (`ghp_...`) in the <strong>Tools, Credentials &amp; Finance Subscriptions</strong> tab with category <strong>GitHub PAT / Deploy Token</strong>.
-            </p>
           </div>
+
+          {/* 1-Click GitHub Authentication Popup Modal */}
+          {showGhConnectModal && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4">
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!ghTokenInput.trim()) return;
+                  setGhConnecting(true);
+                  setErrMsg(null);
+                  try {
+                    const res = await postProjectAction({
+                      action: 'GITHUB_ONE_CLICK_CONNECT',
+                      projectId: project.id,
+                      token: ghTokenInput.trim(),
+                    });
+                    if (res.error) {
+                      setErrMsg(res.error);
+                    } else {
+                      setGhUsername(res.username);
+                      if (res.repos) setAccountRepos(res.repos);
+                      setGhTokenInput('');
+                      setShowGhConnectModal(false);
+                      await onRefresh();
+                      notify(
+                        `Connected to GitHub as @${res.username}! ${res.repos?.length || 0} repositories loaded into the dropdown.`
+                      );
+                    }
+                  } finally {
+                    setGhConnecting(false);
+                  }
+                }}
+                className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl space-y-4 text-xs"
+              >
+                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                  <div className="flex items-center gap-2">
+                    <FolderGit2 className="h-5 w-5 text-orange-600" />
+                    <h3 className="text-sm font-black text-slate-900">1-Click GitHub Account Authorization</h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowGhConnectModal(false)}
+                    className="text-slate-400 hover:text-slate-700"
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2">
+                  <div className="font-bold text-slate-900">How this 1-Click GitHub Popup works:</div>
+                  <ol className="list-decimal pl-4 space-y-1 text-slate-600">
+                    <li>
+                      We just opened GitHub&apos;s authorization page in a popup window with <strong>all required BEMS ERP permissions (`repo`, `workflow`, `read:org`, `admin:repo_hook`) pre-checked</strong>.
+                    </li>
+                    <li>
+                      Click the green <strong>Generate token</strong> button at the bottom of that GitHub window and paste it below.
+                    </li>
+                    <li>
+                      BEMS ERP will <strong>encrypt it in the Admin Vault (AES-256-GCM)</strong>, load all your private &amp; public repositories into the dropdown, and <strong>auto-install the GitHub Webhook</strong> whenever you select a repo!
+                    </li>
+                  </ol>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      window.open(
+                        'https://github.com/settings/tokens/new?description=BEMS%20ERP%201-Click%20Project%20Integration&scopes=repo,workflow,read:org,admin:repo_hook',
+                        'bems_github_auth',
+                        'width=760,height=780'
+                      )
+                    }
+                    className="inline-flex items-center gap-1 text-orange-600 font-bold hover:underline pt-1"
+                  >
+                    Re-open GitHub Authorization Popup Window <ExternalLink className="h-3 w-3" />
+                  </button>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                    Paste Authorized GitHub Token (`ghp_...` or `github_pat_...`)
+                  </label>
+                  <input
+                    autoFocus
+                    required
+                    type="password"
+                    value={ghTokenInput}
+                    onChange={(e) => setGhTokenInput(e.target.value)}
+                    placeholder="ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-mono text-xs text-slate-900"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowGhConnectModal(false)}
+                    className="rounded-xl border border-slate-200 px-4 py-2 font-bold text-slate-600"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={ghConnecting}
+                    className="rounded-xl bg-orange-600 px-4 py-2 font-bold text-white hover:bg-orange-700"
+                  >
+                    {ghConnecting ? 'Verifying with GitHub...' : 'Connect GitHub & Load All Repos →'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
 
           {/* 3-Column Execution Actions: Create Branch from Task | Open Pull Request | Dispatch GitHub Actions Workflow */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
