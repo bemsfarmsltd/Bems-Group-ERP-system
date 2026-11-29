@@ -94,6 +94,10 @@ export default function QuickCreateIssueModal({
       setError('Issue title and project are required.');
       return;
     }
+    if (!dueDate) {
+      setError('Every task must have a completion deadline.');
+      return;
+    }
     setSubmitting(true);
     setError('');
     try {
@@ -414,13 +418,16 @@ export default function QuickCreateIssueModal({
               ))}
             </select>
 
-            <input
-              type="date"
-              value={dueDate}
-              onChange={(e) => setDueDate(e.target.value)}
-              className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-700 focus:outline-none"
-              title="Due date"
-            />
+            <label className="inline-flex items-center gap-1 rounded-lg border border-orange-200 bg-orange-50/50 px-2 py-1 text-[11px] font-bold text-orange-700">
+              <span>Deadline *</span>
+              <input
+                type="date"
+                required
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
+                className="bg-transparent text-xs font-semibold text-slate-800 focus:outline-none"
+              />
+            </label>
 
             <input
               type="number"

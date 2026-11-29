@@ -49,8 +49,12 @@ export async function POST(req: Request) {
     if (action === 'CREATE_WORK_ITEM') {
       const projectId = String(body.projectId || '');
       const title = String(body.title || '').trim();
+      const dueDate = String(body.dueDate || '').trim();
       if (!projectId || !title) {
         return NextResponse.json({ error: 'Project and work item title are required.' }, { status: 400 });
+      }
+      if (!dueDate) {
+        return NextResponse.json({ error: 'Every task must have a completion deadline (dueDate).' }, { status: 400 });
       }
       if (!isExecutive && body.status === 'ACCEPTED') {
         return NextResponse.json({ error: 'A new work item must be reviewed before acceptance.' }, { status: 403 });

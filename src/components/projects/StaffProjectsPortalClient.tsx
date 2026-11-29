@@ -745,6 +745,7 @@ export default function StaffProjectsPortalClient() {
               {section === 'team_lead' && ledProjects.length > 0 && (
                 <ProjectStaffTimelinesView
                   projects={ledProjects}
+                  workItems={workItems}
                   staffOptions={staffOptions}
                   isExecutive={false}
                   onRefresh={loadData}

@@ -40,8 +40,17 @@ export async function GET(request: Request) {
     const month = dateField((query.get('month') ?? new Date().toISOString().slice(0, 7)) + '-01', 'report month').slice(0, 7);
     const consolidated = query.get('consolidated') === 'true';
     if (consolidated && !canConsolidate) invalid('Consolidation requires access to the whole NGN group.', 403);
-    const result = await readFinanceWorkspace({ organizationId: org.id, bookIds: consolidated ? organizations.map(org => org.id) : [org.id], consolidated, month });
-    return walletJson({ ...result, organizations, entity: org.id, month, canConsolidate,
+    const bookIds = consolidated ? organizations.map(org => org.id) : [org.id];
+    const [result, projectSlaDeductions] = await Promise.all([
+      readFinanceWorkspace({ organizationId: org.id, bookIds, consolidated, month }),
+      prisma.payrollDeductionAdjustment.findMany({
+        where: { organizationId: { in: bookIds }, category: 'PROJECT_SLA_PENALTY' },
+        include: { employee: { select: { id: true, legalName: true, employeeNumber: true } } },
+        orderBy: { createdAt: 'desc' },
+        take: 40,
+      }),
+    ]);
+    return walletJson({ ...result, projectSlaDeductions, organizations, entity: org.id, month, canConsolidate,
       canManage: hasActionPermission(actor.role, actor.customAdminPermissions, 'finance', category, 'manage_accounting'),
       canClose: canApproveWalletRelease(actor), canPost: await canActorApproveFunds(actor) });
   });

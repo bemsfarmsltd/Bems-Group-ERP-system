@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { resolveProjectContext, logProjectAudit, serializeBigInt } from '@/lib/projectRouteHelper';
+import { invalidateProjectsWorkspaceCache } from '../route';
 
 function computeSlaStatus(targetDate?: string | null, completedAt?: Date | null): string {
   const today = new Date().toISOString().split('T')[0];
@@ -97,8 +98,238 @@ export async function PATCH(req: Request) {
     const { actor, isExecutive, allowedSubIds } = ctx;
 
     const body = await req.json();
-    const memberId = String(body.memberId || '');
     const action = String(body.action || 'UPDATE');
+
+    if (action === 'UPDATE_PROJECT_SLA_POLICY') {
+      if (!isExecutive) {
+        return NextResponse.json({ error: 'Only GMD or Super Admin can configure SLA penalty policy.' }, { status: 403 });
+      }
+      const projectId = String(body.projectId || '');
+      if (!projectId) return NextResponse.json({ error: 'projectId is required.' }, { status: 400 });
+      const slaPenaltyPercent = Math.min(100, Math.max(0, Number(body.slaPenaltyPercent ?? 5)));
+      const slaGraceDays = Math.min(60, Math.max(0, Math.round(Number(body.slaGraceDays ?? 1))));
+      const updatedProject = await prisma.project.update({
+        where: { id: projectId },
+        data: { slaPenaltyPercent, slaGraceDays },
+        select: { id: true, slaPenaltyPercent: true, slaGraceDays: true },
+      });
+      invalidateProjectsWorkspaceCache();
+      return NextResponse.json({ success: true, project: updatedProject });
+    }
+
+    if (action === 'APPLY_TASK_SLA_PENALTY') {
+      if (!isExecutive) {
+        return NextResponse.json({ error: 'Only GMD or Super Admin can apply SLA salary penalties.' }, { status: 403 });
+      }
+      const workItemId = String(body.workItemId || '');
+      if (!workItemId) return NextResponse.json({ error: 'workItemId is required.' }, { status: 400 });
+      const item = await prisma.projectWorkItem.findFirst({
+        where: { id: workItemId, project: { organizationId: { in: allowedSubIds } } },
+        include: {
+          project: true,
+          assignee: { select: { id: true, legalName: true } },
+        },
+      });
+      if (!item) return NextResponse.json({ error: 'Task not found.' }, { status: 404 });
+      if (!item.assigneeId || !item.assignee) {
+        return NextResponse.json({ error: 'Task has no assigned staff member.' }, { status: 400 });
+      }
+
+      const activeEmpAgreement = await prisma.employmentAgreement.findFirst({
+        where: { employeeId: item.assigneeId, status: 'ACTIVE' },
+        include: { compensations: { orderBy: { effectiveFrom: 'desc' }, take: 1 } },
+      });
+      const pct = Number(item.project.slaPenaltyPercent ?? 5);
+      const baseSalaryMinor = BigInt(activeEmpAgreement?.compensations?.[0]?.grossMinor || 0);
+      const defaultMinor = baseSalaryMinor > BigInt(0)
+        ? BigInt(Math.round((Number(baseSalaryMinor) * pct) / 100))
+        : BigInt(0);
+      const amountMinor =
+        body.deductionAmountNgn !== undefined && body.deductionAmountNgn !== ''
+          ? BigInt(Math.max(0, Math.round(Number(body.deductionAmountNgn) * 100)))
+          : defaultMinor;
+      if (amountMinor <= BigInt(0)) {
+        return NextResponse.json(
+          { error: 'Deduction amount must be greater than 0 (staff salary or custom NGN amount required).' },
+          { status: 400 }
+        );
+      }
+
+      const reason = String(
+        body.reason ||
+          `Project SLA Penalty (${pct}%, grace ${item.project.slaGraceDays ?? 1}d) for ${item.itemKey}: ${item.title} (Due ${item.dueDate || 'N/A'})`
+      ).trim();
+
+      const adj = await prisma.payrollDeductionAdjustment.create({
+        data: {
+          organizationId: item.project.organizationId,
+          employeeId: item.assigneeId,
+          category: 'PROJECT_SLA_PENALTY',
+          direction: 'DEDUCTION',
+          amountMinor,
+          reason,
+          status: 'PROPOSED',
+          proposedById: actor.id,
+        },
+      });
+
+      const updatedItem = await prisma.projectWorkItem.update({
+        where: { id: item.id },
+        data: {
+          slaPenaltyApplied: true,
+          slaPenaltyMinor: amountMinor,
+          deductionAdjustmentId: adj.id,
+        },
+      });
+
+      const member = await prisma.projectMember.findUnique({
+        where: { projectId_employeeId: { projectId: item.projectId, employeeId: item.assigneeId } },
+      });
+      if (member) {
+        await prisma.projectMember.update({
+          where: { id: member.id },
+          data: {
+            salaryDeductionFlagged: true,
+            proposedDeductionMinor: BigInt(member.proposedDeductionMinor || 0) + amountMinor,
+            performanceImpactNote: reason,
+            deductionAdjustmentId: adj.id,
+            slaStatus: 'OVERDUE',
+          },
+        });
+      }
+
+      await logProjectAudit({
+        actorId: actor.id,
+        actorName: actor.legalName,
+        actorRole: actor.role,
+        groupId: item.project.organizationId,
+        subsidiaryId: item.project.organizationId,
+        targetType: 'PROJECT_WORK_ITEM',
+        targetId: item.id,
+        action: 'TASK_SLA_PENALTY_APPLIED',
+        metadata: { itemKey: item.itemKey, employeeId: item.assigneeId, amountMinor: amountMinor.toString(), deductionAdjustmentId: adj.id },
+      });
+      invalidateProjectsWorkspaceCache();
+      return NextResponse.json(serializeBigInt({ success: true, workItem: updatedItem, adjustment: adj }));
+    }
+
+    if (action === 'SUBMIT_TASK_EXCUSE') {
+      const workItemId = String(body.workItemId || '');
+      const excuseNote = String(body.excuseNote || '').trim();
+      if (!workItemId || !excuseNote) {
+        return NextResponse.json({ error: 'workItemId and excuseNote are required.' }, { status: 400 });
+      }
+      const item = await prisma.projectWorkItem.findFirst({
+        where: { id: workItemId, project: { organizationId: { in: allowedSubIds } } },
+        include: { project: true },
+      });
+      if (!item) return NextResponse.json({ error: 'Task not found.' }, { status: 404 });
+      if (!isExecutive && item.assigneeId !== actor.id) {
+        return NextResponse.json({ error: 'You can only submit an excuse for your own assigned task.' }, { status: 403 });
+      }
+
+      const updatedItem = await prisma.projectWorkItem.update({
+        where: { id: item.id },
+        data: {
+          excuseNote,
+          excuseSubmittedAt: new Date(),
+          excuseStatus: 'PENDING',
+        },
+      });
+
+      if (item.deductionAdjustmentId) {
+        await prisma.payrollDeductionAdjustment.update({
+          where: { id: item.deductionAdjustmentId },
+          data: { status: 'DISPUTED', disputeNote: excuseNote },
+        }).catch(() => {});
+      }
+
+      await logProjectAudit({
+        actorId: actor.id,
+        actorName: actor.legalName,
+        actorRole: actor.role,
+        groupId: item.project.organizationId,
+        subsidiaryId: item.project.organizationId,
+        targetType: 'PROJECT_WORK_ITEM',
+        targetId: item.id,
+        action: 'TASK_EXCUSE_SUBMITTED',
+        metadata: { itemKey: item.itemKey, excuseNote },
+      });
+      invalidateProjectsWorkspaceCache();
+      return NextResponse.json(serializeBigInt({ success: true, workItem: updatedItem }));
+    }
+
+    if (action === 'REVIEW_TASK_EXCUSE') {
+      if (!isExecutive) {
+        return NextResponse.json({ error: 'Only GMD or Super Admin can approve or waive task excuses.' }, { status: 403 });
+      }
+      const workItemId = String(body.workItemId || '');
+      const decision = String(body.decision || '').toUpperCase(); // WAIVE | REJECT
+      const reviewNote = String(body.reviewNote || '').trim() || null;
+      if (!workItemId || !['WAIVE', 'REJECT'].includes(decision)) {
+        return NextResponse.json({ error: 'workItemId and decision (WAIVE or REJECT) are required.' }, { status: 400 });
+      }
+      const item = await prisma.projectWorkItem.findFirst({
+        where: { id: workItemId, project: { organizationId: { in: allowedSubIds } } },
+        include: { project: true },
+      });
+      if (!item) return NextResponse.json({ error: 'Task not found.' }, { status: 404 });
+
+      const waived = decision === 'WAIVE';
+      const updatedItem = await prisma.projectWorkItem.update({
+        where: { id: item.id },
+        data: {
+          excuseStatus: waived ? 'APPROVED_WAIVED' : 'REJECTED',
+          excuseReviewedById: actor.id,
+          excuseReviewedAt: new Date(),
+          excuseReviewNote: reviewNote,
+          ...(waived ? { slaPenaltyApplied: false, slaPenaltyMinor: BigInt(0) } : {}),
+        },
+      });
+
+      if (item.deductionAdjustmentId) {
+        await prisma.payrollDeductionAdjustment.update({
+          where: { id: item.deductionAdjustmentId },
+          data: {
+            status: waived ? 'REJECTED' : 'APPROVED',
+            reviewedById: actor.id,
+            reviewedAt: new Date(),
+            disputeNote: reviewNote ? `${item.excuseNote || ''}\n[Admin Review]: ${reviewNote}`.trim() : item.excuseNote,
+          },
+        }).catch(() => {});
+      }
+
+      if (item.assigneeId) {
+        const remaining = await prisma.projectWorkItem.findMany({
+          where: { projectId: item.projectId, assigneeId: item.assigneeId, slaPenaltyApplied: true },
+          select: { slaPenaltyMinor: true },
+        });
+        const totalMinor = remaining.reduce((s, r) => s + BigInt(r.slaPenaltyMinor || 0), BigInt(0));
+        await prisma.projectMember.updateMany({
+          where: { projectId: item.projectId, employeeId: item.assigneeId },
+          data: {
+            salaryDeductionFlagged: totalMinor > BigInt(0),
+            proposedDeductionMinor: totalMinor,
+          },
+        });
+      }
+
+      await logProjectAudit({
+        actorId: actor.id,
+        actorName: actor.legalName,
+        actorRole: actor.role,
+        groupId: item.project.organizationId,
+        subsidiaryId: item.project.organizationId,
+        targetType: 'PROJECT_WORK_ITEM',
+        targetId: item.id,
+        action: waived ? 'TASK_EXCUSE_WAIVED' : 'TASK_EXCUSE_REJECTED',
+        metadata: { itemKey: item.itemKey, decision, reviewNote },
+      });
+      invalidateProjectsWorkspaceCache();
+      return NextResponse.json(serializeBigInt({ success: true, workItem: updatedItem }));
+    }
+
+    const memberId = String(body.memberId || '');
     if (!memberId) return NextResponse.json({ error: 'memberId is required.' }, { status: 400 });
 
     const existing = await prisma.projectMember.findFirst({

@@ -53,6 +53,8 @@ export default function JiraIssueSidePanel({
   const [logDesc, setLogDesc] = useState('');
   const [depTargetId, setDepTargetId] = useState('');
   const [depType, setDepType] = useState('BLOCKS');
+  const [excuseNote, setExcuseNote] = useState(item.excuseNote || '');
+  const [excuseFeedback, setExcuseFeedback] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const customFields = useMemo(() => {
@@ -101,6 +103,36 @@ export default function JiraIssueSidePanel({
           userStory: userStory.trim(),
         }),
       });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const todayStr = new Date().toISOString().split('T')[0];
+  const isTaskDone = ['DONE', 'ACCEPTED', 'ARCHIVED'].includes(String(item.status || '').toUpperCase());
+  const isOverdue = Boolean(item.dueDate && !isTaskDone && todayStr > item.dueDate);
+  const showExcuseBox = isOverdue || item.slaPenaltyApplied || Boolean(item.excuseNote);
+
+  const submitExcuse = async () => {
+    if (!excuseNote.trim()) return;
+    setBusy(true);
+    setExcuseFeedback(null);
+    try {
+      const res = await fetch('/api/projects/staff-timelines', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'SUBMIT_TASK_EXCUSE',
+          workItemId: item.id,
+          excuseNote: excuseNote.trim(),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to submit excuse');
+      setExcuseFeedback('Excuse submitted to Admin for waiver review.');
+      await onRefresh();
+    } catch (err: any) {
+      setExcuseFeedback(err?.message || 'Could not submit excuse.');
     } finally {
       setBusy(false);
     }
@@ -417,6 +449,65 @@ export default function JiraIssueSidePanel({
                 className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
               />
             </div>
+
+            {showExcuseBox && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase text-rose-800">
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                    SLA Deadline &amp; Delay Excuse
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {item.slaPenaltyApplied && (
+                      <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
+                        Penalty Flagged: ₦{(Number(item.slaPenaltyMinor || 0) / 100).toLocaleString()}
+                      </span>
+                    )}
+                    {item.excuseStatus === 'PENDING' && (
+                      <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-extrabold text-indigo-700">
+                        EXCUSE PENDING ADMIN REVIEW
+                      </span>
+                    )}
+                    {item.excuseStatus === 'APPROVED_WAIVED' && (
+                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-extrabold text-emerald-700">
+                        EXCUSE APPROVED &amp; WAIVED
+                      </span>
+                    )}
+                    {item.excuseStatus === 'REJECTED' && (
+                      <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-extrabold text-rose-700">
+                        EXCUSE REJECTED
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <p className="text-[11px] text-rose-700">
+                  Missed deadlines past the project grace period incur a salary deduction in HR &amp; Finance unless waived by Admin.
+                </p>
+                <textarea
+                  rows={2}
+                  value={excuseNote}
+                  onChange={(e) => setExcuseNote(e.target.value)}
+                  placeholder="Write your reason/excuse to Admin explaining why this task missed its deadline..."
+                  className="w-full rounded-lg border border-rose-200 bg-white px-3 py-2 text-xs text-slate-800"
+                />
+                {item.excuseReviewNote && (
+                  <div className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px] text-slate-700">
+                    <strong>Admin Review:</strong> {item.excuseReviewNote}
+                  </div>
+                )}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-emerald-700">{excuseFeedback || ''}</span>
+                  <button
+                    type="button"
+                    disabled={busy || !excuseNote.trim()}
+                    onClick={() => void submitExcuse()}
+                    className="rounded-lg bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    Submit Excuse for Waiver
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Subtasks Checklist */}

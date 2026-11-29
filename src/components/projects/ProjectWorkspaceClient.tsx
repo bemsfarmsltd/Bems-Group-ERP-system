@@ -1395,6 +1395,7 @@ export default function ProjectWorkspaceClient() {
               ) : activeSection === 'staff_timelines' ? (
                 <ProjectStaffTimelinesView
                   projects={filteredProjects}
+                  workItems={workItems}
                   staffOptions={staffOptions}
                   isExecutive={Boolean(data?.actor?.role && ['GMD', 'SUPER_ADMIN', 'SYSTEM_ADMIN'].includes(String(data.actor.role).toUpperCase()))}
                   onRefresh={loadWorkspace}

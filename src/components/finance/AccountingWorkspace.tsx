@@ -7,7 +7,7 @@ import { walletMoney } from '@/components/wallet/WalletView';
 
 const { primary, secondary, input, card } = financeWorkspaceStyles;
 const endpoint = '/api/finance/accounting';
-const tabs = ['General ledger', 'Statements', 'Bank reconciliation', 'Bills & invoices', 'Period close', 'Cash forecast', 'Fixed assets'] as const;
+const tabs = ['General ledger', 'Statements', 'Bank reconciliation', 'Bills & invoices', 'Period close', 'Cash forecast', 'Fixed assets', 'Project SLA deductions'] as const;
 type Tab = (typeof tabs)[number];
 type Account = { id: string; code: string; name: string; kind: string; cash: boolean };
 type Report = { code: string; name: string; kind: string; movementMinor: string; endingMinor: string };
@@ -28,6 +28,7 @@ type FinanceData = {
   cashBalanceMinor: string; forecast: { week: string; amountMinor: string }[];
   cashPlan: { id: string; date: string; label: string; amountMinor: string }[];
   assets: { id: string; tag: string; name: string; location: string; costMinor: string; depreciationMinor: string; disposedOn: string | null; nextPosting: string | null }[];
+  projectSlaDeductions?: { id: string; amountMinor: string; reason: string; status: string; disputeNote?: string | null; createdAt: string; employee?: { id: string; legalName: string; employeeNumber: string } | null }[];
 };
 
 type Option = [value: string, label: string];
@@ -608,6 +609,31 @@ export function AccountingWorkspace({ scope }: { scope: string }) {
             </div>],
         }))} />
       </Panel>}
+      {tab === 'Project SLA deductions' && (
+        <Panel
+          title="Project SLA Salary Deductions & Waivers"
+          description="Overdue project task deductions synced from Projects & HR Payroll. Waived excuses are marked REJECTED and excluded from payroll deduction."
+        >
+          <Table
+            headers={['Staff', 'Reason / Task', 'Amount', 'Status', 'Staff Excuse / Admin Review', 'Date']}
+            rows={(result.projectSlaDeductions || []).map((d) => ({
+              id: d.id,
+              cells: [
+                d.employee ? `${d.employee.legalName} (${d.employee.employeeNumber})` : 'Staff',
+                d.reason,
+                money(d.amountMinor),
+                <Badge
+                  key={d.id}
+                  label={d.status === 'REJECTED' ? 'WAIVED' : d.status}
+                  tone={d.status === 'REJECTED' ? 'green' : d.status === 'DISPUTED' ? 'amber' : d.status === 'APPROVED' || d.status === 'APPLIED' ? 'red' : 'slate'}
+                />,
+                d.disputeNote || '—',
+                String(d.createdAt || '').slice(0, 10),
+              ],
+            }))}
+          />
+        </Panel>
+      )}
     </>}
     {operation && <div className="template-modal" role="dialog" aria-modal="true" aria-label={operation.title}>
       <div className="template-modal-card" style={{ maxHeight: '90vh', overflowY: 'auto' }}>

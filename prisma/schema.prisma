@@ -1833,6 +1833,8 @@ model Project {
   approvedBudgetMinor BigInt          @default(0)
   currency           String           @default("NGN")
   progressPercent    Int              @default(0)
+  slaPenaltyPercent  Float            @default(5.0)
+  slaGraceDays       Int              @default(1)
   version            Int              @default(1)
   createdById        String
   createdAt          DateTime         @default(now())
@@ -1972,6 +1974,15 @@ model ProjectWorkItem {
   acceptanceCriteria String?
   labelsJson         String?
   customFieldsJson   String?
+  slaPenaltyApplied  Boolean           @default(false)
+  slaPenaltyMinor    BigInt            @default(0)
+  deductionAdjustmentId String?
+  excuseNote         String?
+  excuseSubmittedAt  DateTime?
+  excuseStatus       String?
+  excuseReviewedById String?
+  excuseReviewedAt   DateTime?
+  excuseReviewNote   String?
   version            Int               @default(1)
   createdAt          DateTime          @default(now())
   updatedAt          DateTime          @updatedAt
