@@ -1,4 +1,5 @@
 import { buildAndSendGmdMorningDigest } from "@/lib/notifications/morning-digest";
+import { sendPaydayReminder } from "@/lib/notifications/payday-reminder";
 
 declare global {
   // eslint-disable-next-line no-var
@@ -23,6 +24,9 @@ export function ensureMorningDigestSchedulerStarted() {
       const lagosHour = parseInt(hourStr, 10);
       if (!Number.isNaN(lagosHour) && lagosHour >= 8) {
         await buildAndSendGmdMorningDigest({ force: false });
+        await sendPaydayReminder({ force: false }).catch((err) =>
+          console.error("[PaydayReminder Scheduler] Send failed:", err)
+        );
       }
     } catch (err) {
       console.error("[MorningDigest Scheduler] Check failed:", err);
