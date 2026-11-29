@@ -22,8 +22,10 @@ import ProjectHandoverVaultView from '@/components/projects/ProjectHandoverVault
 import ProjectStaffTimelinesView from '@/components/projects/ProjectStaffTimelinesView';
 import ProjectTeamsChatView from '@/components/projects/ProjectTeamsChatView';
 import QuickCreateIssueModal from '@/components/projects/QuickCreateIssueModal';
+import JiraIssueSidePanel from '@/components/projects/methodology/JiraIssueSidePanel';
+import { parseWorkflowColumns } from '@/components/projects/methodology/types';
 
-type StaffTab = 'projects' | 'tasks' | 'chat' | 'handover' | 'team_lead';
+type StaffTab = 'projects' | 'tasks' | 'timesheets' | 'chat' | 'handover' | 'team_lead';
 
 function computeDaysDelta(targetDate?: string | null): { text: string; overdue: boolean } {
   if (!targetDate) return { text: 'No deadline set', overdue: false };
@@ -41,6 +43,16 @@ export default function StaffProjectsPortalClient() {
   const [error, setError] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [createDefaults, setCreateDefaults] = useState<{ status?: string; dueDate?: string }>({});
+  const [selectedWorkItemId, setSelectedWorkItemId] = useState<string | null>(null);
+  const [timeForm, setTimeForm] = useState({
+    projectId: '',
+    workItemId: '',
+    workDate: new Date().toISOString().split('T')[0],
+    hours: '4',
+    isBillable: true,
+    description: '',
+  });
+  const [loggingTime, setLoggingTime] = useState(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -71,6 +83,23 @@ export default function StaffProjectsPortalClient() {
   const departments: any[] = data?.departments || [];
   const activityLogs: any[] = data?.activityLogs || [];
   const subscribedWorkItemIds: string[] = data?.subscribedWorkItemIds || [];
+  const milestones: any[] = data?.milestones || [];
+  const timeEntries: any[] = data?.timeEntries || [];
+
+  const myTimeEntries = useMemo(
+    () => timeEntries.filter((t) => t.employeeId === actor.id || t.employee?.id === actor.id),
+    [timeEntries, actor.id]
+  );
+
+  const selectedWorkItem = useMemo(
+    () => (selectedWorkItemId ? workItems.find((w) => w.id === selectedWorkItemId) || null : null),
+    [selectedWorkItemId, workItems]
+  );
+
+  const selectedItemProject = useMemo(
+    () => (selectedWorkItem ? projects.find((p) => p.id === selectedWorkItem.projectId) || projects[0] || null : null),
+    [selectedWorkItem, projects]
+  );
 
   const ledProjects = useMemo(
     () => projects.filter((p) => p.teamLeadId === actor.id),
@@ -222,7 +251,8 @@ export default function StaffProjectsPortalClient() {
             [
               ['projects', 'My Projects & Timelines', CalendarClock],
               ['tasks', 'My Tasks & Board', ListChecks],
-              ['chat', 'Project Chat', MessageSquare],
+              ['timesheets', 'Timesheets & Hours', Clock],
+              ['chat', 'Project Chat (Slack)', MessageSquare],
               ['handover', 'Handover, Tools, Vault & Media', KeyRound],
               ...(ledProjects.length > 0 ? [['team_lead', 'Team Lead Controls', Crown] as const] : []),
             ] as const
@@ -376,9 +406,160 @@ export default function StaffProjectsPortalClient() {
               setCreateDefaults(defs || {});
               setShowCreateModal(true);
             }}
-            onSelectWorkItem={() => {}}
+            onSelectWorkItem={(item) => setSelectedWorkItemId(item.id)}
             onSaveView={async () => {}}
           />
+        )}
+
+        {tab === 'timesheets' && (
+          <div className="space-y-4">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const targetProjectId = timeForm.projectId || projects[0]?.id;
+                if (!targetProjectId || !timeForm.description.trim() || Number(timeForm.hours) <= 0) return;
+                setLoggingTime(true);
+                try {
+                  const res = await fetch('/api/projects?view=staff', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      action: 'LOG_TIME_ENTRY',
+                      projectId: targetProjectId,
+                      workItemId: timeForm.workItemId || null,
+                      workDate: timeForm.workDate,
+                      hours: Number(timeForm.hours),
+                      isBillable: timeForm.isBillable,
+                      description: timeForm.description.trim(),
+                    }),
+                  });
+                  if (res.ok) {
+                    setTimeForm((prev) => ({ ...prev, hours: '4', description: '' }));
+                    await loadData();
+                  }
+                } finally {
+                  setLoggingTime(false);
+                }
+              }}
+              className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm grid grid-cols-1 md:grid-cols-12 gap-3 items-end text-xs"
+            >
+              <div className="md:col-span-3">
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Project</label>
+                <select
+                  value={timeForm.projectId || projects[0]?.id || ''}
+                  onChange={(e) => setTimeForm((p) => ({ ...p, projectId: e.target.value }))}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-bold text-slate-900"
+                >
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.projectCode} · {p.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="md:col-span-3">
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Task / Ticket (Optional)</label>
+                <select
+                  value={timeForm.workItemId}
+                  onChange={(e) => setTimeForm((p) => ({ ...p, workItemId: e.target.value }))}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-semibold text-slate-800"
+                >
+                  <option value="">General Project Work</option>
+                  {workItems.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.itemKey} · {w.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Date</label>
+                <input
+                  type="date"
+                  value={timeForm.workDate}
+                  onChange={(e) => setTimeForm((p) => ({ ...p, workDate: e.target.value }))}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2"
+                />
+              </div>
+              <div className="md:col-span-1">
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Hours</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0.5"
+                  max="24"
+                  required
+                  value={timeForm.hours}
+                  onChange={(e) => setTimeForm((p) => ({ ...p, hours: e.target.value }))}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 font-bold"
+                />
+              </div>
+              <div className="md:col-span-3 flex items-end gap-2">
+                <div className="flex-1">
+                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Work Summary</label>
+                  <input
+                    required
+                    value={timeForm.description}
+                    onChange={(e) => setTimeForm((p) => ({ ...p, description: e.target.value }))}
+                    placeholder="What did you complete?"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={loggingTime || projects.length === 0}
+                  className="rounded-xl bg-orange-600 px-4 py-2 font-bold text-white hover:bg-orange-700 shrink-0"
+                >
+                  {loggingTime ? 'Saving...' : '+ Log Hours'}
+                </button>
+              </div>
+            </form>
+
+            <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-x-auto">
+              <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between text-xs">
+                <span className="font-extrabold text-slate-900">My Logged Timesheets ({myTimeEntries.length})</span>
+                <span className="font-bold text-orange-700">
+                  Total: {myTimeEntries.reduce((s, t) => s + Number(t.hours || 0), 0).toFixed(1)} hrs
+                </span>
+              </div>
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-[10px] font-bold uppercase text-slate-500">
+                    <th className="py-2.5 px-4">Date</th>
+                    <th className="py-2.5 px-4">Project</th>
+                    <th className="py-2.5 px-4">Work Summary</th>
+                    <th className="py-2.5 px-4">Hours</th>
+                    <th className="py-2.5 px-4">Approval</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {myTimeEntries.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-8 text-center text-slate-400">
+                        No hours logged yet. Use the form above to log your daily project hours.
+                      </td>
+                    </tr>
+                  ) : (
+                    myTimeEntries.map((te: any) => (
+                      <tr key={te.id} className="hover:bg-slate-50">
+                        <td className="py-2.5 px-4 font-semibold text-slate-700">{te.workDate}</td>
+                        <td className="py-2.5 px-4 font-mono font-bold text-orange-700">
+                          {te.project?.projectCode || projects.find((p) => p.id === te.projectId)?.projectCode || '—'}
+                        </td>
+                        <td className="py-2.5 px-4 text-slate-900">{te.description}</td>
+                        <td className="py-2.5 px-4 font-extrabold text-slate-900">{te.hours}h</td>
+                        <td className="py-2.5 px-4">
+                          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold text-slate-700">
+                            {te.approvalStatus || 'PENDING'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
         )}
 
         {tab === 'chat' && (
@@ -426,6 +607,22 @@ export default function StaffProjectsPortalClient() {
         defaultStatus={createDefaults.status}
         defaultDueDate={createDefaults.dueDate}
       />
+
+      {selectedWorkItem && selectedItemProject && (
+        <JiraIssueSidePanel
+          item={selectedWorkItem}
+          project={selectedItemProject}
+          allProjectItems={workItems.filter((w) => w.projectId === selectedItemProject.id)}
+          staffOptions={staffOptions}
+          sprints={sprints.filter((s) => !s.projectId || s.projectId === selectedItemProject.id)}
+          milestones={milestones.filter((m) => m.projectId === selectedItemProject.id)}
+          columns={parseWorkflowColumns(selectedItemProject)}
+          timeEntries={timeEntries}
+          onClose={() => setSelectedWorkItemId(null)}
+          onPatchWorkItem={handlePatchWorkItem}
+          onRefresh={loadData}
+        />
+      )}
     </div>
   );
 }
