@@ -133,8 +133,12 @@ export async function GET(request: Request) {
       netMinor: Number(item.netMinor),
       netFormatted: formatNaira(item.netMinor),
       disbursementId: disbursement?.id || null,
-      paymentStatus: disbursement?.status || (item.status==='WALLET_CREDITED'?'WALLET_CREDITED':item.batch.status === 'APPROVED' ? 'APPROVED_FOR_PAYMENT' : 'PREPARED'),
-      paidAt: disbursement?.paidAt || null,
+      paymentStatus: disbursement?.status
+        || ((item.status === 'PAID' || item.batch.status === 'PAID') ? 'PAID'
+        : item.status === 'WALLET_CREDITED' ? 'WALLET_CREDITED'
+        : item.batch.status === 'APPROVED' ? 'APPROVED_FOR_PAYMENT'
+        : 'PREPARED'),
+      paidAt: disbursement?.paidAt || ((item.status === 'PAID' || item.batch.status === 'PAID') ? (item.batch.approvedAt || null) : null),
       bankName: disbursement?.bankName || employee.salaryBankName || employee.bankName || 'Not set',
       reference: disbursement?.externalReference || null,
       receipt: disbursement?.receipt ? { fileName: disbursement.receipt.fileName, url: disbursement.receipt.fileUrl } : null,
