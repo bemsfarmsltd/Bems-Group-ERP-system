@@ -554,6 +554,14 @@ export async function GET(req: Request) {
       (w) => w.assigneeId === actor.id && !['DONE', 'ACCEPTED', 'ARCHIVED'].includes(w.status)
     ).length;
 
+    const primaryAssignment = await prisma.employeeAssignment.findFirst({
+      where: { employeeId: actor.id, status: 'ACTIVE' },
+      orderBy: [{ isPrimary: 'desc' }, { startsOn: 'asc' }],
+      include: {
+        subsidiary: { select: { id: true, legalName: true, code: true, type: true, logoUrl: true, brandColor: true } },
+      },
+    });
+
     const responsePayload = serializeBigInt({
         success: true,
         actor: {
@@ -561,6 +569,7 @@ export async function GET(req: Request) {
           legalName: actor.legalName,
           role: actor.role,
           customAdminPermissions: actor.customAdminPermissions || null,
+          primarySubsidiary: primaryAssignment?.subsidiary || null,
         },
         projects: visibleProjects,
         workItems: visibleWorkItems,

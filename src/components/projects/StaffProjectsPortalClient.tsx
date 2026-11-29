@@ -272,7 +272,11 @@ export default function StaffProjectsPortalClient() {
 
   const activeNav = navGroups.flatMap((g) => g.items).find((i) => i.id === section) || navGroups[0].items[0];
 
-  const activeSub = (data?.subsidiaries || [])[0] || null;
+  const activeSub =
+    data?.actor?.primarySubsidiary ||
+    (data?.subsidiaries || []).find((s: any) => String(s.type || '').toUpperCase() !== 'GROUP') ||
+    (data?.subsidiaries || [])[0] ||
+    null;
   const activeBrandColor = String(activeSub?.brandColor || '#ea580c');
   const activeBrandLogo = String(activeSub?.logoUrl || '/bems-group-logo.png?v=20261024');
   const activeBrandName = String(activeSub?.legalName || 'BEMS GROUP');
@@ -378,7 +382,7 @@ export default function StaffProjectsPortalClient() {
         {/* Top White Header Bar */}
         <header className="sticky top-0 z-30 border-b border-slate-200 bg-white px-6 py-3 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="text-sm font-extrabold text-slate-900">BEMS Group · Staff Project Workspace</div>
+            <div className="text-sm font-extrabold text-slate-900">{activeBrandName} · Staff Project Workspace</div>
             <div className="text-[11px] text-slate-500">
               {selectedProjectHub
                 ? `${selectedProjectHub.projectCode} · ${selectedProjectHub.title}`
