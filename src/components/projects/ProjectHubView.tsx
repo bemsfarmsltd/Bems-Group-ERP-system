@@ -552,75 +552,11 @@ export default function ProjectHubView({
             </div>
           )}
         </div>
-
-        {/* Clean Jira / Linear-Style Underline Navigation Bar (100% Uniform Pill Counts) */}
-        <div className="flex items-center gap-1 overflow-x-auto border-t border-slate-100 bg-slate-50/40 px-6 rounded-b-2xl">
-          {[
-            ...methodologyTabs,
-            {
-              id: 'docs_product',
-              label: 'Charter, Discovery & PRDs',
-              count: (project.documents || []).length + (project.members || []).length,
-              icon: BookOpen,
-            },
-            {
-              id: 'resources_time',
-              label: 'Capacity, Timesheets & Chat',
-              count: (timeEntries || []).filter((t: any) => t.projectId === project.id || t.project?.id === project.id).length,
-              icon: Clock,
-            },
-            {
-              id: 'raid_governance',
-              label: 'RAID, Changes & Status',
-              count:
-                (project.risks || []).length +
-                (project.changeRequests || []).length +
-                (project.decisions || []).length,
-              icon: ShieldAlert,
-            },
-            {
-              id: 'production_ops',
-              label: 'QA, Releases, DevOps & Handover',
-              count:
-                releases.filter((r: any) => r.projectId === project.id || !r.projectId).length +
-                (project.credentialEntries || []).length +
-                (project.staffHandovers || []).length,
-              icon: Rocket,
-            },
-            { id: 'subprojects', label: 'Sub-Projects', count: subProjects.length, icon: FolderTree },
-            { id: 'finance', label: 'Finance & Burn', count: projExpenditures.length, icon: DollarSign },
-            { id: 'staff', label: 'Staff & Leave', icon: Users },
-            { id: 'kpi', label: 'KPIs', icon: Award },
-            { id: 'dependencies', label: 'Dependencies', count: depEdges.length, icon: GitBranch },
-          ].map((t: any) => {
-            const Icon = t.icon;
-            const active = tab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTab(t.id)}
-                className={`relative inline-flex items-center gap-1.5 whitespace-nowrap px-3 py-2.5 text-xs font-semibold transition border-b-2 ${
-                  active
-                    ? 'border-orange-600 text-slate-900'
-                    : 'border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300'
-                }`}
-              >
-                <Icon className={`h-3.5 w-3.5 ${active ? 'text-orange-600' : 'text-slate-400'}`} />
-                <span>{t.label}</span>
-                {typeof t.count === 'number' && (
-                  <span className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold ${
-                    active ? 'bg-orange-100 text-orange-700' : 'bg-slate-200/70 text-slate-600'
-                  }`}>
-                    {t.count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
       </div>
 
+      {/* Main Workspace (Left/Center) + Vertical Right-Hand Project Navigation Rail */}
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_236px] gap-4 items-start">
+        <div className="min-w-0 space-y-4">
       {/* Methodology-Specific Workspace Views */}
       {(tab === 'primary' || tab === 'secondary' || tab === 'tertiary') && (
         <ProjectMethodologyWorkspace
@@ -977,6 +913,99 @@ export default function ProjectHubView({
           )}
         </div>
       )}
+        </div>
+
+        {/* Vertical Right-Hand Project Navigation Rail */}
+        <aside className="xl:sticky xl:top-4 rounded-2xl border border-slate-200/90 bg-white p-2.5 shadow-sm space-y-3">
+          {[
+            {
+              group: `${methodKey} Execution`,
+              items: methodologyTabs,
+            },
+            {
+              group: 'Product & Systems',
+              items: [
+                {
+                  id: 'docs_product',
+                  label: 'Charter, Discovery & PRDs',
+                  count: (project.documents || []).length + (project.members || []).length,
+                  icon: BookOpen,
+                },
+                {
+                  id: 'production_ops',
+                  label: 'Integrations, Vault & QA',
+                  count:
+                    releases.filter((r: any) => r.projectId === project.id || !r.projectId).length +
+                    (project.credentialEntries || []).length +
+                    (project.staffHandovers || []).length,
+                  icon: Rocket,
+                },
+                {
+                  id: 'raid_governance',
+                  label: 'RAID, Changes & Status',
+                  count:
+                    (project.risks || []).length +
+                    (project.changeRequests || []).length +
+                    (project.decisions || []).length,
+                  icon: ShieldAlert,
+                },
+              ],
+            },
+            {
+              group: 'Team, Scope & Finance',
+              items: [
+                {
+                  id: 'resources_time',
+                  label: 'Capacity, Time & Chat',
+                  count: (timeEntries || []).filter((t: any) => t.projectId === project.id || t.project?.id === project.id).length,
+                  icon: Clock,
+                },
+                { id: 'subprojects', label: 'Sub-Projects', count: subProjects.length, icon: FolderTree },
+                { id: 'finance', label: 'Finance & Burn', count: projExpenditures.length, icon: DollarSign },
+                { id: 'staff', label: 'Staff & Leave', count: (project.members || []).length, icon: Users },
+                { id: 'kpi', label: 'Strategic KPIs', icon: Award },
+                { id: 'dependencies', label: 'Dependencies', count: depEdges.length, icon: GitBranch },
+              ],
+            },
+          ].map((sec) => (
+            <div key={sec.group} className="space-y-1">
+              <div className="px-2.5 pt-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                {sec.group}
+              </div>
+              {sec.items.map((t: any) => {
+                const Icon = t.icon;
+                const active = tab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setTab(t.id)}
+                    className={`w-full flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-semibold transition ${
+                      active
+                        ? 'bg-orange-50 text-orange-700 border border-orange-200/80 font-bold shadow-2xs'
+                        : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 border border-transparent'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Icon className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-orange-600' : 'text-slate-400'}`} />
+                      <span className="truncate">{t.label}</span>
+                    </span>
+                    {typeof t.count === 'number' && (
+                      <span
+                        className={`shrink-0 rounded-full px-1.5 py-0.2 text-[10px] font-bold ${
+                          active ? 'bg-orange-600 text-white' : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {t.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </aside>
+      </div>
 
       {showSubProjectModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 p-4">

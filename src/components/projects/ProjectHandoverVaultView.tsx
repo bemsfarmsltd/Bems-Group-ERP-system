@@ -395,30 +395,327 @@ export default function ProjectHandoverVaultView({
           </div>
         </div>
 
-        {/* Submission Action Buttons (Opens Clean Modal so Admin view is 100% an inspection ledger) */}
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setSubmitProjectId(activeProject?.id || projects[0]?.id || '');
-              setShowSubmitModal('handover');
-            }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50 shadow-2xs"
-          >
-            <Wrench className="h-3.5 w-3.5 text-indigo-600" /> + Submit Docs &amp; Tech Used
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setSubmitProjectId(activeProject?.id || projects[0]?.id || '');
-              setShowSubmitModal('credential');
-            }}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-orange-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-orange-700 shadow-2xs"
-          >
-            <KeyRound className="h-3.5 w-3.5" /> + Submit Tool, Credential / Subscription
-          </button>
-        </div>
+        {/* Right Indicator / Staff Submission Controls */}
+        {!isExecutive ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setSubmitProjectId(activeProject?.id || projects[0]?.id || '');
+                setShowSubmitModal('handover');
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50 shadow-2xs"
+            >
+              <Wrench className="h-3.5 w-3.5 text-indigo-600" /> + Submit Docs &amp; Tech Used
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSubmitProjectId(activeProject?.id || projects[0]?.id || '');
+                setShowSubmitModal('credential');
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-orange-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-orange-700 shadow-2xs"
+            >
+              <KeyRound className="h-3.5 w-3.5" /> + Submit Tool, Credential / Subscription
+            </button>
+          </div>
+        ) : (
+          <div className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-bold text-slate-600">
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+            <span>Staff Submit via Staff Portal · Admin View &amp; Decrypt Only</span>
+          </div>
+        )}
       </div>
+
+      {/* =====================================================================
+          STAFF-ONLY INLINE SUBMISSION WORKSPACE (SHOWN ONLY ON STAFF PORTAL)
+         ===================================================================== */}
+      {!isExecutive && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          {/* Left Form: Staff Submit Documentation & Technologies Used */}
+          <form
+            onSubmit={handleSubmitHandover}
+            className="lg:col-span-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-3 text-xs"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <div>
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-600">
+                  Staff Portal Submission → Admin Handover Ledger
+                </span>
+                <h4 className="text-sm font-black text-slate-900">
+                  Submit Documentation &amp; Technologies / Tools Used
+                </h4>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Target Project / Sub-Project</label>
+              <select
+                required
+                value={submitProjectId || activeProject?.id || ''}
+                onChange={(e) => setSubmitProjectId(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-bold text-slate-900"
+              >
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.projectCode} · {p.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <input
+              required
+              value={docTitle}
+              onChange={(e) => setDocTitle(e.target.value)}
+              placeholder="Documentation title (e.g. SmartAIRS Lagos API & Runbook)"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-semibold"
+            />
+            <input
+              value={docUrl}
+              onChange={(e) => setDocUrl(e.target.value)}
+              placeholder="External doc link (Notion / Google Docs / Confluence URL, optional)"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2"
+            />
+            <textarea
+              required
+              rows={3}
+              value={docSummary}
+              onChange={(e) => setDocSummary(e.target.value)}
+              placeholder="Architecture, operational SOPs, deployment steps, or field handover summary..."
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3"
+            />
+
+            <div>
+              <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                Technologies, Tools, or Equipment Used
+              </label>
+              <div className="flex gap-2">
+                <input
+                  value={techInput}
+                  onChange={(e) => setTechInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddTech();
+                    }
+                  }}
+                  placeholder="e.g. Next.js, PostgreSQL, Supabase, POS Terminal..."
+                  className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddTech}
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 font-bold text-slate-800 hover:bg-slate-50"
+                >
+                  + Add
+                </button>
+              </div>
+              {technologies.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {technologies.map((t) => (
+                    <span
+                      key={t}
+                      className="inline-flex items-center gap-1 rounded-full bg-orange-50 border border-orange-200 px-2.5 py-0.5 text-[11px] font-bold text-orange-800"
+                    >
+                      {t}
+                      <button
+                        type="button"
+                        onClick={() => setTechnologies((prev) => prev.filter((x) => x !== t))}
+                      >
+                        ✕
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              disabled={busy}
+              className="w-full rounded-xl bg-slate-900 py-2.5 font-bold text-white hover:bg-slate-800"
+            >
+              {busy ? 'Submitting...' : 'Submit My Documentation & Tech Stack'}
+            </button>
+          </form>
+
+          {/* Right Form: Staff Submit Project Tool, Login Credential, Auth Token & Subscription */}
+          <form
+            onSubmit={handleAddCredential}
+            className="lg:col-span-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-3 text-xs"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <div>
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-orange-600">
+                  Staff Submission → Admin-Only Vault
+                </span>
+                <h4 className="text-sm font-black text-slate-900">
+                  Add Project Tool, Login Credential, Auth Token &amp; Subscription
+                </h4>
+              </div>
+              <span className="rounded-full bg-slate-900 px-2.5 py-0.5 text-[10px] font-bold text-white">
+                AES-256-GCM
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Project</label>
+                <select
+                  required
+                  value={submitProjectId || activeProject?.id || ''}
+                  onChange={(e) => setSubmitProjectId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 font-bold"
+                >
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.projectCode} · {p.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Category</label>
+                <select
+                  value={credCategory}
+                  onChange={(e) => setCredCategory(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 font-bold"
+                >
+                  {CRED_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Environment</label>
+                <select
+                  value={credEnv}
+                  onChange={(e) => setCredEnv(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 font-bold"
+                >
+                  <option value="PROD">PRODUCTION</option>
+                  <option value="STAGING">STAGING</option>
+                  <option value="DEV">DEVELOPMENT</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Tool / Platform / Technology
+                </label>
+                <input
+                  required
+                  value={toolName}
+                  onChange={(e) => setToolName(e.target.value)}
+                  placeholder="e.g. AWS, Vercel, GitHub PAT, Supabase"
+                  className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Login / Console / Docs URL
+                </label>
+                <input
+                  value={loginUrl}
+                  onChange={(e) => setLoginUrl(e.target.value)}
+                  placeholder="https://..."
+                  className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Account Username / Email / Key ID
+                </label>
+                <input
+                  required
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder="devops@bemserp.work"
+                  className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Password / API Key / PAT / Auth Secret
+                </label>
+                <input
+                  required
+                  type="password"
+                  value={secret}
+                  onChange={(e) => setSecret(e.target.value)}
+                  placeholder="Encrypted before DB storage"
+                  className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono"
+                />
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-orange-200 bg-orange-50/40 p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-orange-700 flex items-center gap-1">
+                  <DollarSign className="h-3.5 w-3.5" /> Subscription &amp; Finance Billing Connection
+                </span>
+                <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={connectToFinance}
+                    onChange={(e) => setConnectToFinance(e.target.checked)}
+                    className="rounded border-slate-300 text-orange-600"
+                  />
+                  Auto-Raise Finance Requisition
+                </label>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <input
+                  type="number"
+                  value={costNgn}
+                  onChange={(e) => setCostNgn(e.target.value)}
+                  placeholder="Cost (₦)"
+                  className="rounded-lg border border-slate-200 bg-white px-2 py-1 font-bold"
+                />
+                <select
+                  value={billingCycle}
+                  onChange={(e) => setBillingCycle(e.target.value)}
+                  className="rounded-lg border border-slate-200 bg-white px-2 py-1 font-bold"
+                >
+                  <option value="MONTHLY">Monthly</option>
+                  <option value="ANNUAL">Annual</option>
+                  <option value="ONE_OFF">One-Off</option>
+                  <option value="FREE_TIER">Free Tier (₦0)</option>
+                </select>
+                <input
+                  type="date"
+                  value={renewalDate}
+                  onChange={(e) => setRenewalDate(e.target.value)}
+                  className="rounded-lg border border-slate-200 bg-white px-2 py-1"
+                />
+              </div>
+            </div>
+
+            <input
+              value={credNotes}
+              onChange={(e) => setCredNotes(e.target.value)}
+              placeholder="2FA phone/authenticator owner, webhook secret notes, or documentation URL..."
+              className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5"
+            />
+
+            <button
+              type="submit"
+              disabled={busy}
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-orange-600 py-2.5 font-bold text-white hover:bg-orange-700"
+            >
+              <KeyRound className="h-3.5 w-3.5" /> Save to Admin-Only Encrypted Vault
+            </button>
+          </form>
+        </div>
+      )}
 
       {/* =====================================================================
           TAB 1: ADMIN INSPECTION LEDGER OF ALL STAFF-SUBMITTED CREDENTIALS, TOOLS, AUTH & FINANCE SUBSCRIPTIONS
@@ -449,19 +746,9 @@ export default function ProjectHandoverVaultView({
               <div>
                 <h4 className="text-sm font-black text-slate-800">No Staff Tools, Credentials, or Subscriptions Submitted Yet</h4>
                 <p className="text-xs text-slate-500 max-w-md mx-auto mt-1">
-                  When staff members submit project tools, hosting logins, API keys, OAuth secrets, or recurring subscriptions from their Staff Portal (or via <strong>+ Submit Tool, Credential / Subscription</strong> above), they appear here in the Admin inspection table.
+                  When staff members submit project tools, hosting logins, API keys, OAuth secrets, or recurring subscriptions from their Staff Portal, they appear here in the Admin inspection table.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setSubmitProjectId(activeProject?.id || projects[0]?.id || '');
-                  setShowSubmitModal('credential');
-                }}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-700"
-              >
-                <Plus className="h-3.5 w-3.5" /> Add First Tool / Credential / Subscription
-              </button>
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -600,16 +887,18 @@ export default function ProjectHandoverVaultView({
                   <ShieldCheck className="h-4 w-4 text-orange-600" />
                   Staff Handover Compliance Matrix — {activeProject.projectCode} ({activeProject.title})
                 </h3>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSubmitProjectId(activeProject.id);
-                    setShowSubmitModal('handover');
-                  }}
-                  className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800"
-                >
-                  + Submit Handover Dossier
-                </button>
+                {!isExecutive && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSubmitProjectId(activeProject.id);
+                      setShowSubmitModal('handover');
+                    }}
+                    className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800"
+                  >
+                    + Submit Handover Dossier
+                  </button>
+                )}
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                 {(activeProject.members || []).map((m: any) => {

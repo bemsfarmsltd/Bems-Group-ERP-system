@@ -1437,6 +1437,181 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: true, bug });
     }
 
+    if (action === 'SAVE_PROJECT_INTEGRATION_CONNECTOR') {
+      const projectId = String(body.projectId || '');
+      const category = String(body.category || 'INTEGRATION').toUpperCase();
+      const toolName = String(body.toolName || category).trim();
+      const environment = String(body.environment || 'PROD').toUpperCase();
+      const loginUrl = body.loginUrl ? String(body.loginUrl).trim() : null;
+      const username = String(body.username || 'system-connector').trim();
+      const notes = body.notes ? String(body.notes) : '';
+      if (!projectId) return NextResponse.json({ error: 'projectId is required.' }, { status: 400 });
+
+      const existing = await prisma.projectCredentialEntry.findFirst({
+        where: { projectId, category, toolName },
+      });
+      const entry = existing
+        ? await prisma.projectCredentialEntry.update({
+            where: { id: existing.id },
+            data: { environment, loginUrl, username, notes },
+          })
+        : await prisma.projectCredentialEntry.create({
+            data: {
+              projectId,
+              employeeId: actor.id,
+              category,
+              toolName,
+              environment,
+              loginUrl,
+              username,
+              encryptedSecret: '',
+              iv: '',
+              authTag: '',
+              notes,
+            },
+          });
+      invalidateProjectsWorkspaceCache();
+      return NextResponse.json({ success: true, connector: entry });
+    }
+
+    if (action === 'PING_LIVE_ENVIRONMENT') {
+      const targetUrl = String(body.targetUrl || '').trim();
+      if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
+        return NextResponse.json({ error: 'Valid https:// or http:// URL is required for uptime ping.' }, { status: 400 });
+      }
+      const started = Date.now();
+      try {
+        const res = await fetch(targetUrl, {
+          method: 'GET',
+          headers: { 'User-Agent': 'BEMS-ERP-Production-Health-Monitor/2.0' },
+          signal: AbortSignal.timeout(7000),
+        });
+        const latencyMs = Date.now() - started;
+        return NextResponse.json({
+          success: true,
+          online: res.ok,
+          statusCode: res.status,
+          statusText: res.statusText || (res.ok ? 'OK' : 'HTTP Error'),
+          latencyMs,
+          server: res.headers.get('server') || res.headers.get('x-vercel-id') || 'Cloud Edge',
+          checkedAt: new Date().toISOString(),
+        });
+      } catch (err: any) {
+        return NextResponse.json({
+          success: true,
+          online: false,
+          statusCode: 0,
+          statusText: err?.message || 'Unreachable / Timeout',
+          latencyMs: Date.now() - started,
+          server: 'Unreachable',
+          checkedAt: new Date().toISOString(),
+        });
+      }
+    }
+
+    if (action === 'TRIGGER_DEPLOY_WEBHOOK') {
+      const deployHookUrl = String(body.deployHookUrl || '').trim();
+      const environment = String(body.environment || 'PRODUCTION');
+      if (!deployHookUrl || !/^https?:\/\//i.test(deployHookUrl)) {
+        return NextResponse.json({ error: 'Valid deploy webhook URL (Vercel / Render / Cloud Hook) is required.' }, { status: 400 });
+      }
+      try {
+        const res = await fetch(deployHookUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            triggeredBy: actor.legalName,
+            environment,
+            timestamp: new Date().toISOString(),
+          }),
+          signal: AbortSignal.timeout(8000),
+        });
+        return NextResponse.json({
+          success: true,
+          statusCode: res.status,
+          note: `Triggered ${environment} deployment webhook (HTTP ${res.status})!`,
+        });
+      } catch (err: any) {
+        return NextResponse.json(
+          { error: err?.message || 'Failed to reach remote deployment webhook.' },
+          { status: 400 }
+        );
+      }
+    }
+
+    if (action === 'SEND_CHANNEL_ALERT') {
+      const projectId = String(body.projectId || '');
+      const webhookUrl = String(body.webhookUrl || '').trim();
+      const channelType = String(body.channelType || 'SLACK_WHATSAPP');
+      const message = String(body.message || 'BEMS Project Alert').trim();
+      const proj = projectId ? await prisma.project.findUnique({ where: { id: projectId } }) : null;
+
+      let deliveredHttp = false;
+      if (webhookUrl && /^https?:\/\//i.test(webhookUrl)) {
+        try {
+          const res = await fetch(webhookUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              text: `*[${proj?.projectCode || 'BEMS'} · ${proj?.title || 'Project'}]* ${message} _(by ${actor.legalName})_`,
+              content: `**[${proj?.projectCode || 'BEMS'}]** ${message}`,
+            }),
+            signal: AbortSignal.timeout(6000),
+          });
+          deliveredHttp = res.ok;
+        } catch {
+          deliveredHttp = false;
+        }
+      }
+      return NextResponse.json({
+        success: true,
+        deliveredHttp,
+        note: deliveredHttp
+          ? `Dispatched live notification to ${channelType} webhook!`
+          : `Queued ${channelType} project broadcast for [${proj?.projectCode || 'BEMS'}]: "${message}"`,
+      });
+    }
+
+    if (action === 'SENTRY_INCIDENT_WEBHOOK') {
+      const projectCode = String(body.projectCode || '').trim();
+      const projectId = String(body.projectId || '').trim();
+      const proj = projectId
+        ? await prisma.project.findUnique({ where: { id: projectId } })
+        : await prisma.project.findFirst({ where: { projectCode } });
+      if (!proj) return NextResponse.json({ error: 'Target project not found.' }, { status: 404 });
+
+      const errorTitle = String(body.title || body.exception || 'Production Runtime Exception').trim();
+      const culprit = String(body.culprit || body.environment || 'production').trim();
+      const stacktrace = String(body.stacktrace || body.message || 'Captured via Inbound Error / Sentry Webhook.').trim();
+
+      let seq = (await prisma.projectWorkItem.count()) + 1;
+      let itemKey = `BEMS-${seq}`;
+      while (await prisma.projectWorkItem.findUnique({ where: { itemKey }, select: { id: true } })) {
+        seq += 1;
+        itemKey = `BEMS-${seq}`;
+      }
+      const bug = await prisma.projectWorkItem.create({
+        data: {
+          itemKey,
+          projectId: proj.id,
+          organizationId: proj.organizationId,
+          itemType: 'BUG',
+          title: `[PROD INCIDENT] ${errorTitle}`,
+          description: `**Environment / Culprit:** ${culprit}\n\n**Telemetry / Stack Trace:**\n${stacktrace}`,
+          status: 'TODO',
+          priority: 'URGENT',
+          severity: 'CRITICAL',
+          reporterId: actor.id,
+        },
+      });
+      invalidateProjectsWorkspaceCache();
+      return NextResponse.json({
+        success: true,
+        bug,
+        note: `Created CRITICAL Production Bug ${bug.itemKey} on ${proj.projectCode} board!`,
+      });
+    }
+
     if (action === 'GITHUB_SYNC_TELEMETRY') {
       const projectId = String(body.projectId || '');
       const proj = await prisma.project.findUnique({ where: { id: projectId } });
