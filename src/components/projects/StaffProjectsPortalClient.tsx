@@ -58,7 +58,7 @@ function getStaffPortalToken(): string | null {
 
 export default function StaffProjectsPortalClient() {
   const [section, setSection] = useState<StaffSection>('projects');
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<any>(null);
