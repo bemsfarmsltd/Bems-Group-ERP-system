@@ -653,7 +653,7 @@ export default function ProjectTeamsChatView({
   }
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden flex flex-col lg:flex-row min-h-[720px] max-h-[84vh]">
+    <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden flex flex-col lg:flex-row h-[calc(100vh-230px)] min-h-[540px]">
       {/* =====================================================================
           LEFT SLACK SIDEBAR: PROJECT, SUB-PROJECT LOOPS, ISSUE LOOPS & 1-ON-1 DMs
          ===================================================================== */}
