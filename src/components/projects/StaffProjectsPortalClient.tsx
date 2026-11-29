@@ -41,6 +41,21 @@ function computeDaysDelta(targetDate?: string | null): { text: string; overdue: 
   return { text: `${diff}d left`, overdue: false };
 }
 
+function getStaffPortalToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw =
+      window.localStorage.getItem('flutter.bems_staff_user') ||
+      window.localStorage.getItem('bems_staff_user');
+    if (!raw) return null;
+    let parsed: any = JSON.parse(raw);
+    if (typeof parsed === 'string') parsed = JSON.parse(parsed);
+    return parsed?.token ? String(parsed.token) : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function StaffProjectsPortalClient() {
   const [section, setSection] = useState<StaffSection>('projects');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -66,9 +81,15 @@ export default function StaffProjectsPortalClient() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/projects?view=staff', { cache: 'no-store' });
+      const staffToken = getStaffPortalToken();
+      const headers: Record<string, string> = {};
+      if (staffToken) headers['Authorization'] = `Bearer ${staffToken}`;
+      const res = await fetch('/api/projects?view=staff', { cache: 'no-store', headers });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to load your projects.');
+      if (!staffToken && json?.actor?.role && !['STAFF'].includes(String(json.actor.role).toUpperCase())) {
+        throw new Error('No active Staff session found. Please sign in with your Staff account at /staff.');
+      }
       setData(json);
     } catch (err: any) {
       setError(err?.message || 'Failed to load your projects.');
@@ -78,6 +99,25 @@ export default function StaffProjectsPortalClient() {
   }, []);
 
   useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const origFetch = window.fetch.bind(window);
+      window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        const staffToken = getStaffPortalToken();
+        if (staffToken && url.startsWith('/api/projects')) {
+          const nextHeaders = new Headers(init?.headers || (input instanceof Request ? input.headers : undefined));
+          if (!nextHeaders.has('Authorization')) {
+            nextHeaders.set('Authorization', `Bearer ${staffToken}`);
+          }
+          return origFetch(input, { ...init, headers: nextHeaders });
+        }
+        return origFetch(input, init);
+      };
+      void loadData();
+      return () => {
+        window.fetch = origFetch;
+      };
+    }
     void loadData();
   }, [loadData]);
 
