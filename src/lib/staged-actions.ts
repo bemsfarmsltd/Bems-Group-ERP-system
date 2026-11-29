@@ -38,6 +38,7 @@ import {
 } from './services/compensation';
 import { getCommandDescriptor } from './platform/command-catalog';
 import { verifyStagedAttachments } from './platform/staged-attachments';
+import { computeItemLiveDeductionMinor, computeMonthlyAttendanceDeductionMap } from '@/lib/payroll-deductions';
 
 function normalizeThreeRole(rawRole: unknown): 'STAFF' | 'GMD' | 'SUPER_ADMIN' | null {
   const upper = String(rawRole || '').trim().toUpperCase();
@@ -3622,6 +3623,8 @@ export async function executeBusinessCommand(tx: Prisma.TransactionClient, input
           throw new Error('No active staff members have a configured salary yet.');
         }
 
+        const attendanceDeductionsByEmployee = await computeMonthlyAttendanceDeductionMap(year, month, tx);
+
         let batch = period.batches[0];
         let isRegeneration = false;
         if (batch) {
@@ -3655,7 +3658,11 @@ export async function executeBusinessCommand(tx: Prisma.TransactionClient, input
           const agreement = staff.employmentAgreements[0];
           const comp = agreement.compensations[0];
           const grossMinor = comp.grossMinor;
-          const grossNum = Number(grossMinor);
+          const attendanceStats = attendanceDeductionsByEmployee.get(staff.id);
+          const employeeDeductionsMinor = BigInt(
+            computeItemLiveDeductionMinor(grossMinor, attendanceStats?.totalPercent || 0)
+          );
+          const netMinor = grossMinor - employeeDeductionsMinor;
 
           const item = await tx.payrollItem.create({
             data: {
@@ -3663,16 +3670,16 @@ export async function executeBusinessCommand(tx: Prisma.TransactionClient, input
               employeeId: staff.id,
               agreementId: agreement.id,
               grossMinor,
-              employeeDeductionsMinor: BigInt(0),
+              employeeDeductionsMinor,
               employerCostMinor: BigInt(0),
-              netMinor: grossMinor,
+              netMinor,
               currency: comp.currency || 'NGN',
               status: 'CALCULATED',
             },
           });
 
           totalGross += grossMinor;
-          totalNet += grossMinor;
+          totalNet += netMinor;
 
           const subsidiaryId = staff.assignments[0]?.subsidiaryId;
           if (!subsidiaryId) {

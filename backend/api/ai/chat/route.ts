@@ -3,6 +3,7 @@ import { hasGmdFeatureAccess } from '@/lib/gmd-access';
 import { walletProposal } from '@/lib/wallet/proposals';
 import { resolveAuthorizedOrganizationScope } from '@/lib/organizations';
 import { getAiReadClient } from '@/lib/platform/scoped-database';
+import { computeItemLiveDeductionMinor, computeMonthlyAttendanceDeductionMap } from '@/lib/payroll-deductions';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuthenticatedEmployee, hasAnyRole, isReadOnlyEmployee } from '@/lib/auth';
@@ -368,7 +369,8 @@ title: "<Chart Title>"
 3. Markdown Tables: When presenting multi-column comparative data (e.g. subsidiaries, periods, budgets, spending), use standard Markdown tables with proper newlines between every row. Ensure a blank line before and after the table.
 4. Requisition & Action Cards: Use structured cards ONLY for items requiring review, requisition approval decisions (REQ-XXXX-XXXX), or staged actions.${!isGroupScope ? `\n5. STRICT SUBSIDIARY BOUNDARY: You are operating strictly inside the isolated workspace for "${scopedOrgName}" (ID: ${scopedOrgId}). You MUST restrict all database queries, financial totals, and responses exclusively to "${scopedOrgName}". Do NOT query, cite, or manipulate any other subsidiary or group-level data.` : '\n5. GROUP CONGLOMERATE HQ: You have global visibility across all subsidiaries.'}
 6. SOURCE CITATION & UNTRUSTED TELEMETRY: Never describe demo values or caller-supplied UI telemetry as live ledger facts. Always verify figures via live BEMS read endpoints and cite the source register or endpoint.
-7. AUDIT PROVENANCE, WALLET WITHDRAWALS & PAYROLL DISBURSEMENT: Always inspect \`walletWithdrawalStatus\`, \`preparedBy\`, \`approvedBy\`, \`approvalSteps\`, and \`auditTrail\` returned by \`/api/ai/tools/requests\`, \`/api/ai/tools/approvals\`, and \`/api/ai/tools/payroll\`. You have full visibility into whether a staff member has withdrawn funds from their BEMS Wallet to their personal bank account (\`walletWithdrawalStatus.isCompletelyWithdrawnToPersonalBank\`, \`withdrawnToPersonalBankFormatted\`, \`availableInBemsWalletFormatted\`, \`personalBankWithdrawals\`), and who prepared and approved every request or payroll batch. Remember: accountability only begins AFTER a staff member has completely withdrawn the money from their BEMS Wallet to their personal bank account (\`AWAITING_WITHDRAWAL\` while still in wallet). When the GMD instructs to approve or disburse a month's salary/payroll, stage \`POST /api/ai/tools/payroll\` with \`action: "SIGN_OFF"\` so the card displays the full monthly staff salary list and requests the GMD's executive password.`,
+7. AUDIT PROVENANCE, WALLET WITHDRAWALS & PAYROLL DISBURSEMENT: Always inspect \`walletWithdrawalStatus\`, \`preparedBy\`, \`approvedBy\`, \`approvalSteps\`, and \`auditTrail\` returned by \`/api/ai/tools/requests\`, \`/api/ai/tools/approvals\`, and \`/api/ai/tools/payroll\`. You have full visibility into whether a staff member has withdrawn funds from their BEMS Wallet to their personal bank account (\`walletWithdrawalStatus.isCompletelyWithdrawnToPersonalBank\`, \`withdrawnToPersonalBankFormatted\`, \`availableInBemsWalletFormatted\`, \`personalBankWithdrawals\`), and who prepared and approved every request or payroll batch. Remember: accountability only begins AFTER a staff member has completely withdrawn the money from their BEMS Wallet to their personal bank account (\`AWAITING_WITHDRAWAL\` while still in wallet). When the GMD instructs to approve or disburse a month's salary/payroll, stage \`POST /api/ai/tools/payroll\` with \`action: "SIGN_OFF"\` so the card displays the full monthly staff salary list and requests the GMD's executive password.
+8. PAYROLL TOTALS & APPROVAL PROVENANCE: Treat saved payroll batch amounts as the payable amounts. If \`attendanceReconciliation.required\` is true, report both saved deductions/net and the current attendance-calculated deductions/net, and clearly say the calculated penalties are not applied until the batch is regenerated. Do not call the batch approved unless its status/approval timestamp confirms it, and do not treat a generic dashboard or staged-action audit event as approval evidence.`,
           },
           conversation_history: conversationHistory,
           chat_history: conversationHistory,
@@ -1475,6 +1477,16 @@ title: "<Chart Title>"
             batches: {
               orderBy: [{ version: 'desc' }, { createdAt: 'desc' }],
               take: 1,
+              include: {
+                items: {
+                  select: {
+                    employeeId: true,
+                    grossMinor: true,
+                    employeeDeductionsMinor: true,
+                    netMinor: true,
+                  },
+                },
+              },
             },
           },
         });
@@ -1485,13 +1497,43 @@ title: "<Chart Title>"
         const netNaira = batch ? Number(batch.totalNetMinor) / 100 : 0;
         const grossNaira = batch ? Number(batch.totalGrossMinor) / 100 : 0;
         const deductionsNaira = Math.max(0, grossNaira - netNaira);
+        const attendanceDeductions = latestPeriod
+          ? await computeMonthlyAttendanceDeductionMap(latestPeriod.year, latestPeriod.month, db)
+          : new Map();
+        const savedItemDeductionsMinor = batch
+          ? batch.items.reduce((sum, item) => sum + Number(item.employeeDeductionsMinor), 0)
+          : 0;
+        const savedItemNetMinor = batch
+          ? batch.items.reduce((sum, item) => sum + Number(item.netMinor), 0)
+          : 0;
+        let calculatedAttendanceDeductionsMinor = 0;
+        let itemReconciliationNeeded = false;
+        for (const item of batch?.items || []) {
+          const stats = attendanceDeductions.get(item.employeeId);
+          const calculatedMinor = computeItemLiveDeductionMinor(item.grossMinor, stats?.totalPercent || 0);
+          calculatedAttendanceDeductionsMinor += calculatedMinor;
+          if (Number(item.employeeDeductionsMinor) !== calculatedMinor) itemReconciliationNeeded = true;
+        }
+        const attendanceReconciliationRequired = Boolean(
+          batch &&
+          (itemReconciliationNeeded ||
+            savedItemDeductionsMinor !== calculatedAttendanceDeductionsMinor ||
+            savedItemDeductionsMinor !== Number(batch.totalGrossMinor - batch.totalNetMinor) ||
+            savedItemNetMinor !== Number(batch.totalNetMinor))
+        );
+        const calculatedNetNaira = Math.max(0, grossNaira - calculatedAttendanceDeductionsMinor / 100);
 
         reply = `**BEMS Group Executive Payroll Status:**\n\n` +
           `• **Current Active Period:** **${monthName} ${latestPeriod?.year || new Date().getFullYear()}**\n` +
           `• **Batch Status:** **${batch?.status || 'NOT_PREPARED'}** (Version ${batch?.version || 1})\n` +
           `• **Total Net Payout:** **${formatNaira(netNaira)}**\n` +
-          `• **Total Deductions:** **${formatNaira(deductionsNaira)}**\n\n` +
-          `*To prepare or recalculate payroll with attendance absence/lateness penalties factored in, use the Payroll Desk or submit a request to the AI Automation Gateway.*`;
+          `• **Saved Batch Deductions:** **${formatNaira(deductionsNaira)}**\n` +
+          (attendanceReconciliationRequired
+            ? `• **Current Attendance Deductions (not saved to this batch):** **${formatNaira(calculatedAttendanceDeductionsMinor / 100)}**\n` +
+              `• **Net if recalculated:** **${formatNaira(calculatedNetNaira)}**\n\n` +
+              `**Reconciliation required:** regenerate and review this batch before sign-off; the saved payroll amount is still ${formatNaira(netNaira)}.`
+            : `• **Current Attendance Deductions:** **${formatNaira(calculatedAttendanceDeductionsMinor / 100)}**\n\n` +
+              `Saved batch amounts match the current attendance calculation.`);
       }
     } else if (
       normalized.includes('attendance') ||

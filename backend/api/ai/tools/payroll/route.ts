@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { authenticateAiToolRequest } from '@/lib/ai-tools-auth';
 import { stageAction } from '@/lib/staged-actions';
 import { checkAiScopeOrResponse } from '@/lib/ai-access-control';
+import { computeItemLiveDeductionMinor, computeMonthlyAttendanceDeductionMap } from '@/lib/payroll-deductions';
 
 export const dynamic = 'force-dynamic';
 
@@ -71,6 +72,18 @@ export async function GET(req: NextRequest) {
       );
     }
 
+    const payslipAttendanceDeductions = await computeMonthlyAttendanceDeductionMap(
+      item.batch.period.year,
+      item.batch.period.month,
+      db
+    );
+    const payslipAttendanceStats = payslipAttendanceDeductions.get(item.employeeId);
+    const calculatedAttendanceDeductionMinor = computeItemLiveDeductionMinor(
+      item.grossMinor,
+      payslipAttendanceStats?.totalPercent || 0
+    );
+    const savedDeductionMinor = Number(item.employeeDeductionsMinor);
+
     return NextResponse.json({
       ok: true,
       payslip: {
@@ -87,6 +100,9 @@ export async function GET(req: NextRequest) {
         formattedGross: formatNaira(item.grossMinor),
         deductions: Number(item.employeeDeductionsMinor) / 100,
         formattedDeductions: formatNaira(item.employeeDeductionsMinor),
+        calculatedAttendanceDeductions: calculatedAttendanceDeductionMinor / 100,
+        formattedCalculatedAttendanceDeductions: formatNaira(calculatedAttendanceDeductionMinor),
+        attendanceReconciliationRequired: savedDeductionMinor !== calculatedAttendanceDeductionMinor,
         netPay: Number(item.netMinor) / 100,
         formattedNet: formatNaira(item.netMinor),
         status: item.status,
@@ -189,6 +205,7 @@ export async function GET(req: NextRequest) {
     }
 
     const batch = period.batches[0];
+    const attendanceDeductionsByEmployee = await computeMonthlyAttendanceDeductionMap(year, month, db);
     const itemIds = batch.items.map((i) => i.id);
     const creditLots = itemIds.length
       ? await prisma.$queryRaw<
@@ -215,8 +232,6 @@ export async function GET(req: NextRequest) {
           in: [
             'GMD_PAYROLL_APPROVED_AND_CREDITED',
             'PAYROLL_BATCH_MARKED_PAID',
-            'DASHBOARD_PAYROLL_ACTION_EXECUTED',
-            'AI_STAGED_PAYROLL_ACTION_EXECUTED',
           ],
         },
       },
@@ -224,19 +239,27 @@ export async function GET(req: NextRequest) {
       take: 5,
     });
     const approvalAudit = batchAudits[0] || null;
-    const defaultExecutive =
-      !approvalAudit && batch.approvedAt
-        ? await prisma.employee.findFirst({
-            where: { role: { in: ['GMD', 'SUPER_ADMIN', 'SYSTEM_ADMIN'] }, status: 'ACTIVE' },
-            orderBy: { role: 'asc' },
-            select: { id: true, legalName: true, role: true },
-          })
-        : null;
+    const storedItemDeductionsMinor = batch.items.reduce(
+      (sum, item) => sum + Number(item.employeeDeductionsMinor),
+      0
+    );
+    const storedItemNetMinor = batch.items.reduce((sum, item) => sum + Number(item.netMinor), 0);
+    let liveAttendanceDeductionsMinor = 0;
+    let itemReconciliationNeeded = false;
 
     const items = batch.items.map((item) => {
       const gross = Number(item.grossMinor) / 100;
       const deductions = Number(item.employeeDeductionsMinor) / 100;
       const net = Number(item.netMinor) / 100;
+      const attendanceStats = attendanceDeductionsByEmployee.get(item.employeeId);
+      const liveAttendanceDeductionMinor = computeItemLiveDeductionMinor(
+        item.grossMinor,
+        attendanceStats?.totalPercent || 0
+      );
+      liveAttendanceDeductionsMinor += liveAttendanceDeductionMinor;
+      if (Number(item.employeeDeductionsMinor) !== liveAttendanceDeductionMinor) {
+        itemReconciliationNeeded = true;
+      }
       const lot = lotByItemId.get(item.id);
       const bank = item.employee.salaryAccountNumber
         ? {
@@ -259,6 +282,8 @@ export async function GET(req: NextRequest) {
         formattedGross: `₦${gross.toLocaleString()}`,
         deductions,
         formattedDeductions: `₦${deductions.toLocaleString()}`,
+        calculatedAttendanceDeductions: liveAttendanceDeductionMinor / 100,
+        formattedCalculatedAttendanceDeductions: formatNaira(liveAttendanceDeductionMinor),
         netPay: net,
         formattedNet: `₦${net.toLocaleString()}`,
         status: item.status,
@@ -286,6 +311,11 @@ export async function GET(req: NextRequest) {
         bankDetails: bank,
       };
     });
+    const attendanceReconciliationRequired =
+      itemReconciliationNeeded ||
+      storedItemDeductionsMinor !== liveAttendanceDeductionsMinor ||
+      storedItemDeductionsMinor !== Number(batch.totalGrossMinor - batch.totalNetMinor) ||
+      storedItemNetMinor !== Number(batch.totalNetMinor);
 
     return NextResponse.json({
       ok: true,
@@ -308,18 +338,20 @@ export async function GET(req: NextRequest) {
               role: approvalAudit.actorRole,
               approvedAt: batch.approvedAt || approvalAudit.createdAt,
             }
-          : defaultExecutive
-          ? {
-              id: defaultExecutive.id,
-              name: defaultExecutive.legalName,
-              role: defaultExecutive.role,
-              approvedAt: batch.approvedAt,
-            }
           : null,
         totalGross: formatNaira(batch.totalGrossMinor),
-        totalDeductions: formatNaira(batch.totalGrossMinor - batch.totalNetMinor),
+        totalDeductions: formatNaira(storedItemDeductionsMinor),
         totalNet: formatNaira(batch.totalNetMinor),
         totalEmployees: items.length,
+        attendanceReconciliation: {
+          required: attendanceReconciliationRequired,
+          savedDeductions: formatNaira(storedItemDeductionsMinor),
+          calculatedAttendanceDeductions: formatNaira(liveAttendanceDeductionsMinor),
+          calculatedNet: formatNaira(Math.max(0, Number(batch.totalGrossMinor) - liveAttendanceDeductionsMinor)),
+          message: attendanceReconciliationRequired
+            ? 'Attendance deductions are calculated from current records but are not fully saved in this payroll batch. Regenerate and review the batch before sign-off.'
+            : 'Saved payroll deductions match the current attendance calculation.',
+        },
         auditTrail: batchAudits.map((a) => ({
           action: a.action,
           actorName: a.actorName,
@@ -353,6 +385,54 @@ export async function GET(req: NextRequest) {
     },
   });
 
+  const latestPeriod = periods[0];
+  const latestBatch = latestPeriod?.batches[0];
+  let latestAttendanceReconciliation: {
+    required: boolean;
+    savedDeductions: string;
+    calculatedAttendanceDeductions: string;
+    calculatedNet: string;
+    message: string;
+  } | null = null;
+  if (latestPeriod && latestBatch) {
+    const [latestItems, latestAttendanceDeductions] = await Promise.all([
+      db.payrollItem.findMany({
+        where: { batchId: latestBatch.id },
+        select: { employeeId: true, grossMinor: true, employeeDeductionsMinor: true, netMinor: true },
+      }),
+      computeMonthlyAttendanceDeductionMap(latestPeriod.year, latestPeriod.month, db),
+    ]);
+    const savedDeductionsMinor = latestItems.reduce(
+      (sum, item) => sum + Number(item.employeeDeductionsMinor),
+      0
+    );
+    const savedNetMinor = latestItems.reduce((sum, item) => sum + Number(item.netMinor), 0);
+    let calculatedAttendanceDeductionsMinor = 0;
+    let itemReconciliationNeeded = false;
+    for (const item of latestItems) {
+      const stats = latestAttendanceDeductions.get(item.employeeId);
+      const liveMinor = computeItemLiveDeductionMinor(item.grossMinor, stats?.totalPercent || 0);
+      calculatedAttendanceDeductionsMinor += liveMinor;
+      if (Number(item.employeeDeductionsMinor) !== liveMinor) itemReconciliationNeeded = true;
+    }
+    const reconciliationRequired =
+      itemReconciliationNeeded ||
+      savedDeductionsMinor !== calculatedAttendanceDeductionsMinor ||
+      savedDeductionsMinor !== Number(latestBatch.totalGrossMinor - latestBatch.totalNetMinor) ||
+      savedNetMinor !== Number(latestBatch.totalNetMinor);
+    latestAttendanceReconciliation = {
+      required: reconciliationRequired,
+      savedDeductions: formatNaira(savedDeductionsMinor),
+      calculatedAttendanceDeductions: formatNaira(calculatedAttendanceDeductionsMinor),
+      calculatedNet: formatNaira(
+        Math.max(0, Number(latestBatch.totalGrossMinor) - calculatedAttendanceDeductionsMinor)
+      ),
+      message: reconciliationRequired
+        ? 'Current attendance penalties do not match the deductions saved in the latest payroll batch. Regenerate and review the batch before sign-off.'
+        : 'Saved payroll deductions match the current attendance calculation.',
+    };
+  }
+
   const batchIds = periods.map((p) => p.batches[0]?.id).filter(Boolean) as string[];
   const batchAudits = batchIds.length
     ? await prisma.auditEvent.findMany({
@@ -362,8 +442,6 @@ export async function GET(req: NextRequest) {
             in: [
               'GMD_PAYROLL_APPROVED_AND_CREDITED',
               'PAYROLL_BATCH_MARKED_PAID',
-              'DASHBOARD_PAYROLL_ACTION_EXECUTED',
-              'AI_STAGED_PAYROLL_ACTION_EXECUTED',
             ],
           },
         },
@@ -376,20 +454,14 @@ export async function GET(req: NextRequest) {
       auditByBatchId.set(a.targetId, a);
     }
   }
-  const fallbackExec = await prisma.employee.findFirst({
-    where: { role: { in: ['GMD', 'SUPER_ADMIN', 'SYSTEM_ADMIN'] }, status: 'ACTIVE' },
-    orderBy: { role: 'asc' },
-    select: { id: true, legalName: true, role: true },
-  });
-
   return NextResponse.json({
     ok: true,
     totalPeriods: periods.length,
     periods: periods.map((p) => {
       const b = p.batches[0];
       const audit = b ? auditByBatchId.get(b.id) : undefined;
-      const approverName = audit?.actorName || (b?.approvedAt ? fallbackExec?.legalName || 'GMD / Executive' : null);
-      const approverRole = audit?.actorRole || (b?.approvedAt ? fallbackExec?.role || 'GMD' : null);
+      const approverName = audit?.actorName || null;
+      const approverRole = audit?.actorRole || null;
       return {
         id: p.id,
         year: p.year,
@@ -413,6 +485,9 @@ export async function GET(req: NextRequest) {
         totalDeductions: b ? formatNaira(b.totalGrossMinor - b.totalNetMinor) : '₦0',
         totalNet: b ? formatNaira(b.totalNetMinor) : '₦0',
         approvedAt: b?.approvedAt || null,
+        ...(p.id === latestPeriod?.id && latestAttendanceReconciliation
+          ? { attendanceReconciliation: latestAttendanceReconciliation }
+          : {}),
       };
     }),
   });
