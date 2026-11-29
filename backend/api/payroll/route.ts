@@ -5,6 +5,7 @@ import { getAuthenticatedEmployee, getHrAuthorizationScope, hasAnyRole } from '@
 import { createHash } from 'node:crypto';
 import { evaluatePaydayRadar } from '@/lib/payroll-radar';
 import { fundingState } from '@/lib/wallet/core';
+import { isWeeklyOffDay } from '@/lib/attendance/token';
 
 export const dynamic = 'force-dynamic';
 
@@ -237,11 +238,21 @@ export async function GET(req: NextRequest) {
       ? []
       : await prisma.attendanceRecord.findMany({
           where: { workDate: { startsWith: monthPrefix } },
+          include: {
+            employee: {
+              select: {
+                workSchedule: {
+                  select: { weeklyOffDays: true },
+                },
+              },
+            },
+          },
         });
 
     const attendanceDeductionByEmployee = new Map<string, { countLate: number; countAbsent: number; totalPercent: number }>();
     for (const rec of monthlyAttendance) {
       if (rec.excuseStatus === 'APPROVED') continue;
+      if (isWeeklyOffDay(rec.employee?.workSchedule?.weeklyOffDays, new Date(`${rec.workDate}T12:00:00Z`)).isOffDay) continue;
       if (rec.deductionPercent > 0) {
         const cur = attendanceDeductionByEmployee.get(rec.employeeId) || { countLate: 0, countAbsent: 0, totalPercent: 0 };
         if (rec.status === 'LATE') cur.countLate += 1;
