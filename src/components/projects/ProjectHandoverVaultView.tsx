@@ -395,29 +395,11 @@ export default function ProjectHandoverVaultView({
           </div>
         </div>
 
-        {/* Right Indicator / Staff Submission Controls */}
+        {/* Right Indicator */}
         {!isExecutive ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setSubmitProjectId(activeProject?.id || projects[0]?.id || '');
-                setShowSubmitModal('handover');
-              }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50 shadow-2xs"
-            >
-              <Wrench className="h-3.5 w-3.5 text-indigo-600" /> + Submit Docs &amp; Tech Used
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSubmitProjectId(activeProject?.id || projects[0]?.id || '');
-                setShowSubmitModal('credential');
-              }}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-orange-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-orange-700 shadow-2xs"
-            >
-              <KeyRound className="h-3.5 w-3.5" /> + Submit Tool, Credential / Subscription
-            </button>
+          <div className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-bold text-slate-600">
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+            <span>AES-256-GCM Encrypted · Submitted to Admin Vault</span>
           </div>
         ) : (
           <div className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-bold text-slate-600">
@@ -885,23 +867,14 @@ export default function ProjectHandoverVaultView({
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
                   <ShieldCheck className="h-4 w-4 text-orange-600" />
-                  Staff Handover Compliance Matrix — {activeProject.projectCode} ({activeProject.title})
+                  {isExecutive ? 'Staff Handover Compliance Matrix' : 'My Handover Status'} — {activeProject.projectCode} ({activeProject.title})
                 </h3>
-                {!isExecutive && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSubmitProjectId(activeProject.id);
-                      setShowSubmitModal('handover');
-                    }}
-                    className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800"
-                  >
-                    + Submit Handover Dossier
-                  </button>
-                )}
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                {(activeProject.members || []).map((m: any) => {
+                {(isExecutive
+                  ? activeProject.members || []
+                  : (activeProject.members || []).filter((m: any) => m.employeeId === actor.id)
+                ).map((m: any) => {
                   const h = (activeProject.staffHandovers || []).find((item: any) => item.employeeId === m.employeeId);
                   const credCount = (activeProject.credentialEntries || []).filter(
                     (c: any) => c.employeeId === m.employeeId
