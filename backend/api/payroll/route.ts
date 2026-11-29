@@ -274,7 +274,9 @@ export async function GET(req: NextRequest) {
     const totalDeductions = scopedBatchItems.reduce((sum, item) => {
       const attStats = attendanceDeductionByEmployee.get(item.employee.id);
       if (!attStats || attStats.totalPercent <= 0) return sum;
-      return sum + Math.round(((Number(item.grossMinor) / 22) * attStats.totalPercent) / 100);
+      // Company Policy: percentages apply to the full MONTHLY gross salary (same basis as per-row register + staff emails).
+      const cappedPercent = Math.min(100, Math.max(0, attStats.totalPercent));
+      return sum + Math.round((Number(item.grossMinor) * cappedPercent) / 100);
     }, 0);
     const totalNet = Math.max(0, totalGross - totalDeductions);
 
