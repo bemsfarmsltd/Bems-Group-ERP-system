@@ -103,7 +103,6 @@ const NAV_GROUPS: { label: string; items: NavItemDef[] }[] = [
     items: [
       { id: 'inbox', label: 'Intake & Triage', subtitle: 'Incoming requests & triage queue', icon: '✉' },
       { id: 'project_chat', label: 'Project Chat (Teams)', subtitle: 'Department & group chats, threads & pins', icon: '💬' },
-      { id: 'issues', label: 'All-Projects Master View', subtitle: 'Cross-project Board, Sprints, Roadmap & Backlog', icon: '☷' },
     ],
   },
   {
@@ -1225,7 +1224,7 @@ export default function ProjectWorkspaceClient() {
                       status: defaults?.status || prev.status,
                       sprintId: defaults?.sprintId ?? prev.sprintId,
                     }));
-                    setQuickCreateDefaults({ status: defaults?.status });
+                    setQuickCreateDefaults({ status: defaults?.status, dueDate: defaults?.dueDate });
                     setShowCreateTaskModal(true);
                   }}
                   onAdvanceStatus={async (projectId, status) => {

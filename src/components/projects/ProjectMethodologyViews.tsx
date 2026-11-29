@@ -19,6 +19,13 @@ import KanbanWorkspace from './methodology/KanbanWorkspace';
 import AgileWorkspace from './methodology/AgileWorkspace';
 import WaterfallWorkspace from './methodology/WaterfallWorkspace';
 import HybridWorkspace from './methodology/HybridWorkspace';
+import {
+  ProjectInteractiveCalendarView,
+  ProjectDraggableTimelineView,
+  ProjectSplitCycleAndBlueprintsView,
+} from './methodology/UniversalMethodologyViews';
+
+export type UniversalViewOverride = 'METHODOLOGY' | 'CALENDAR' | 'TIMELINE' | 'CYCLES_BLUEPRINTS';
 
 export interface MethodologyWorkspaceProps {
   project: any;
@@ -35,7 +42,7 @@ export interface MethodologyWorkspaceProps {
   subView: string;
   onSelectWorkItem: (item: any) => void;
   onPatchWorkItem: (id: string, patch: Record<string, any>) => Promise<void>;
-  onOpenNewIssue?: (defaults?: { status?: string; sprintId?: string; milestoneId?: string }) => void;
+  onOpenNewIssue?: (defaults?: { status?: string; sprintId?: string; milestoneId?: string; dueDate?: string }) => void;
   onRefresh: () => Promise<void>;
 }
 
@@ -77,12 +84,17 @@ export function getMethodologyTabs(methodology: string, counts: { issues: number
 }
 
 export default function ProjectMethodologyWorkspace(props: MethodologyWorkspaceProps) {
-  const { project, workItems, milestones, sprints, releases, staffOptions, timeEntries, savedViews, automationRules, projFinance, depEdges, subView, onPatchWorkItem, onRefresh } = props;
+  const { project, workItems, milestones, sprints, releases, staffOptions, timeEntries, savedViews, automationRules, projFinance, depEdges, subView, onPatchWorkItem, onOpenNewIssue, onRefresh } = props;
 
   const [filters, setFilters] = useState<BoardFilterState>(DEFAULT_FILTERS);
   const [swimlane, setSwimlane] = useState<SwimlaneMode>('NONE');
   const [cardPrefs, setCardPrefs] = useState<CardDisplayPrefs>(DEFAULT_CARD_PREFS);
   const [inspectedItemId, setInspectedItemId] = useState<string | null>(null);
+  const [viewOverride, setViewOverride] = useState<UniversalViewOverride>('METHODOLOGY');
+
+  React.useEffect(() => {
+    setViewOverride('METHODOLOGY');
+  }, [subView, project?.id]);
 
   const columns = useMemo(() => parseWorkflowColumns(project), [project]);
   const filteredItems = useMemo(() => applyBoardFilters(workItems, filters), [workItems, filters]);
@@ -174,17 +186,48 @@ export default function ProjectMethodologyWorkspace(props: MethodologyWorkspaceP
         filters={filters}
         swimlane={swimlane}
         cardPrefs={cardPrefs}
+        viewOverride={viewOverride}
+        onChangeViewOverride={setViewOverride}
         onChangeFilters={setFilters}
         onChangeSwimlane={setSwimlane}
         onChangeCardPrefs={setCardPrefs}
         onRefresh={onRefresh}
       />
 
-      {m === 'SCRUM' && <ScrumWorkspace {...sharedProps} />}
-      {m === 'KANBAN' && <KanbanWorkspace {...sharedProps} />}
-      {m === 'AGILE' && <AgileWorkspace {...sharedProps} />}
-      {m === 'WATERFALL' && <WaterfallWorkspace {...sharedProps} />}
-      {m === 'HYBRID' && <HybridWorkspace {...sharedProps} />}
+      {viewOverride === 'CALENDAR' ? (
+        <ProjectInteractiveCalendarView
+          project={project}
+          workItems={filteredItems}
+          onSelectWorkItem={(item: any) => setInspectedItemId(item.id)}
+          onPatchWorkItem={onPatchWorkItem}
+          onOpenNewIssue={onOpenNewIssue}
+        />
+      ) : viewOverride === 'TIMELINE' ? (
+        <ProjectDraggableTimelineView
+          project={project}
+          workItems={filteredItems}
+          milestones={milestones}
+          onSelectWorkItem={(item: any) => setInspectedItemId(item.id)}
+          onPatchWorkItem={onPatchWorkItem}
+        />
+      ) : viewOverride === 'CYCLES_BLUEPRINTS' ? (
+        <ProjectSplitCycleAndBlueprintsView
+          project={project}
+          sprints={projSprints}
+          workItems={filteredItems}
+          onSelectWorkItem={(item: any) => setInspectedItemId(item.id)}
+          onPatchWorkItem={onPatchWorkItem}
+          onRefresh={onRefresh}
+        />
+      ) : (
+        <>
+          {m === 'SCRUM' && <ScrumWorkspace {...sharedProps} />}
+          {m === 'KANBAN' && <KanbanWorkspace {...sharedProps} />}
+          {m === 'AGILE' && <AgileWorkspace {...sharedProps} />}
+          {m === 'WATERFALL' && <WaterfallWorkspace {...sharedProps} />}
+          {m === 'HYBRID' && <HybridWorkspace {...sharedProps} />}
+        </>
+      )}
 
       {inspectedItem && (
         <JiraIssueSidePanel

@@ -41,7 +41,7 @@ interface ProjectHubViewProps {
   onOpenProjectHub?: (project: any) => void;
   onSelectWorkItem: (item: any) => void;
   onPatchWorkItem: (id: string, patch: Record<string, any>) => Promise<void>;
-  onOpenNewIssue?: (projectId: string, defaults?: { status?: string; sprintId?: string; milestoneId?: string }) => void;
+  onOpenNewIssue?: (projectId: string, defaults?: { status?: string; sprintId?: string; milestoneId?: string; dueDate?: string }) => void;
   onAdvanceStatus?: (projectId: string, status: string) => Promise<void>;
   onRefresh: () => Promise<void>;
 }

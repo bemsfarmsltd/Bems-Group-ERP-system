@@ -16,6 +16,10 @@ import {
   Layers,
   CheckSquare,
   ChevronDown,
+  Calendar as CalendarIcon,
+  GanttChart,
+  RefreshCw,
+  LayoutGrid,
 } from 'lucide-react';
 import {
   BoardFilterState,
@@ -26,6 +30,7 @@ import {
   WorkflowColumn,
 } from './types';
 import { AssigneeAvatarChip } from '../pmUiPrimitives';
+import type { UniversalViewOverride } from '../ProjectMethodologyViews';
 
 interface MethodologyToolbarProps {
   project: any;
@@ -38,6 +43,8 @@ interface MethodologyToolbarProps {
   filters: BoardFilterState;
   swimlane: SwimlaneMode;
   cardPrefs: CardDisplayPrefs;
+  viewOverride?: UniversalViewOverride;
+  onChangeViewOverride?: (next: UniversalViewOverride) => void;
   onChangeFilters: (next: BoardFilterState) => void;
   onChangeSwimlane: (next: SwimlaneMode) => void;
   onChangeCardPrefs: (next: CardDisplayPrefs) => void;
@@ -55,6 +62,8 @@ export default function MethodologyToolbar({
   filters,
   swimlane,
   cardPrefs,
+  viewOverride = 'METHODOLOGY',
+  onChangeViewOverride,
   onChangeFilters,
   onChangeSwimlane,
   onChangeCardPrefs,
@@ -261,6 +270,48 @@ export default function MethodologyToolbar({
 
         {/* Right Enterprise Controls */}
         <div className="flex flex-wrap items-center gap-1.5">
+          {/* Universal Methodology Mode Switcher: Board | Cycles & Blueprints | Timeline | Calendar */}
+          {onChangeViewOverride && (
+            <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => onChangeViewOverride('METHODOLOGY')}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition ${
+                  viewOverride === 'METHODOLOGY' ? 'bg-slate-900 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <LayoutGrid className="h-3 w-3" /> Board
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeViewOverride('CYCLES_BLUEPRINTS')}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition ${
+                  viewOverride === 'CYCLES_BLUEPRINTS' ? 'bg-slate-900 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <RefreshCw className="h-3 w-3" /> Cycles &amp; Blueprints
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeViewOverride('TIMELINE')}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition ${
+                  viewOverride === 'TIMELINE' ? 'bg-slate-900 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <GanttChart className="h-3 w-3" /> Timeline
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeViewOverride('CALENDAR')}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition ${
+                  viewOverride === 'CALENDAR' ? 'bg-slate-900 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <CalendarIcon className="h-3 w-3" /> Calendar
+              </button>
+            </div>
+          )}
+
           {/* Swimlane Selector (flat custom select) */}
           <div className="relative inline-flex items-center h-8 rounded-lg border border-slate-200 bg-white pl-2.5 pr-6 text-[11px] hover:bg-slate-50 transition">
             <Layers className="h-3.5 w-3.5 text-slate-400 mr-1.5 shrink-0" />
