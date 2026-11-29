@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { resolveProjectContext } from '@/lib/projectRouteHelper';
+import { invalidateProjectsWorkspaceCache } from '../route';
 
 export async function GET(req: Request) {
   try {
@@ -31,6 +32,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
+    invalidateProjectsWorkspaceCache();
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
     const { actor, defaultOrgId } = ctx;
@@ -46,6 +48,7 @@ export async function POST(req: Request) {
         .replace(/[^A-Z0-9]/g, '')
         .slice(0, 6);
       const organizationId = String(body.organizationId || defaultOrgId);
+      const leadId = body.leadEmployeeId ? String(body.leadEmployeeId) : actor.id;
       if (!name || !key) {
         return NextResponse.json({ error: 'Team name and key (e.g. BEM) are required.' }, { status: 400 });
       }
@@ -66,10 +69,16 @@ export async function POST(req: Request) {
             carryOverUnfinished: true,
           }),
           members: {
-            create: { employeeId: actor.id, role: 'LEAD' },
+            create: { employeeId: leadId, role: 'LEAD' },
           },
         },
       });
+      if (body.projectId) {
+        await prisma.project.update({
+          where: { id: String(body.projectId) },
+          data: { teamId: team.id },
+        });
+      }
       return NextResponse.json({ success: true, team });
     }
 
@@ -85,6 +94,24 @@ export async function POST(req: Request) {
         create: { teamId, employeeId, role: String(body.role || 'MEMBER') },
       });
       return NextResponse.json({ success: true, member });
+    }
+
+    if (action === 'REMOVE_TEAM_MEMBER') {
+      const memberId = String(body.memberId || '');
+      if (!memberId) return NextResponse.json({ error: 'memberId is required.' }, { status: 400 });
+      await prisma.projectTeamMember.delete({ where: { id: memberId } });
+      return NextResponse.json({ success: true });
+    }
+
+    if (action === 'ASSIGN_TEAM_PROJECT') {
+      const teamId = body.teamId ? String(body.teamId) : null;
+      const projectId = String(body.projectId || '');
+      if (!projectId) return NextResponse.json({ error: 'projectId is required.' }, { status: 400 });
+      await prisma.project.update({
+        where: { id: projectId },
+        data: { teamId },
+      });
+      return NextResponse.json({ success: true });
     }
 
     if (action === 'CREATE_LABEL') {

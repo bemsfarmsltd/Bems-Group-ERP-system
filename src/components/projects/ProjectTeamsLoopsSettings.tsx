@@ -8,12 +8,14 @@ import type { LabelRow, LoopRuleRow, SlaRuleRow, TeamRow } from './pmTypes';
 interface ProjectTeamsLoopsSettingsProps {
   section: 'teams' | 'loops' | 'settings';
   teams: TeamRow[];
+  projects?: any[];
   labels: LabelRow[];
   slaRules: SlaRuleRow[];
   automations: LoopRuleRow[];
   workflows: any[];
   workItems: any[];
   staffOptions: any[];
+  onOpenProjectHub?: (project: any) => void;
   onRefresh: () => Promise<void>;
 }
 
@@ -51,16 +53,26 @@ const LOOP_TEMPLATES = [
 export default function ProjectTeamsLoopsSettings({
   section,
   teams,
+  projects = [],
   labels,
   slaRules,
   automations,
   workflows,
   workItems,
+  staffOptions,
+  onOpenProjectHub,
   onRefresh,
 }: ProjectTeamsLoopsSettingsProps) {
   const [settingsTab, setSettingsTab] = useState<'cycles' | 'labels' | 'slas' | 'workflows' | 'import_export'>('cycles');
   const [showTeamModal, setShowTeamModal] = useState(false);
-  const [teamForm, setTeamForm] = useState({ name: '', key: '', description: '', color: '#ea580c' });
+  const [teamForm, setTeamForm] = useState({
+    name: '',
+    key: '',
+    description: '',
+    color: '#ea580c',
+    leadEmployeeId: '',
+    projectId: '',
+  });
   const [labelForm, setLabelForm] = useState({ name: '', color: '#3b82f6', scope: 'ISSUE' });
   const [slaForm, setSlaForm] = useState({ name: '', priority: 'URGENT', responseMinutes: '60', resolutionMinutes: '1440' });
   const [loopFeedback, setLoopFeedback] = useState('');
@@ -73,7 +85,36 @@ export default function ProjectTeamsLoopsSettings({
       body: JSON.stringify({ action: 'CREATE_TEAM', ...teamForm }),
     });
     setShowTeamModal(false);
-    setTeamForm({ name: '', key: '', description: '', color: '#ea580c' });
+    setTeamForm({ name: '', key: '', description: '', color: '#ea580c', leadEmployeeId: '', projectId: '' });
+    await onRefresh();
+  };
+
+  const addMemberToTeam = async (teamId: string, employeeId: string, role = 'MEMBER') => {
+    if (!employeeId) return;
+    await fetch('/api/projects/teams', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'ADD_TEAM_MEMBER', teamId, employeeId, role }),
+    });
+    await onRefresh();
+  };
+
+  const removeMemberFromTeam = async (memberId: string) => {
+    await fetch('/api/projects/teams', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'REMOVE_TEAM_MEMBER', memberId }),
+    });
+    await onRefresh();
+  };
+
+  const assignProjectToTeam = async (teamId: string | null, projectId: string) => {
+    if (!projectId) return;
+    await fetch('/api/projects/teams', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'ASSIGN_TEAM_PROJECT', teamId, projectId }),
+    });
     await onRefresh();
   };
 
@@ -174,88 +215,251 @@ export default function ProjectTeamsLoopsSettings({
   if (section === 'teams') {
     return (
       <div className="space-y-4">
-        <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
-          <div className="flex items-center gap-2">
-            <Users className="h-4 w-4 text-orange-600" />
-            <h3 className="text-sm font-bold text-slate-900">Teams Directory</h3>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-2xs">
+          <div>
+            <div className="flex items-center gap-2">
+              <Users className="h-4 w-4 text-orange-600" />
+              <h3 className="text-sm font-black text-slate-900">Teams &amp; Squads Directory ({teams.length})</h3>
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Group staff into functional squads (e.g. <code className="font-mono font-bold text-slate-700">ENG</code>,{' '}
+              <code className="font-mono font-bold text-slate-700">OPS</code>,{' '}
+              <code className="font-mono font-bold text-slate-700">QA</code>), assign Team Leads, attach Active Projects, and govern sprint cycle cadence.
+            </p>
           </div>
           <button
             type="button"
             onClick={() => setShowTeamModal(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-orange-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-orange-700"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-orange-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-orange-700 shadow-2xs"
           >
-            <Plus className="h-3.5 w-3.5" /> Create Team
+            <Plus className="h-3.5 w-3.5" /> Create Team / Squad
           </button>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-x-auto">
+        <div className="rounded-2xl border border-slate-200 bg-white shadow-2xs overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
-                <th className="py-2.5 px-4">Team</th>
-                <th className="py-2.5 px-4">Key</th>
-                <th className="py-2.5 px-4">Description</th>
-                <th className="py-2.5 px-4">Members</th>
-                <th className="py-2.5 px-4">Active Projects</th>
-                <th className="py-2.5 px-4">Cycles</th>
+              <tr className="border-b border-slate-200 bg-slate-50 text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                <th className="py-3 px-4">Team &amp; Scope</th>
+                <th className="py-3 px-4">Key</th>
+                <th className="py-3 px-4">Team Lead &amp; Members</th>
+                <th className="py-3 px-4">Active Projects Linked</th>
+                <th className="py-3 px-4">Cycle Cadence</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {teams.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-8 text-center text-slate-500">
-                    No teams created yet. Create a team (e.g. BEM · BemsSoft Hub) to scope issues, cycles, and SLAs.
+                  <td colSpan={5} className="py-12 text-center text-slate-500">
+                    No teams created yet. Click <strong>+ Create Team / Squad</strong> above to create a team (e.g.{' '}
+                    <strong>BEM · BemsSoft Engineering</strong>), assign members, and attach projects.
                   </td>
                 </tr>
               ) : (
-                teams.map((t) => (
-                  <tr key={t.id} className="hover:bg-slate-50/70">
-                    <td className="py-2.5 px-4 font-bold text-slate-900 flex items-center gap-2">
-                      <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: t.color }} />
-                      {t.name}
-                    </td>
-                    <td className="py-2.5 px-4 font-mono font-bold text-slate-600">{t.key}</td>
-                    <td className="py-2.5 px-4 text-slate-600">{t.description || '—'}</td>
-                    <td className="py-2.5 px-4">
-                      <div className="flex items-center -space-x-1">
-                        {(t.members || []).slice(0, 6).map((m) => (
-                          <AssigneeAvatarChip key={m.id} name={m.employee?.legalName || 'M'} size={22} />
-                        ))}
-                      </div>
-                    </td>
-                    <td className="py-2.5 px-4 font-semibold text-slate-700">{t._count?.projects ?? 0}</td>
-                    <td className="py-2.5 px-4">
-                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${t.cyclesEnabled ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
-                        {t.cyclesEnabled ? `Enabled (${t.cycleDurationDays}d)` : 'Off'}
-                      </span>
-                    </td>
-                  </tr>
-                ))
+                teams.map((t: any) => {
+                  const teamProjects = projects.filter((p) => p.teamId === t.id);
+                  const teamMembers: any[] = t.members || [];
+                  return (
+                    <tr key={t.id} className="hover:bg-slate-50/70 align-top">
+                      <td className="py-3.5 px-4">
+                        <div className="font-black text-slate-900 flex items-center gap-2">
+                          <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: t.color }} />
+                          {t.name}
+                        </div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">{t.description || 'Cross-functional project delivery squad'}</div>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <span className="rounded-md bg-slate-900 px-2 py-0.5 font-mono text-[11px] font-bold text-white">
+                          {t.key}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 space-y-2">
+                        <div className="flex flex-wrap gap-1.5">
+                          {teamMembers.map((m: any) => (
+                            <span
+                              key={m.id}
+                              className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-800"
+                            >
+                              <AssigneeAvatarChip name={m.employee?.legalName || 'M'} size={18} />
+                              <span>{m.employee?.legalName}</span>
+                              {m.role === 'LEAD' && (
+                                <span className="rounded bg-orange-100 px-1 text-[9px] font-black text-orange-700">
+                                  LEAD
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => void removeMemberFromTeam(m.id)}
+                                className="text-slate-400 hover:text-rose-600 ml-0.5"
+                                title="Remove member from team"
+                              >
+                                ×
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <select
+                            defaultValue=""
+                            onChange={(e) => {
+                              if (!e.target.value) return;
+                              void addMemberToTeam(t.id, e.target.value, 'MEMBER');
+                              e.target.value = '';
+                            }}
+                            className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-700"
+                          >
+                            <option value="">+ Add Staff Member...</option>
+                            {staffOptions.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.legalName} ({s.jobTitle || s.role})
+                              </option>
+                            ))}
+                          </select>
+                          <select
+                            defaultValue=""
+                            onChange={(e) => {
+                              if (!e.target.value) return;
+                              void addMemberToTeam(t.id, e.target.value, 'LEAD');
+                              e.target.value = '';
+                            }}
+                            className="rounded-lg border border-orange-200 bg-orange-50 px-2 py-1 text-[11px] font-bold text-orange-800"
+                          >
+                            <option value="">★ Set Team Lead...</option>
+                            {staffOptions.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.legalName}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 space-y-2">
+                        <div className="flex flex-wrap gap-1.5">
+                          {teamProjects.length === 0 ? (
+                            <span className="text-[11px] text-slate-400">No projects linked yet</span>
+                          ) : (
+                            teamProjects.map((p) => (
+                              <span
+                                key={p.id}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-bold text-slate-800"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenProjectHub?.(p)}
+                                  className="hover:text-orange-600"
+                                >
+                                  <span className="font-mono text-orange-700 mr-1">{p.projectCode}</span>
+                                  {p.title}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void assignProjectToTeam(null, p.id)}
+                                  className="text-slate-400 hover:text-rose-600"
+                                  title="Unlink project from team"
+                                >
+                                  ×
+                                </button>
+                              </span>
+                            ))
+                          )}
+                        </div>
+                        <select
+                          defaultValue=""
+                          onChange={(e) => {
+                            if (!e.target.value) return;
+                            void assignProjectToTeam(t.id, e.target.value);
+                            e.target.value = '';
+                          }}
+                          className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-700"
+                        >
+                          <option value="">+ Attach Project / Sub-Project...</option>
+                          {projects
+                            .filter((p) => p.teamId !== t.id)
+                            .map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.projectCode} · {p.title}
+                              </option>
+                            ))}
+                        </select>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <button
+                          type="button"
+                          onClick={() => void toggleTeamCycleSetting(t, 'cyclesEnabled', !t.cyclesEnabled)}
+                          className={`rounded-full px-2.5 py-1 text-[10px] font-extrabold transition ${
+                            t.cyclesEnabled
+                              ? 'bg-emerald-50 border border-emerald-200 text-emerald-700'
+                              : 'bg-slate-100 text-slate-500'
+                          }`}
+                        >
+                          {t.cyclesEnabled ? `✓ Cycles Active (${t.cycleDurationDays}d)` : 'Cycles Off'}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
 
         {showTeamModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 p-4">
-            <form onSubmit={createTeam} className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl space-y-3">
-              <h4 className="text-sm font-bold text-slate-900">Create Team</h4>
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4">
+            <form
+              onSubmit={createTeam}
+              className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl space-y-3"
+            >
+              <h4 className="text-sm font-black text-slate-900">Create Team / Functional Squad</h4>
               <div className="grid grid-cols-3 gap-2">
                 <input
                   required
                   value={teamForm.name}
                   onChange={(e) => setTeamForm((p) => ({ ...p, name: e.target.value }))}
-                  placeholder="Team name"
-                  className="col-span-2 rounded-lg border border-slate-200 px-3 py-2 text-xs"
+                  placeholder="Team name (e.g. Core Engineering)"
+                  className="col-span-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold"
                 />
                 <input
                   required
                   value={teamForm.key}
                   onChange={(e) => setTeamForm((p) => ({ ...p, key: e.target.value.toUpperCase() }))}
-                  placeholder="KEY (BEM)"
+                  placeholder="KEY (ENG)"
                   maxLength={6}
-                  className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-mono uppercase"
+                  className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-mono font-bold uppercase"
                 />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Team Lead</label>
+                  <select
+                    value={teamForm.leadEmployeeId}
+                    onChange={(e) => setTeamForm((p) => ({ ...p, leadEmployeeId: e.target.value }))}
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-semibold"
+                  >
+                    <option value="">Current Signed-In User</option>
+                    {staffOptions.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.legalName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                    Attach Initial Project (Optional)
+                  </label>
+                  <select
+                    value={teamForm.projectId}
+                    onChange={(e) => setTeamForm((p) => ({ ...p, projectId: e.target.value }))}
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-semibold"
+                  >
+                    <option value="">None yet</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.projectCode} · {p.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
               <textarea
                 rows={2}
@@ -264,11 +468,18 @@ export default function ProjectTeamsLoopsSettings({
                 placeholder="Team scope & responsibilities..."
                 className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs"
               />
-              <div className="flex justify-end gap-2">
-                <button type="button" onClick={() => setShowTeamModal(false)} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold">
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowTeamModal(false)}
+                  className="rounded-lg border border-slate-200 px-3.5 py-1.5 text-xs font-bold text-slate-600"
+                >
                   Cancel
                 </button>
-                <button type="submit" className="rounded-lg bg-orange-600 px-3.5 py-1.5 text-xs font-bold text-white">
+                <button
+                  type="submit"
+                  className="rounded-lg bg-orange-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-orange-700"
+                >
                   Create Team
                 </button>
               </div>

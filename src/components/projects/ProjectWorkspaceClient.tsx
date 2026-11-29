@@ -1724,12 +1724,14 @@ export default function ProjectWorkspaceClient() {
                 <ProjectTeamsLoopsSettings
                   section={activeSection}
                   teams={teams}
+                  projects={filteredProjects}
                   labels={labels}
                   slaRules={slaRules}
                   automations={automations}
                   workflows={workflows}
                   workItems={filteredWorkItems}
                   staffOptions={staffOptions}
+                  onOpenProjectHub={(proj) => openProjectHubByObj(proj)}
                   onRefresh={loadWorkspace}
                 />
               ) : (

@@ -285,6 +285,7 @@ export async function GET(req: Request) {
         orderBy: { name: 'asc' },
         include: {
           members: { include: { employee: { select: { id: true, legalName: true, jobTitle: true } } } },
+          projects: { select: { id: true, projectCode: true, title: true, status: true } },
           _count: { select: { projects: true, workItems: true, sprints: true } },
         },
       }),
