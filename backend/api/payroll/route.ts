@@ -5,7 +5,7 @@ import { getAuthenticatedEmployee, getHrAuthorizationScope, hasAnyRole } from '@
 import { createHash } from 'node:crypto';
 import { evaluatePaydayRadar } from '@/lib/payroll-radar';
 import { fundingState } from '@/lib/wallet/core';
-import { isWeeklyOffDay } from '@/lib/attendance/token';
+import { computeMonthlyAttendanceDeductionMap, computeItemLiveDeductionMinor } from '@/lib/payroll-deductions';
 
 export const dynamic = 'force-dynamic';
 
@@ -258,37 +258,7 @@ export async function GET(req: NextRequest) {
     // Payday is the 3rd of each month, meaning the payroll run for (year, month) pays the PRECEDING month's work cycle.
     // Therefore, November 2026 payroll (month = 11) is the payment date for October's salary, so November check-in penalties
     // apply to December's payroll run (month = 12), NOT November's salary.
-    const attYear = period.month === 1 ? period.year - 1 : period.year;
-    const attMonth = period.month === 1 ? 12 : period.month - 1;
-    const isPreDecember2026 = period.year < 2026 || (period.year === 2026 && period.month <= 11);
-    const monthPrefix = `${attYear}-${String(attMonth).padStart(2, '0')}`;
-    const monthlyAttendance = isPreDecember2026
-      ? []
-      : await prisma.attendanceRecord.findMany({
-          where: { workDate: { startsWith: monthPrefix } },
-          include: {
-            employee: {
-              select: {
-                workSchedule: {
-                  select: { weeklyOffDays: true },
-                },
-              },
-            },
-          },
-        });
-
-    const attendanceDeductionByEmployee = new Map<string, { countLate: number; countAbsent: number; totalPercent: number }>();
-    for (const rec of monthlyAttendance) {
-      if (rec.excuseStatus === 'APPROVED') continue;
-      if (isWeeklyOffDay(rec.employee?.workSchedule?.weeklyOffDays, new Date(`${rec.workDate}T12:00:00Z`)).isOffDay) continue;
-      if (rec.deductionPercent > 0) {
-        const cur = attendanceDeductionByEmployee.get(rec.employeeId) || { countLate: 0, countAbsent: 0, totalPercent: 0 };
-        if (rec.status === 'LATE') cur.countLate += 1;
-        if (rec.status === 'ABSENT') cur.countAbsent += 1;
-        cur.totalPercent += rec.deductionPercent;
-        attendanceDeductionByEmployee.set(rec.employeeId, cur);
-      }
-    }
+    const attendanceDeductionByEmployee = await computeMonthlyAttendanceDeductionMap(period.year, period.month);
 
     const scopedBatchItems = hrScope.isGlobal
       ? batch.items
@@ -302,9 +272,7 @@ export async function GET(req: NextRequest) {
     const totalDeductions = scopedBatchItems.reduce((sum, item) => {
       const attStats = attendanceDeductionByEmployee.get(item.employee.id);
       if (!attStats || attStats.totalPercent <= 0) return sum;
-      // Company Policy: percentages apply to the full MONTHLY gross salary (same basis as per-row register + staff emails).
-      const cappedPercent = Math.min(100, Math.max(0, attStats.totalPercent));
-      return sum + Math.round((Number(item.grossMinor) * cappedPercent) / 100);
+      return sum + computeItemLiveDeductionMinor(item.grossMinor, attStats.totalPercent);
     }, 0);
     const totalNet = Math.max(0, totalGross - totalDeductions);
 
@@ -392,6 +360,7 @@ export async function GET(req: NextRequest) {
         employeeNumber: item.employee.employeeNumber,
         employeeName: item.employee.legalName,
         role: item.employee.role,
+        positionName: item.employee.assignments[0]?.positionName || null,
         email: item.employee.workEmail,
         avatarUrl: item.employee.avatarUrl || null,
         isOfflineStaff: Boolean(item.employee.isOfflineStaff),
@@ -553,8 +522,8 @@ export async function GET(req: NextRequest) {
       radar,
       monnifyCoverage,
       permissions: {
-        canApprove: hasAnyRole(actor, ['SYSTEM_ADMIN', 'SUPER_ADMIN', 'GMD']),
-        canRecordPayments: hasAnyRole(actor, ['SYSTEM_ADMIN', 'SUPER_ADMIN', 'GMD']) || batch.disbursementAssigneeId === actor.id
+        canApprove: hasAnyRole(actor, ['GMD']),
+        canRecordPayments: hasAnyRole(actor, ['GMD']) || batch.disbursementAssigneeId === actor.id
       }
     });
   } catch (error: any) {
@@ -570,8 +539,8 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
 
     if (body.action === 'MARK_BATCH_PAID') {
-      if (!hasAnyRole(actor, ['SYSTEM_ADMIN', 'SUPER_ADMIN', 'GMD'])) {
-        return NextResponse.json({ error: 'Only the GMD or Super Admin can mark a payroll batch as paid.' }, { status: 403 });
+      if (!hasAnyRole(actor, ['GMD'])) {
+        return NextResponse.json({ error: 'Only the active Group Managing Director (GMD) can mark a payroll batch as paid.' }, { status: 403 });
       }
       const batchId = String(body.batchId || '');
       if (!batchId) return NextResponse.json({ error: 'Batch ID is required.' }, { status: 400 });

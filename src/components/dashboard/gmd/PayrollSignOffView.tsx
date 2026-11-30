@@ -30,6 +30,7 @@ interface PayrollItem {
   employeeNumber?: string;
   employeeName: string;
   role: string;
+  positionName?: string | null;
   email: string;
   avatarUrl?: string | null;
   grossMinor: number;
@@ -473,7 +474,8 @@ export function PayrollSignOffView({
       'Staff ID',
       'Legal Name',
       'Email',
-      'Role',
+      'System Role',
+      'Company Position',
       'Primary Subsidiary',
       'Gross Salary (NGN)',
       'Statutory Deductions (NGN)',
@@ -491,6 +493,7 @@ export function PayrollSignOffView({
       `"${(item.employeeName || '').replace(/"/g, '""')}"`,
       `"${item.email || ''}"`,
       `"${item.role || ''}"`,
+      `"${(item.positionName || '').replace(/"/g, '""')}"`,
       `"${(item.primarySubsidiary || 'BEMS Group').replace(/"/g, '""')}"`,
       (item.grossMinor / 100).toFixed(2),
       (item.deductionsMinor / 100).toFixed(2),
