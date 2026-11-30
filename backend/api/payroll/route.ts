@@ -523,6 +523,7 @@ export async function GET(req: NextRequest) {
       monnifyCoverage,
       permissions: {
         canApprove: hasAnyRole(actor, ['GMD']),
+        canManageItems: hasAnyRole(actor, ['GMD', 'SUPER_ADMIN', 'SYSTEM_ADMIN']),
         canRecordPayments: hasAnyRole(actor, ['GMD']) || batch.disbursementAssigneeId === actor.id
       }
     });

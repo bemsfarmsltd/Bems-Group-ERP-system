@@ -166,7 +166,7 @@ interface PayrollBatchData {
     shortfallFormatted: string;
     observedAt: string;
   } | null;
-  permissions: { canApprove: boolean; canRecordPayments: boolean };
+  permissions: { canApprove: boolean; canManageItems?: boolean; canRecordPayments: boolean };
 }
 
 function PayrollStaffAvatar({ name, url }: { name: string; url?: string | null }) {
@@ -1509,7 +1509,7 @@ export function PayrollSignOffView({
                     <span>Payslip</span>
                   </button>
 
-                  {data?.permissions?.canApprove && (
+                  {(data?.permissions?.canManageItems || data?.permissions?.canApprove) && (
                     <button
                       type="button"
                       title="Edit staff gross salary"
@@ -1540,7 +1540,7 @@ export function PayrollSignOffView({
                     </button>
                   )}
 
-                  {data?.permissions?.canApprove && (
+                  {(data?.permissions?.canManageItems || data?.permissions?.canApprove) && (
                     <button
                       type="button"
                       title="Remove staff from salary payment"
