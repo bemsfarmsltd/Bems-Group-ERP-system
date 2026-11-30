@@ -29,13 +29,48 @@ export interface StaffWalletReleaseData {
   brandColor?: string;
 }
 
+type CoveringOption = {
+  envelopeId: string;
+  organizationId: string;
+  organizationName: string;
+  label: string;
+  remainingMinor: string;
+  canCover: boolean;
+};
+
+type ShortfallInfo = {
+  primaryEnvelope: {
+    envelopeId: string;
+    label: string;
+    organizationId: string;
+    organizationName: string;
+    remainingMinor: string;
+  };
+  requiredMinor: string;
+  shortfallMinor: string;
+  canGmdRebalance: boolean;
+  coveringOptions: CoveringOption[];
+};
+
 type ReleasePreview = {
   id: string;
   sourceId: string;
   confirmationHash: string;
   amountMinor: string;
   items: [{ employeeName: string; employeeNumber: string; envelopeLabel: string; title: string }];
+  rebalance?: {
+    coveringEnvelopeId: string;
+    coveringOrganizationId: string;
+    coveringOrganizationName: string;
+    coveringEnvelopeLabel: string;
+    primaryRemainingMinor: string;
+    shortfallMinor: string;
+  };
 };
+
+function formatNairaMinorStr(minor?: string | null): string {
+  return new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN' }).format(Number(minor || 0) / 100);
+}
 
 interface ReleaseToStaffWalletModalProps {
   isOpen: boolean;
@@ -51,6 +86,8 @@ export const ReleaseToStaffWalletModal: React.FC<ReleaseToStaffWalletModalProps>
   data,
 }) => {
   const [preview, setPreview] = useState<ReleasePreview | null>(null);
+  const [shortfallInfo, setShortfallInfo] = useState<ShortfallInfo | null>(null);
+  const [selectedCoveringEnvelopeId, setSelectedCoveringEnvelopeId] = useState<string>('');
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -88,14 +125,35 @@ export const ReleaseToStaffWalletModal: React.FC<ReleaseToStaffWalletModalProps>
         const res = await fetch('/api/wallet/releases/approve-request', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'PREPARE', requestId: data.requestId }),
+          body: JSON.stringify({
+            action: 'PREPARE',
+            requestId: data.requestId,
+            ...(selectedCoveringEnvelopeId ? { coveringEnvelopeId: selectedCoveringEnvelopeId } : {}),
+          }),
         });
         const result = await res.json();
         if (!res.ok) {
           setErrorCode(result.code ?? null);
-          if (result.code === 'NO_BUDGET_ENVELOPE') setAllocateUrl('/wallet/funding');
+          if (result.code === 'NO_BUDGET_ENVELOPE' || result.code === 'INSUFFICIENT_BUDGET_BUFFER') {
+            setAllocateUrl('/wallet/funding');
+          }
+          if (result.code === 'INSUFFICIENT_BUDGET_BUFFER' && result.shortfallMinor && Array.isArray(result.coveringOptions)) {
+            const info: ShortfallInfo = {
+              primaryEnvelope: result.primaryEnvelope,
+              requiredMinor: result.requiredMinor,
+              shortfallMinor: result.shortfallMinor,
+              canGmdRebalance: Boolean(result.canGmdRebalance),
+              coveringOptions: result.coveringOptions,
+            };
+            setShortfallInfo(info);
+            const firstValid = info.coveringOptions.find((o) => o.canCover);
+            if (firstValid && !info.coveringOptions.some((o) => o.envelopeId === selectedCoveringEnvelopeId && o.canCover)) {
+              setSelectedCoveringEnvelopeId(firstValid.envelopeId);
+            }
+          }
           throw new Error(result.error || 'Failed to prepare the wallet release.');
         }
+        setShortfallInfo(null);
         setPreview(result);
         return;
       }
@@ -109,6 +167,8 @@ export const ReleaseToStaffWalletModal: React.FC<ReleaseToStaffWalletModalProps>
 
   const close = () => {
     setPreview(null);
+    setShortfallInfo(null);
+    setSelectedCoveringEnvelopeId('');
     setNote('');
     setError(null);
     setErrorCode(null);
@@ -193,6 +253,18 @@ export const ReleaseToStaffWalletModal: React.FC<ReleaseToStaffWalletModalProps>
                 <span className="text-slate-500">Requisition Number</span>
                 <span className="font-mono font-bold text-slate-900">{successReceipt.requestNumber}</span>
               </div>
+              {successReceipt.rebalanced && (
+                <div className="flex justify-between items-start gap-3 pb-2 border-b border-slate-200">
+                  <span className="text-slate-500">Auto-Balance Note</span>
+                  <span className="text-right font-medium text-amber-800">
+                    {formatNairaMinorStr(successReceipt.rebalanced.amountMinor)} from{' '}
+                    <strong>{successReceipt.rebalanced.coveringOrganizationName}</strong>
+                    <span className="block font-mono text-[10px] text-slate-500">
+                      {successReceipt.rebalanced.debitNoteNumber} / {successReceipt.rebalanced.creditNoteNumber}
+                    </span>
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between items-center">
                 <span className="text-slate-500">Credited Timestamp</span>
                 <span className="text-slate-600">{successReceipt.timestamp || 'Just now'}</span>
@@ -331,7 +403,80 @@ export const ReleaseToStaffWalletModal: React.FC<ReleaseToStaffWalletModalProps>
               </span>
             </div>
 
+            {!reviewed && shortfallInfo && (
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 space-y-3 text-xs text-slate-800">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-amber-900">
+                    GMD Cross-Subsidiary Auto-Balance
+                  </span>
+                  <span className="font-mono font-bold text-amber-800 bg-white px-2 py-0.5 rounded border border-amber-200">
+                    Shortfall: {formatNairaMinorStr(shortfallInfo.shortfallMinor)}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-700 leading-relaxed">
+                  <strong>{shortfallInfo.primaryEnvelope.organizationName}</strong> currently has{' '}
+                  <strong>{formatNairaMinorStr(shortfallInfo.primaryEnvelope.remainingMinor)}</strong> remaining for this{' '}
+                  <strong>{formatNairaMinorStr(shortfallInfo.requiredMinor)}</strong> release.
+                </p>
+                {shortfallInfo.canGmdRebalance ? (
+                  shortfallInfo.coveringOptions.some((o) => o.canCover) ? (
+                    <div className="space-y-1.5">
+                      <label className="block text-[11px] font-bold text-slate-700">
+                        Select Subsidiary to Cover Shortfall ({formatNairaMinorStr(shortfallInfo.shortfallMinor)})
+                      </label>
+                      <select
+                        value={selectedCoveringEnvelopeId}
+                        onChange={(e) => {
+                          setSelectedCoveringEnvelopeId(e.target.value);
+                          setError(null);
+                        }}
+                        disabled={submitting}
+                        className="w-full px-3 py-2 text-xs bg-white border border-amber-300 rounded-lg text-slate-900 font-medium focus:outline-none focus:border-[#ea580c]"
+                      >
+                        <option value="">Choose covering subsidiary budget…</option>
+                        {shortfallInfo.coveringOptions.map((opt) => (
+                          <option key={opt.envelopeId} value={opt.envelopeId} disabled={!opt.canCover}>
+                            {opt.organizationName} — {opt.label} ({formatNairaMinorStr(opt.remainingMinor)} available
+                            {!opt.canCover ? ' · Insufficient' : ''})
+                          </option>
+                        ))}
+                      </select>
+                      <p className="text-[10.5px] text-amber-900">
+                        Upon GMD authorization, the system will transfer only{' '}
+                        <strong>{formatNairaMinorStr(shortfallInfo.shortfallMinor)}</strong> into{' '}
+                        {shortfallInfo.primaryEnvelope.label} and generate paired Intercompany Debit/Credit Notes.
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] font-medium text-red-700">
+                      No single active sibling subsidiary budget currently has {formatNairaMinorStr(shortfallInfo.shortfallMinor)} remaining. Allocate additional funds in Wallet Funding.
+                    </p>
+                  )
+                ) : (
+                  <p className="text-[11px] font-medium text-amber-900">
+                    Only the active GMD can authorize cross-subsidiary budget balancing.
+                  </p>
+                )}
+              </div>
+            )}
+
             {reviewed && <>
+            {reviewed.rebalance && (
+              <div className="bg-amber-50/80 border border-amber-200 rounded-xl p-3 space-y-1.5 text-[11px] text-slate-800">
+                <div className="font-bold text-amber-900">Auto-Balance Split Confirmed</div>
+                <div className="flex justify-between">
+                  <span className="text-slate-600">{beneficiary?.envelopeLabel || data.subsidiaryName}:</span>
+                  <span className="font-bold">{formatNairaMinorStr(reviewed.rebalance.primaryRemainingMinor)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-600">Auto-balance from {reviewed.rebalance.coveringOrganizationName}:</span>
+                  <span className="font-bold text-amber-800">+ {formatNairaMinorStr(reviewed.rebalance.shortfallMinor)}</span>
+                </div>
+                <div className="text-[10px] text-slate-500 pt-0.5">
+                  Intercompany Debit/Credit Note will be issued automatically on final PIN/OTP approval.
+                </div>
+              </div>
+            )}
             {/* Executive Directive Note (Optional) */}
             <div>
               <label className="block text-[11px] font-semibold text-slate-700 mb-1">
@@ -364,6 +509,7 @@ export const ReleaseToStaffWalletModal: React.FC<ReleaseToStaffWalletModalProps>
                 setSuccessReceipt({
                   amountFormatted, requestNumber: data.requestNumber, staff: { name: staffName, walletNumber },
                   subsidiary: { name: data.subsidiaryName, envelopeLabel: beneficiary?.envelopeLabel },
+                  rebalanced: result.rebalanced,
                 });
               }} />
             </>}
@@ -380,10 +526,10 @@ export const ReleaseToStaffWalletModal: React.FC<ReleaseToStaffWalletModalProps>
               </button>
               {!reviewed && <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || Boolean(shortfallInfo && (!shortfallInfo.canGmdRebalance || !selectedCoveringEnvelopeId))}
                 className="inline-flex items-center gap-1.5 px-5 py-2.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                {submitting ? 'Processing…' : 'Review release'}
+                {submitting ? 'Processing…' : shortfallInfo ? 'Preview Auto-Balance Release' : 'Review release'}
                 {!submitting && <ArrowRight className="w-3.5 h-3.5" />}
               </button>}
             </div>

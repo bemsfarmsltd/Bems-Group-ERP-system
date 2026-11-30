@@ -9,7 +9,7 @@ type Proof = { id: string; token: string; otpRequired: boolean };
 
 export function WalletReleaseAuthorization({ payload, onApproved, onBusy, onStale }: {
   payload: Payload;
-  onApproved: (result: { status: string }) => void | Promise<void>;
+  onApproved: (result: { status: string; rebalanced?: { coveringOrganizationName: string; coveringEnvelopeLabel: string; amountMinor: string; debitNoteNumber: string; creditNoteNumber: string } }) => void | Promise<void>;
   onBusy?: (busy: boolean) => void;
   onStale?: () => void;
 }) {
@@ -50,7 +50,7 @@ export function WalletReleaseAuthorization({ payload, onApproved, onBusy, onStal
         setOtpVerified(false);
       }
       if (code === 'APPROVAL_PIN_REQUIRED' || code === 'APPROVAL_PIN_LOCKED') setNeedsSettings(true);
-      if (['NOT_FOUND', 'PROPOSAL_EXPIRED', 'SOURCE_CHANGED', 'SOURCE_NOT_ELIGIBLE', 'HASH_MISMATCH', 'BUDGET_EXCEEDED'].includes(code ?? '')) onStale?.();
+      if (['NOT_FOUND', 'PROPOSAL_EXPIRED', 'SOURCE_CHANGED', 'SOURCE_NOT_ELIGIBLE', 'HASH_MISMATCH'].includes(code ?? '')) onStale?.();
       setError(err instanceof Error ? err.message : 'Approval could not be completed.');
     } finally {
       setPin('');

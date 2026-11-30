@@ -12,8 +12,12 @@ import { assertPayoutsEnabled } from './payout-control';
 import { consumeWalletChallenge, SecurityProof } from './security';
 import { accountabilityDeadline } from '@/lib/services/accountability-deadline';
 import { sendApprovalDecisionEmail } from '@/lib/email';
+import { generateOperationalIntercompanyNotes } from '@/lib/services/intercompany';
 type Item={sourceType:string;sourceId:string;employeeId:string|null;vendorId?:string;bankSnapshot?:any;organizationId:string;amountMinor:bigint;category:string;employeeName:string;employeeNumber:string;title:string;sourceKey:string};
-type Input={sourceType:string;sourceId:string;requestIds?:unknown;envelopeId?:string;envelopesByOrganization?:Record<string,string>};
+type Input={sourceType:string;sourceId:string;requestIds?:unknown;envelopeId?:string;envelopesByOrganization?:Record<string,string>;coveringEnvelopeId?:string};
+function formatNairaMinor(minor: bigint): string {
+  return new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN' }).format(Number(minor) / 100);
+}
 type Context={staffRequestOnly?:boolean;allowedOrganizationIds?:string[];conversationId?:string|null;workspaceId?:string|null};
 async function sourceItems(tx:Prisma.TransactionClient,type:string,id:string):Promise<{items:Item[];sourceHash:string}> {
   if (type==='REQUEST') {
@@ -107,6 +111,15 @@ export async function stageWalletRelease(actor:WalletActor,input:Input,context:C
     const sourceId = batchIds ? id : input.sourceId;
     const source = batchIds ? await batchRequestItems(tx, batchIds) : await sourceItems(tx, input.sourceType, sourceId);
     const items=[];
+    let rebalance: {
+      coveringEnvelopeId: string;
+      coveringOrganizationId: string;
+      coveringOrganizationName: string;
+      coveringEnvelopeLabel: string;
+      primaryEnvelopeId: string;
+      primaryRemainingMinor: bigint;
+      shortfallMinor: bigint;
+    } | null = null;
     for(const item of source.items) {
       if(context.allowedOrganizationIds && !context.allowedOrganizationIds.includes(item.organizationId))throw new WalletError('WORKSPACE_FORBIDDEN','The payment is outside the signed workspace.',403);
       if(context.staffRequestOnly && (item.vendorId || item.employeeId===actor.id))throw new WalletError('SOURCE_NOT_ELIGIBLE','Choose an eligible staff requisition.',409);
@@ -118,12 +131,82 @@ export async function stageWalletRelease(actor:WalletActor,input:Input,context:C
         : await tx.$queryRaw<any[]>`SELECT * FROM "WalletBudgetEnvelope" WHERE "id"=${envelopeId||''} AND "status"='ACTIVE'`;
       if(context.staffRequestOnly && !envelope)throw new WalletError('NO_BUDGET_ENVELOPE','Allocate a funded subsidiary budget in Wallet Funding before releasing this requisition.',409);
       if(!envelope || envelope.organizationId!==item.organizationId)throw new WalletError('BUDGET_SCOPE_MISMATCH','Select one funded budget for each source subsidiary.');
+      if (context.staffRequestOnly && BigInt(envelope.remainingMinor) < item.amountMinor) {
+        const primaryRemainingMinor = BigInt(envelope.remainingMinor);
+        const shortfallMinor = item.amountMinor - primaryRemainingMinor;
+        const primaryOrg = await tx.organization.findUnique({ where: { id: item.organizationId }, select: { legalName: true } });
+        const primaryOrgName = primaryOrg?.legalName || 'This subsidiary';
+        const siblingEnvelopes = await tx.$queryRaw<Array<{ id: string; organizationId: string; label: string; remainingMinor: bigint; organizationName: string }>>`
+          SELECT e."id", e."organizationId", e."label", e."remainingMinor", o."legalName" AS "organizationName"
+          FROM "WalletBudgetEnvelope" e
+          JOIN "Organization" o ON o."id" = e."organizationId"
+          WHERE e."organizationId" <> ${item.organizationId}
+            AND e."status" = 'ACTIVE'
+            AND o."status" = 'ACTIVE'
+            AND e."remainingMinor" > 0
+          ORDER BY e."remainingMinor" DESC, o."legalName" ASC
+        `;
+        const coveringOptions = siblingEnvelopes.map((c) => ({
+          envelopeId: c.id,
+          organizationId: c.organizationId,
+          organizationName: c.organizationName,
+          label: c.label,
+          remainingMinor: c.remainingMinor.toString(),
+          canCover: BigInt(c.remainingMinor) >= shortfallMinor,
+        }));
+        const canGmdRebalance = String(actor.role || '').toUpperCase() === 'GMD';
+        const shortfallData = {
+          primaryEnvelope: {
+            envelopeId: envelope.id,
+            label: envelope.label,
+            organizationId: item.organizationId,
+            organizationName: primaryOrgName,
+            remainingMinor: primaryRemainingMinor.toString(),
+          },
+          requiredMinor: item.amountMinor.toString(),
+          shortfallMinor: shortfallMinor.toString(),
+          canGmdRebalance,
+          coveringOptions,
+        };
+        if (!input.coveringEnvelopeId) {
+          throw new WalletError(
+            'INSUFFICIENT_BUDGET_BUFFER',
+            `${primaryOrgName} Budget only has ${formatNairaMinor(primaryRemainingMinor)} remaining (${formatNairaMinor(shortfallMinor)} short of ${formatNairaMinor(item.amountMinor)}). Select another subsidiary to auto-balance or allocate more funds.`,
+            409,
+            shortfallData
+          );
+        }
+        if (!canGmdRebalance) {
+          throw new WalletError('GMD_REQUIRED', 'Only the active Group Managing Director (GMD) can authorize cross-subsidiary budget auto-balancing.', 403);
+        }
+        const chosen = siblingEnvelopes.find((c) => c.id === input.coveringEnvelopeId);
+        if (!chosen) {
+          throw new WalletError('BUDGET_SCOPE_MISMATCH', 'Choose an active sibling subsidiary budget to cover the shortfall.', 409, shortfallData);
+        }
+        if (BigInt(chosen.remainingMinor) < shortfallMinor) {
+          throw new WalletError(
+            'INSUFFICIENT_BUDGET_BUFFER',
+            `${chosen.organizationName} Budget only has ${formatNairaMinor(BigInt(chosen.remainingMinor))} remaining, which is less than the ${formatNairaMinor(shortfallMinor)} shortfall.`,
+            409,
+            shortfallData
+          );
+        }
+        rebalance = {
+          coveringEnvelopeId: chosen.id,
+          coveringOrganizationId: chosen.organizationId,
+          coveringOrganizationName: chosen.organizationName,
+          coveringEnvelopeLabel: chosen.label,
+          primaryEnvelopeId: envelope.id,
+          primaryRemainingMinor,
+          shortfallMinor,
+        };
+      }
       items.push({...item,id:randomUUID(),envelopeId:envelope.id,envelopeLabel:envelope.label});
     }
-    const amount=items.reduce((n,i)=>n+i.amountMinor,BigInt(0)),confirmationHash=batchIds ? requestBatchConfirmation(id, source.sourceHash, expiresAt, items) : hash({version:2,id,type:input.sourceType,sourceId,items,sourceHash:source.sourceHash,expiresAt});
-    await tx.$executeRaw`INSERT INTO "WalletReleaseProposal" ("id","createdById","sourceType","sourceId","amountMinor","category","sourceHash","confirmationHash","expiresAt","conversationId","workspaceId") VALUES (${id},${actor.id},${input.sourceType},${sourceId},${amount},${batchIds?'REQUEST_BATCH':input.sourceType==='PAYROLL_BATCH'?'SALARY':items[0].category},${source.sourceHash},${confirmationHash},${expiresAt},${context.conversationId||null},${context.workspaceId||null})`;
+    const amount=items.reduce((n,i)=>n+i.amountMinor,BigInt(0)),confirmationHash=batchIds ? requestBatchConfirmation(id, source.sourceHash, expiresAt, items) : hash({version:2,id,type:input.sourceType,sourceId,items,sourceHash:source.sourceHash,expiresAt,...(rebalance?{rebalance}:{})});
+    await tx.$executeRaw`INSERT INTO "WalletReleaseProposal" ("id","createdById","sourceType","sourceId","envelopeId","amountMinor","category","sourceHash","confirmationHash","expiresAt","conversationId","workspaceId") VALUES (${id},${actor.id},${input.sourceType},${sourceId},${rebalance?.coveringEnvelopeId||null},${amount},${batchIds?'REQUEST_BATCH':input.sourceType==='PAYROLL_BATCH'?'SALARY':items[0].category},${source.sourceHash},${confirmationHash},${expiresAt},${context.conversationId||null},${context.workspaceId||null})`;
     for(const i of items)await tx.$executeRaw`INSERT INTO "WalletReleaseItem" ("id","proposalId","sourceType","sourceId","employeeId","organizationId","envelopeId","amountMinor","category","vendorId","bankSnapshot") VALUES (${i.id},${id},${i.sourceType},${i.sourceId},${i.employeeId},${i.organizationId},${i.envelopeId},${i.amountMinor},${i.category},${i.vendorId||null},${i.bankSnapshot?JSON.stringify(i.bankSnapshot):null})`;
-    return walletJson({id,confirmationHash,expiresAt,sourceType:input.sourceType,sourceId,amountMinor:amount,currency:'NGN',items,requiredApprover:financialApproverLabel(),conversationId:context.conversationId||null,message:'Preview only. An authorized financial approver must securely confirm this exact release.'});
+    return walletJson({id,confirmationHash,expiresAt,sourceType:input.sourceType,sourceId,amountMinor:amount,currency:'NGN',items,...(rebalance?{rebalance}:{}),requiredApprover:financialApproverLabel(),conversationId:context.conversationId||null,message:'Preview only. An authorized financial approver must securely confirm this exact release.'});
   });
 }
 export async function approveWalletRelease(actor:WalletActor,id:string,confirmationHash:string,proof?:SecurityProof,note?:string) {
@@ -133,6 +216,7 @@ export async function approveWalletRelease(actor:WalletActor,id:string,confirmat
   await (await import('./monnify-balance')).ensureWalletFundingFresh(actor);
   const approvals: Parameters<typeof sendApprovalDecisionEmail>[0][] = [];
   const lowBudgetAlerts: Array<{ orgName: string; remainingPct: number; remainingMinor: bigint }> = [];
+  let rebalancedResult: { coveringOrganizationName: string; coveringEnvelopeLabel: string; amountMinor: string; debitNoteNumber: string; creditNoteNumber: string } | null = null;
   const result = await walletTransaction(async tx=>{
     await assertPayoutsEnabled(tx);
     await liveWalletActor(tx,actor,true);
@@ -180,6 +264,80 @@ export async function approveWalletRelease(actor:WalletActor,id:string,confirmat
     if(fees>currentFunding.feeReserveMinor){const increase=fees-currentFunding.feeReserveMinor;if(increase>currentFunding.freeMinor)throw new WalletError('FEE_RESERVE_INSUFFICIENT','Fund company fees as well as staff/vendor principal before approval.',409);await tx.$executeRaw`UPDATE "WalletFundingPool" SET "feeReserveMinor"=${fees} WHERE "id"='MONNIFY_NGN'`;}
     await tx.$executeRaw`UPDATE "WalletReleaseProposal" SET "status"='EXECUTED',"approvedById"=${actor.id},"approvedAt"=now() WHERE "id"=${id}`;
     lowBudgetAlerts.length = 0;
+    rebalancedResult = null;
+    if (p.envelopeId) {
+      if (String(actor.role || '').toUpperCase() !== 'GMD') {
+        throw new WalletError('GMD_REQUIRED', 'Only the active Group Managing Director (GMD) can execute cross-subsidiary budget auto-balancing.', 403);
+      }
+      if (p.sourceType !== 'REQUEST' || items.length !== 1) {
+        throw new WalletError('SOURCE_CHANGED', 'Cross-subsidiary auto-balance only applies to single staff requisitions.', 409);
+      }
+      const primaryItem = items[0];
+      const lockEnvelopeIds = [primaryItem.envelopeId, p.envelopeId].sort();
+      for (const eid of lockEnvelopeIds) {
+        await tx.$queryRaw<any[]>`SELECT "id" FROM "WalletBudgetEnvelope" WHERE "id"=${eid} FOR UPDATE`;
+      }
+      const [primaryEnv] = await tx.$queryRaw<any[]>`SELECT e.*, o."legalName" AS "organizationName", o."parentGroupId" FROM "WalletBudgetEnvelope" e JOIN "Organization" o ON o."id"=e."organizationId" WHERE e."id"=${primaryItem.envelopeId}`;
+      const [coverEnv] = await tx.$queryRaw<any[]>`SELECT e.*, o."legalName" AS "organizationName", o."parentGroupId" FROM "WalletBudgetEnvelope" e JOIN "Organization" o ON o."id"=e."organizationId" WHERE e."id"=${p.envelopeId}`;
+      if (!primaryEnv || primaryEnv.status !== 'ACTIVE' || !coverEnv || coverEnv.status !== 'ACTIVE' || coverEnv.organizationId === primaryItem.organizationId) {
+        throw new WalletError('BUDGET_SCOPE_MISMATCH', 'Selected covering subsidiary budget is no longer active.', 409);
+      }
+      const liveShortfall = primaryItem.amountMinor > BigInt(primaryEnv.remainingMinor)
+        ? primaryItem.amountMinor - BigInt(primaryEnv.remainingMinor)
+        : BigInt(0);
+      if (liveShortfall > BigInt(0)) {
+        const debited = await tx.$executeRaw`UPDATE "WalletBudgetEnvelope" SET "remainingMinor"="remainingMinor"-${liveShortfall},"version"="version"+1 WHERE "id"=${coverEnv.id} AND "status"='ACTIVE' AND "remainingMinor">=${liveShortfall}`;
+        if (debited !== 1) {
+          throw new WalletError('BUDGET_EXCEEDED', `${coverEnv.organizationName} Budget no longer has enough funds (${formatNairaMinor(liveShortfall)} required) to auto-balance this release.`, 409);
+        }
+        const credited = await tx.$executeRaw`UPDATE "WalletBudgetEnvelope" SET "allocatedMinor"="allocatedMinor"+${liveShortfall},"remainingMinor"="remainingMinor"+${liveShortfall},"version"="version"+1 WHERE "id"=${primaryEnv.id} AND "status"='ACTIVE'`;
+        if (credited !== 1) {
+          throw new WalletError('BUDGET_EXCEEDED', 'Target subsidiary budget is not active.', 409);
+        }
+        await journal(tx, actor.id, 'BUDGET_REBALANCED_INTERCOMPANY', 'REBALANCE:' + id, 'ENVELOPE:' + coverEnv.id, 'ENVELOPE:' + primaryEnv.id, liveShortfall);
+        const reqInfo = await tx.expenditureRequest.findUnique({ where: { id: primaryItem.sourceId }, select: { requestNumber: true, title: true } });
+        const icNotes = await generateOperationalIntercompanyNotes({
+          requestId: primaryItem.sourceId,
+          sourceEntityId: coverEnv.organizationId,
+          targetEntityId: primaryItem.organizationId,
+          amountMinor: liveShortfall,
+          currency: 'NGN',
+          description: `Wallet budget auto-balance for ${reqInfo?.requestNumber || primaryItem.sourceId} (${reqInfo?.title || primaryItem.title || 'Requisition'})`,
+          actor: { id: actor.id, legalName: actor.legalName, role: actor.role },
+          tx,
+        });
+        await tx.auditEvent.create({
+          data: {
+            actorId: actor.id,
+            actorName: actor.legalName,
+            actorRole: actor.role,
+            groupId: primaryEnv.parentGroupId || primaryEnv.organizationId,
+            subsidiaryId: primaryItem.organizationId,
+            targetType: 'WALLET_BUDGET',
+            targetId: primaryEnv.id,
+            action: 'GMD_INTERCOMPANY_BUDGET_REBALANCED',
+            correlationId: id,
+            metadata: JSON.stringify({
+              coveringEnvelopeId: coverEnv.id,
+              coveringOrganizationId: coverEnv.organizationId,
+              coveringOrganizationName: coverEnv.organizationName,
+              targetEnvelopeId: primaryEnv.id,
+              targetOrganizationId: primaryEnv.organizationId,
+              amountMinor: liveShortfall.toString(),
+              debitNoteNumber: icNotes.debitNote.noteNumber,
+              creditNoteNumber: icNotes.creditNote.noteNumber,
+            }),
+          },
+        });
+        rebalancedResult = {
+          coveringOrganizationName: coverEnv.organizationName,
+          coveringEnvelopeLabel: coverEnv.label,
+          amountMinor: liveShortfall.toString(),
+          debitNoteNumber: icNotes.debitNote.noteNumber,
+          creditNoteNumber: icNotes.creditNote.noteNumber,
+        };
+      }
+    }
     for(const i of items) {
       const count=await tx.$executeRaw`UPDATE "WalletBudgetEnvelope" SET "remainingMinor"="remainingMinor"-${i.amountMinor},"version"="version"+1 WHERE "id"=${i.envelopeId} AND "organizationId"=${i.organizationId} AND "status"='ACTIVE' AND "remainingMinor">=${i.amountMinor}`;
       if(count!==1)throw new WalletError('BUDGET_EXCEEDED','A funded subsidiary budget cannot cover this release.',409);
@@ -249,7 +407,7 @@ export async function approveWalletRelease(actor:WalletActor,id:string,confirmat
       await tx.payrollBatch.update({where:{id:p.sourceId},data:{status:'WALLET_CREDITED',approvedAt:new Date(),snapshotHash:p.sourceHash}});
       await tx.payrollItem.updateMany({where:{batchId:p.sourceId},data:{status:'WALLET_CREDITED'}});
     }
-    return {id,status:items[0].vendorId?'MONNIFY_PENDING':'WALLET_CREDITED',amountMinor:p.amountMinor.toString(),creditCount:items.length,alreadyExecuted:false};
+    return {id,status:items[0].vendorId?'MONNIFY_PENDING':'WALLET_CREDITED',amountMinor:p.amountMinor.toString(),creditCount:items.length,alreadyExecuted:false,...(rebalancedResult?{rebalanced:rebalancedResult}:{})};
   });
   for (const approval of approvals) {
     void sendApprovalDecisionEmail(approval).catch(err => console.error('[Wallet Release Email Error]', err));

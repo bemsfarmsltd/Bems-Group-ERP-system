@@ -14,6 +14,14 @@ export async function POST(request: Request) {
     if (body?.action !== 'PREPARE' || typeof body.requestId !== 'string' || !body.requestId.trim() || body.requestId.length > 128) {
       throw new WalletError('RELEASE_PREVIEW_REQUIRED', 'Prepare and confirm the exact release before crediting the wallet.', 409);
     }
-    return stageWalletRelease(actor, { sourceType: 'REQUEST', sourceId: body.requestId }, { staffRequestOnly: true });
+    const coveringEnvelopeId =
+      typeof body.coveringEnvelopeId === 'string' && body.coveringEnvelopeId.trim()
+        ? body.coveringEnvelopeId.trim()
+        : undefined;
+    return stageWalletRelease(
+      actor,
+      { sourceType: 'REQUEST', sourceId: body.requestId, coveringEnvelopeId },
+      { staffRequestOnly: true }
+    );
   });
 }

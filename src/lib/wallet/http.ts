@@ -21,6 +21,9 @@ export async function walletHttp(request: Request, work: (actor: NonNullable<Awa
   } catch (error) {
     const known = error instanceof WalletError;
     if (!known) console.error('Wallet operation failed', { name: error instanceof Error ? error.name : 'UnknownError' });
-    return NextResponse.json({ error: known ? error.message : 'The wallet operation could not be completed.', code: known ? error.code : 'WALLET_OPERATION_FAILED' }, { status: known ? error.status : 500, headers: { 'Cache-Control': 'private, no-store' } });
+    return NextResponse.json(
+      { error: known ? error.message : 'The wallet operation could not be completed.', code: known ? error.code : 'WALLET_OPERATION_FAILED', ...(known && error.data ? error.data : {}) },
+      { status: known ? error.status : 500, headers: { 'Cache-Control': 'private, no-store' } }
+    );
   }
 }
