@@ -4,7 +4,12 @@ import { prisma } from '@/lib/prisma';
 import { authenticateAiToolRequest } from '@/lib/ai-tools-auth';
 import { stageAction } from '@/lib/staged-actions';
 import { checkAiScopeOrResponse } from '@/lib/ai-access-control';
-import { computeItemLiveDeductionMinor, computeMonthlyAttendanceDeductionMap } from '@/lib/payroll-deductions';
+import {
+  computeCombinedItemDeductionMinor,
+  computeItemLiveDeductionMinor,
+  computeMonthlyAdjustmentDeductionMap,
+  computeMonthlyAttendanceDeductionMap,
+} from '@/lib/payroll-deductions';
 
 export const dynamic = 'force-dynamic';
 
@@ -205,7 +210,10 @@ export async function GET(req: NextRequest) {
     }
 
     const batch = period.batches[0];
-    const attendanceDeductionsByEmployee = await computeMonthlyAttendanceDeductionMap(year, month, db);
+    const [attendanceDeductionsByEmployee, adjustmentDeductionsByEmployee] = await Promise.all([
+      computeMonthlyAttendanceDeductionMap(year, month, db),
+      computeMonthlyAdjustmentDeductionMap(period.id, db),
+    ]);
     const itemIds = batch.items.map((i) => i.id);
     const creditLots = itemIds.length
       ? await prisma.$queryRaw<
@@ -252,10 +260,12 @@ export async function GET(req: NextRequest) {
       const deductions = Number(item.employeeDeductionsMinor) / 100;
       const net = Number(item.netMinor) / 100;
       const attendanceStats = attendanceDeductionsByEmployee.get(item.employeeId);
-      const liveAttendanceDeductionMinor = computeItemLiveDeductionMinor(
+      const adjustmentStats = adjustmentDeductionsByEmployee.get(item.employeeId);
+      const liveAttendanceDeductionMinor = computeCombinedItemDeductionMinor(
         item.grossMinor,
-        attendanceStats?.totalPercent || 0
-      );
+        attendanceStats?.totalPercent || 0,
+        adjustmentStats?.totalMinor || 0
+      ).totalDeductionMinor;
       liveAttendanceDeductionsMinor += liveAttendanceDeductionMinor;
       if (Number(item.employeeDeductionsMinor) !== liveAttendanceDeductionMinor) {
         itemReconciliationNeeded = true;
@@ -395,12 +405,13 @@ export async function GET(req: NextRequest) {
     message: string;
   } | null = null;
   if (latestPeriod && latestBatch) {
-    const [latestItems, latestAttendanceDeductions] = await Promise.all([
+    const [latestItems, latestAttendanceDeductions, latestAdjustmentDeductions] = await Promise.all([
       db.payrollItem.findMany({
         where: { batchId: latestBatch.id },
         select: { employeeId: true, grossMinor: true, employeeDeductionsMinor: true, netMinor: true },
       }),
       computeMonthlyAttendanceDeductionMap(latestPeriod.year, latestPeriod.month, db),
+      computeMonthlyAdjustmentDeductionMap(latestPeriod.id, db),
     ]);
     const savedDeductionsMinor = latestItems.reduce(
       (sum, item) => sum + Number(item.employeeDeductionsMinor),
@@ -411,7 +422,12 @@ export async function GET(req: NextRequest) {
     let itemReconciliationNeeded = false;
     for (const item of latestItems) {
       const stats = latestAttendanceDeductions.get(item.employeeId);
-      const liveMinor = computeItemLiveDeductionMinor(item.grossMinor, stats?.totalPercent || 0);
+      const adjStats = latestAdjustmentDeductions.get(item.employeeId);
+      const liveMinor = computeCombinedItemDeductionMinor(
+        item.grossMinor,
+        stats?.totalPercent || 0,
+        adjStats?.totalMinor || 0
+      ).totalDeductionMinor;
       calculatedAttendanceDeductionsMinor += liveMinor;
       if (Number(item.employeeDeductionsMinor) !== liveMinor) itemReconciliationNeeded = true;
     }

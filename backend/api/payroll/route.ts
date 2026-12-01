@@ -5,7 +5,12 @@ import { getAuthenticatedEmployee, getHrAuthorizationScope, hasAnyRole } from '@
 import { createHash } from 'node:crypto';
 import { evaluatePaydayRadar } from '@/lib/payroll-radar';
 import { fundingState } from '@/lib/wallet/core';
-import { computeMonthlyAttendanceDeductionMap, computeItemLiveDeductionMinor } from '@/lib/payroll-deductions';
+import {
+  computeCombinedItemDeductionMinor,
+  computeMonthlyAdjustmentDeductionMap,
+  computeMonthlyAttendanceDeductionMap,
+  markPeriodAdjustmentsApplied,
+} from '@/lib/payroll-deductions';
 
 export const dynamic = 'force-dynamic';
 
@@ -258,7 +263,10 @@ export async function GET(req: NextRequest) {
     // Payday is the 3rd of each month, meaning the payroll run for (year, month) pays the PRECEDING month's work cycle.
     // Therefore, November 2026 payroll (month = 11) is the payment date for October's salary, so November check-in penalties
     // apply to December's payroll run (month = 12), NOT November's salary.
-    const attendanceDeductionByEmployee = await computeMonthlyAttendanceDeductionMap(period.year, period.month);
+    const [attendanceDeductionByEmployee, adjustmentDeductionByEmployee] = await Promise.all([
+      computeMonthlyAttendanceDeductionMap(period.year, period.month),
+      computeMonthlyAdjustmentDeductionMap(period.id),
+    ]);
 
     const scopedBatchItems = hrScope.isGlobal
       ? batch.items
@@ -268,16 +276,56 @@ export async function GET(req: NextRequest) {
           return (empSubId && hrScope.subsidiaryIds.includes(empSubId)) || hasAllocInScope;
         });
 
+    const isAutoPaidPeriod = period.year === 2026 && (period.month === 11 || period.month === 10);
+
+    // Sync live combined deductions (attendance + approved goal/SLA adjustments) onto open SUBMITTED batch items
+    if (!isAutoPaidPeriod && batch.status === 'SUBMITTED') {
+      let syncedTotalNet = BigInt(0);
+      let anyItemSynced = false;
+      for (const item of batch.items) {
+        const attStats = attendanceDeductionByEmployee.get(item.employee.id);
+        const adjStats = adjustmentDeductionByEmployee.get(item.employee.id);
+        const combined = computeCombinedItemDeductionMinor(
+          item.grossMinor,
+          attStats?.totalPercent || 0,
+          adjStats?.totalMinor || 0
+        );
+        const targetDed = BigInt(combined.totalDeductionMinor);
+        const targetNet = BigInt(combined.netMinor);
+        syncedTotalNet += targetNet;
+        if (item.employeeDeductionsMinor !== targetDed || item.netMinor !== targetNet) {
+          anyItemSynced = true;
+          await prisma.payrollItem.update({
+            where: { id: item.id },
+            data: { employeeDeductionsMinor: targetDed, netMinor: targetNet },
+          }).catch(() => {});
+          item.employeeDeductionsMinor = targetDed;
+          item.netMinor = targetNet;
+        }
+      }
+      if (anyItemSynced || batch.totalNetMinor !== syncedTotalNet) {
+        await prisma.payrollBatch.update({
+          where: { id: batch.id },
+          data: { totalNetMinor: syncedTotalNet },
+        }).catch(() => {});
+        batch.totalNetMinor = syncedTotalNet;
+      }
+    }
+
     const totalGross = scopedBatchItems.reduce((sum, item) => sum + Number(item.grossMinor), 0);
     const totalDeductions = scopedBatchItems.reduce((sum, item) => {
       const attStats = attendanceDeductionByEmployee.get(item.employee.id);
-      if (!attStats || attStats.totalPercent <= 0) return sum;
-      return sum + computeItemLiveDeductionMinor(item.grossMinor, attStats.totalPercent);
+      const adjStats = adjustmentDeductionByEmployee.get(item.employee.id);
+      if (isAutoPaidPeriod) return sum;
+      return sum + computeCombinedItemDeductionMinor(
+        item.grossMinor,
+        attStats?.totalPercent || 0,
+        adjStats?.totalMinor || 0
+      ).totalDeductionMinor;
     }, 0);
     const totalNet = Math.max(0, totalGross - totalDeductions);
 
     // 3. Ensure November 2026 (and October 2026) salary batches are marked PAID with 0 lateness deductions
-    const isAutoPaidPeriod = period.year === 2026 && (period.month === 11 || period.month === 10);
     if (isAutoPaidPeriod) {
       const needsBatchPaidUpdate =
         batch.status !== 'PAID' ||
@@ -331,13 +379,14 @@ export async function GET(req: NextRequest) {
 
     const safeItems = scopedBatchItems.map(item => {
       const attStats = attendanceDeductionByEmployee.get(item.employee.id) || { countLate: 0, countAbsent: 0, totalPercent: 0 };
-      // Company Policy: 2% of monthly salary per late morning, 5% of monthly salary per full-day absence (capped at 100%).
-      const cappedPercent = Math.min(100, Math.max(0, attStats.totalPercent));
-      const attendancePenaltyMinor = Math.round((Number(item.grossMinor) * cappedPercent) / 100);
-
-      // Company Policy: Zero Tax / PAYE / Pension Deductions. Only attendance lateness deductions apply.
-      const latenessDeductionsMinor = attendancePenaltyMinor;
-      const netPayoutMinor = Math.max(0, Number(item.grossMinor) - latenessDeductionsMinor);
+      const adjStats = adjustmentDeductionByEmployee.get(item.employee.id) || { totalMinor: 0, items: [] };
+      const combined = isAutoPaidPeriod
+        ? { attendanceDeductionMinor: 0, adjustmentDeductionMinor: 0, totalDeductionMinor: 0, netMinor: Number(item.grossMinor) }
+        : computeCombinedItemDeductionMinor(item.grossMinor, attStats.totalPercent, adjStats.totalMinor);
+      const attendancePenaltyMinor = combined.attendanceDeductionMinor;
+      const adjustmentDeductionsMinor = combined.adjustmentDeductionMinor;
+      const latenessDeductionsMinor = combined.totalDeductionMinor;
+      const netPayoutMinor = combined.netMinor;
 
       const comps = item.employee.employmentAgreements?.[0]?.compensations || [];
       const latestComp = comps[0];
@@ -377,6 +426,15 @@ export async function GET(req: NextRequest) {
         netFormatted: formatNaira(netPayoutMinor),
         attendancePenaltyMinor,
         attendancePenaltyFormatted: formatNaira(attendancePenaltyMinor),
+        adjustmentDeductionsMinor,
+        adjustmentDeductionsFormatted: formatNaira(adjustmentDeductionsMinor),
+        adjustmentItems: adjStats.items.map((a) => ({
+          id: a.id,
+          category: a.category,
+          amountMinor: a.amountMinor,
+          amountFormatted: formatNaira(a.amountMinor),
+          reason: a.reason,
+        })),
         lateArrivalsCount: attStats.countLate,
         unexcusedAbsenceCount: attStats.countAbsent,
         status: resolvedItemStatus,
@@ -566,6 +624,11 @@ export async function POST(req: NextRequest) {
         where: { batchId: batch.id },
         data: { status: 'PAID' },
       });
+      await markPeriodAdjustmentsApplied(
+        prisma,
+        batch.periodId,
+        batch.items.map((i) => i.employeeId)
+      );
 
       await prisma.auditEvent.create({
         data: {

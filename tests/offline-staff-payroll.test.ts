@@ -422,7 +422,10 @@ describe('Offline Staff Direct-to-Bank Payroll Flow', () => {
       },
       payrollBatch: {
         findUnique: vi.fn(async () => batchObj),
-        update: vi.fn(async () => ({})),
+        update: vi.fn(async () => ({ periodId: 'period-1' })),
+      },
+      payrollDeductionAdjustment: {
+        updateMany: vi.fn(async () => ({ count: 0 })),
       },
       payrollItem: {
         updateMany: vi.fn(async (args: any) => {

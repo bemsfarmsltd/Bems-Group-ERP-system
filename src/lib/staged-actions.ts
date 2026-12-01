@@ -38,7 +38,12 @@ import {
 } from './services/compensation';
 import { getCommandDescriptor } from './platform/command-catalog';
 import { verifyStagedAttachments } from './platform/staged-attachments';
-import { computeItemLiveDeductionMinor, computeMonthlyAttendanceDeductionMap } from '@/lib/payroll-deductions';
+import {
+  computeCombinedItemDeductionMinor,
+  computeItemLiveDeductionMinor,
+  computeMonthlyAdjustmentDeductionMap,
+  computeMonthlyAttendanceDeductionMap,
+} from '@/lib/payroll-deductions';
 
 function normalizeThreeRole(rawRole: unknown): 'STAFF' | 'GMD' | 'SUPER_ADMIN' | null {
   const upper = String(rawRole || '').trim().toUpperCase();
@@ -3623,7 +3628,10 @@ export async function executeBusinessCommand(tx: Prisma.TransactionClient, input
           throw new Error('No active staff members have a configured salary yet.');
         }
 
-        const attendanceDeductionsByEmployee = await computeMonthlyAttendanceDeductionMap(year, month, tx);
+        const [attendanceDeductionsByEmployee, adjustmentDeductionsByEmployee] = await Promise.all([
+          computeMonthlyAttendanceDeductionMap(year, month, tx),
+          computeMonthlyAdjustmentDeductionMap(period.id, tx),
+        ]);
 
         let batch = period.batches[0];
         let isRegeneration = false;
@@ -3659,10 +3667,14 @@ export async function executeBusinessCommand(tx: Prisma.TransactionClient, input
           const comp = agreement.compensations[0];
           const grossMinor = comp.grossMinor;
           const attendanceStats = attendanceDeductionsByEmployee.get(staff.id);
-          const employeeDeductionsMinor = BigInt(
-            computeItemLiveDeductionMinor(grossMinor, attendanceStats?.totalPercent || 0)
+          const adjustmentStats = adjustmentDeductionsByEmployee.get(staff.id);
+          const combined = computeCombinedItemDeductionMinor(
+            grossMinor,
+            attendanceStats?.totalPercent || 0,
+            adjustmentStats?.totalMinor || 0
           );
-          const netMinor = grossMinor - employeeDeductionsMinor;
+          const employeeDeductionsMinor = BigInt(combined.totalDeductionMinor);
+          const netMinor = BigInt(combined.netMinor);
 
           const item = await tx.payrollItem.create({
             data: {

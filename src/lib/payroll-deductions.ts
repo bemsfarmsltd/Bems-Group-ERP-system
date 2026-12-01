@@ -3,11 +3,24 @@ import { isWeeklyOffDay } from '@/lib/attendance/token';
 import type { Prisma } from '@prisma/client';
 
 type AttendanceDb = Pick<Prisma.TransactionClient, 'attendanceRecord'>;
+type AdjustmentDb = Pick<Prisma.TransactionClient, 'payrollDeductionAdjustment'>;
 
 export interface AttendanceDeductionStats {
   countLate: number;
   countAbsent: number;
   totalPercent: number;
+}
+
+export interface AdjustmentDeductionItem {
+  id: string;
+  category: string;
+  amountMinor: number;
+  reason: string;
+}
+
+export interface AdjustmentDeductionSummary {
+  totalMinor: number;
+  items: AdjustmentDeductionItem[];
 }
 
 /**
@@ -67,4 +80,100 @@ export async function computeMonthlyAttendanceDeductionMap(
 export function computeItemLiveDeductionMinor(grossMinor: bigint | number, totalPercent: number): number {
   const cappedPercent = Math.min(100, Math.max(0, totalPercent));
   return Math.round((Number(grossMinor) * cappedPercent) / 100);
+}
+
+/**
+ * Fetches active (PROPOSED or APPROVED, not yet APPLIED/REJECTED/DISPUTED)
+ * PayrollDeductionAdjustment deductions (e.g. Staff Goal Penalties, Project SLA Penalties)
+ * scoped to the given payrollPeriodId or unassigned (payrollPeriodId = null).
+ */
+export async function computeMonthlyAdjustmentDeductionMap(
+  periodId?: string | null,
+  db: AdjustmentDb = prisma
+): Promise<Map<string, AdjustmentDeductionSummary>> {
+  const map = new Map<string, AdjustmentDeductionSummary>();
+  const rows = await db.payrollDeductionAdjustment.findMany({
+    where: {
+      direction: 'DEDUCTION',
+      status: { in: ['APPROVED', 'PROPOSED'] },
+      ...(periodId
+        ? { OR: [{ payrollPeriodId: periodId }, { payrollPeriodId: null }] }
+        : { payrollPeriodId: null }),
+    },
+    select: {
+      id: true,
+      employeeId: true,
+      category: true,
+      amountMinor: true,
+      reason: true,
+    },
+    orderBy: { createdAt: 'asc' },
+  });
+
+  for (const row of rows) {
+    const amt = Math.max(0, Number(row.amountMinor));
+    if (amt <= 0) continue;
+    const cur = map.get(row.employeeId) || { totalMinor: 0, items: [] };
+    cur.totalMinor += amt;
+    cur.items.push({
+      id: row.id,
+      category: row.category,
+      amountMinor: amt,
+      reason: row.reason,
+    });
+    map.set(row.employeeId, cur);
+  }
+
+  return map;
+}
+
+/**
+ * Combines attendance deductions and adjustment deductions (goal/SLA penalties),
+ * capped at grossMinor so net pay never drops below 0.
+ */
+export function computeCombinedItemDeductionMinor(
+  grossMinor: bigint | number,
+  attendancePercent: number,
+  adjustmentMinor: number
+): {
+  attendanceDeductionMinor: number;
+  adjustmentDeductionMinor: number;
+  totalDeductionMinor: number;
+  netMinor: number;
+} {
+  const gross = Math.max(0, Number(grossMinor));
+  const attendanceDeductionMinor = computeItemLiveDeductionMinor(gross, attendancePercent);
+  const rawAdjustment = Math.max(0, Math.round(adjustmentMinor));
+  const totalDeductionMinor = Math.min(gross, attendanceDeductionMinor + rawAdjustment);
+  const adjustmentDeductionMinor = Math.max(0, totalDeductionMinor - attendanceDeductionMinor);
+  return {
+    attendanceDeductionMinor,
+    adjustmentDeductionMinor,
+    totalDeductionMinor,
+    netMinor: Math.max(0, gross - totalDeductionMinor),
+  };
+}
+
+/**
+ * Marks open deduction adjustments as APPLIED once a payroll period is paid/credited
+ * so they are never double-deducted in subsequent payroll runs.
+ */
+export async function markPeriodAdjustmentsApplied(
+  db: AdjustmentDb,
+  periodId: string,
+  employeeIds: string[]
+): Promise<void> {
+  if (!employeeIds.length) return;
+  await db.payrollDeductionAdjustment.updateMany({
+    where: {
+      employeeId: { in: employeeIds },
+      direction: 'DEDUCTION',
+      status: { in: ['APPROVED', 'PROPOSED'] },
+      OR: [{ payrollPeriodId: periodId }, { payrollPeriodId: null }],
+    },
+    data: {
+      status: 'APPLIED',
+      payrollPeriodId: periodId,
+    },
+  });
 }

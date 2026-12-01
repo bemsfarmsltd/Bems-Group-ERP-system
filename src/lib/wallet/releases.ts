@@ -14,6 +14,7 @@ import { accountabilityDeadline } from '@/lib/services/accountability-deadline';
 import { sendApprovalDecisionEmail } from '@/lib/email';
 import { generateOperationalIntercompanyNotes } from '@/lib/services/intercompany';
 import { getVerifiedOfflineStaffBank } from './offline-staff-bank';
+import { markPeriodAdjustmentsApplied } from '@/lib/payroll-deductions';
 type Item={sourceType:string;sourceId:string;employeeId:string|null;vendorId?:string;bankSnapshot?:any;organizationId:string;amountMinor:bigint;category:string;employeeName:string;employeeNumber:string;title:string;sourceKey:string};
 type Input={sourceType:string;sourceId:string;requestIds?:unknown;envelopeId?:string;envelopesByOrganization?:Record<string,string>;coveringEnvelopeId?:string};
 function formatNairaMinor(minor: bigint): string {
@@ -466,12 +467,16 @@ export async function approveWalletRelease(actor:WalletActor,id:string,confirmat
       const walletItemIds = items
         .filter((i: any) => !directPayItemIds.includes(i.sourceId))
         .map((i: any) => i.sourceId);
-      await tx.payrollBatch.update({ where: { id: p.sourceId }, data: { status: 'WALLET_CREDITED', approvedAt: new Date(), snapshotHash: p.sourceHash } });
+      const updatedBatch = await tx.payrollBatch.update({ where: { id: p.sourceId }, data: { status: 'WALLET_CREDITED', approvedAt: new Date(), snapshotHash: p.sourceHash }, select: { periodId: true } });
       if (walletItemIds.length > 0) {
         await tx.payrollItem.updateMany({ where: { id: { in: walletItemIds } }, data: { status: 'WALLET_CREDITED' } });
       }
       if (directPayItemIds.length > 0) {
         await tx.payrollItem.updateMany({ where: { id: { in: directPayItemIds } }, data: { status: 'MONNIFY_PENDING' } });
+      }
+      const releasedEmployeeIds = items.map((i: any) => i.employeeId).filter(Boolean);
+      if (releasedEmployeeIds.length > 0) {
+        await markPeriodAdjustmentsApplied(tx, updatedBatch.periodId, releasedEmployeeIds);
       }
     }
     return {id,status:items[0].vendorId?'MONNIFY_PENDING':'WALLET_CREDITED',amountMinor:p.amountMinor.toString(),creditCount:items.length,alreadyExecuted:false,...(rebalancedResult?{rebalanced:rebalancedResult}:{})};

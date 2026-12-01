@@ -168,8 +168,10 @@ export async function PATCH(req: Request) {
           direction: 'DEDUCTION',
           amountMinor,
           reason,
-          status: 'PROPOSED',
+          status: 'APPROVED',
           proposedById: actor.id,
+          reviewedById: actor.id,
+          reviewedAt: new Date(),
         },
       });
 
