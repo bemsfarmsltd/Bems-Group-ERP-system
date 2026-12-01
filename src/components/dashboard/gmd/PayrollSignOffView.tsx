@@ -2,6 +2,7 @@
 
 import WalletFlowNotice from '@/components/wallet/WalletFlowNotice';
 import { resolveApiUrl } from '@/lib/api-client';
+import { OfflineStaffBankVerifyCard } from '@/components/wallet/OfflineStaffBankVerifyCard';
 import React, { useState, useEffect } from 'react';
 import {
   Users,
@@ -1787,6 +1788,19 @@ export function PayrollSignOffView({
                   </button>
                 </div>
               </div>
+
+              <OfflineStaffBankVerifyCard
+                employeeId={selectedStaff.employeeId}
+                employeeName={staffDetail.employee.legalName || selectedStaff.employeeName}
+                isOfflineStaff={Boolean((staffDetail.employee as any)?.isOfflineStaff ?? selectedStaff.isOfflineStaff)}
+                currentBankName={(staffDetail.employee as any)?.salaryBankName || (staffDetail.employee as any)?.bankName || selectedStaff.bankName}
+                currentAccountNumber={(staffDetail.employee as any)?.salaryAccountNumber || (staffDetail.employee as any)?.accountNumber}
+                currentAccountName={(staffDetail.employee as any)?.salaryAccountName || (staffDetail.employee as any)?.accountName}
+                onVerified={async () => {
+                  await fetchPayroll(data?.period?.year, data?.period?.month);
+                  await openStaffDetail(selectedStaff);
+                }}
+              />
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(155px, 1fr))', gap: 8, marginBottom: 14 }}>
                 {[

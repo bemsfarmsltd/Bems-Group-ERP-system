@@ -121,6 +121,20 @@ export async function applyWalletEvidence(id:string,leaseToken:string,e:Transfer
         await journal(tx,w.employeeId,status==='SUCCEEDED'?'WITHDRAWAL_SETTLED':status==='REVERSED'?'WITHDRAWAL_REVERSED':'WITHDRAWAL_RELEASED',id+':'+status,w.status==='SUCCEEDED'?'VENDOR_BANK_SETTLED:'+id:'VENDOR_HELD:'+id,to,w.amountMinor);
         await tx.expenditureRequest.update({where:{id:w.requestId},data:{paymentStatus:'MONNIFY_'+status}});
         if(status==='SUCCEEDED'){const r=await tx.expenditureRequest.findUniqueOrThrow({where:{id:w.requestId}});await tx.accountabilityCase.upsert({where:{requestId:r.id},update:{status:'OPEN',verifiedAt:null},create:{requestId:r.id,ownerUserId:r.requestedById,requiredDeliverables:r.deliverable,dueAt:await accountabilityDeadline(r.subsidiaryId,false,new Date(),tx)}});await tx.expenditureRequest.update({where:{id:r.id},data:{accountabilityStatus:'PENDING'}});}
+      }else if(String(w.idempotencyKey||'').startsWith('payroll:')){
+      const payrollItemId=String(w.idempotencyKey).slice('payroll:'.length);
+      let to='BANK_SETTLED:'+id;
+      if(status!=='SUCCEEDED'){
+        const[item]=w.proposalId
+          ? await tx.$queryRaw<any[]>`SELECT "envelopeId" FROM "WalletReleaseItem" WHERE "proposalId"=${w.proposalId} AND "sourceType"='PAYROLL_ITEM' AND "sourceId"=${payrollItemId} LIMIT 1`
+          : [];
+        to='UNALLOCATED:NGN';
+        if(item){const n=await tx.$executeRaw`UPDATE "WalletBudgetEnvelope" SET "remainingMinor"="remainingMinor"+${w.amountMinor},"version"="version"+1 WHERE "id"=${item.envelopeId} AND "status"='ACTIVE'`;if(n)to='ENVELOPE:'+item.envelopeId;}
+      }
+      await journal(tx,w.employeeId,status==='SUCCEEDED'?'WITHDRAWAL_SETTLED':status==='REVERSED'?'WITHDRAWAL_REVERSED':'WITHDRAWAL_RELEASED',id+':'+status,w.status==='SUCCEEDED'?'BANK_SETTLED:'+id:'HELD:'+id,to,w.amountMinor);
+      if(payrollItemId){
+        await tx.payrollItem.updateMany({where:{id:payrollItemId},data:{status:status==='SUCCEEDED'?'PAID':'MONNIFY_'+status}});
+      }
       }else{
       const allocations=await tx.$queryRaw<any[]>`SELECT * FROM "WalletWithdrawalAllocation" WHERE "withdrawalId"=${id} ORDER BY "creditLotId"`;
       if(allocations.reduce((n,a)=>n+a.amountMinor,BigInt(0))!==w.amountMinor)throw new WalletError('WITHDRAWAL_ALLOCATION_MISMATCH','Withdrawal allocations do not reconcile.',409);

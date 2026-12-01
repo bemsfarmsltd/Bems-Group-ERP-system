@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import { OfflineStaffBankVerifyCard } from '@/components/wallet/OfflineStaffBankVerifyCard';
 import {
   Search,
   UserCheck,
@@ -1810,6 +1811,18 @@ export default function HrEmployeesPanel({
                   </div>
                 </div>
               )}
+
+              <OfflineStaffBankVerifyCard
+                employeeId={selectedStaff.id}
+                employeeName={selectedStaff.legalName}
+                isOfflineStaff={Boolean(selectedStaff.isOfflineStaff)}
+                currentBankName={(selectedStaff as any).salaryBankName || (selectedStaff as any).bankName}
+                currentAccountNumber={(selectedStaff as any).salaryAccountNumber || (selectedStaff as any).accountNumber}
+                currentAccountName={(selectedStaff as any).salaryAccountName || (selectedStaff as any).accountName}
+                onVerified={async () => {
+                  await onRefreshOverview?.();
+                }}
+              />
             </div>
           </div>
         </div>

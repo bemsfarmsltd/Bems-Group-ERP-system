@@ -13,6 +13,7 @@ import { consumeWalletChallenge, SecurityProof } from './security';
 import { accountabilityDeadline } from '@/lib/services/accountability-deadline';
 import { sendApprovalDecisionEmail } from '@/lib/email';
 import { generateOperationalIntercompanyNotes } from '@/lib/services/intercompany';
+import { getVerifiedOfflineStaffBank } from './offline-staff-bank';
 type Item={sourceType:string;sourceId:string;employeeId:string|null;vendorId?:string;bankSnapshot?:any;organizationId:string;amountMinor:bigint;category:string;employeeName:string;employeeNumber:string;title:string;sourceKey:string};
 type Input={sourceType:string;sourceId:string;requestIds?:unknown;envelopeId?:string;envelopesByOrganization?:Record<string,string>;coveringEnvelopeId?:string};
 function formatNairaMinor(minor: bigint): string {
@@ -54,14 +55,25 @@ async function sourceItems(tx:Prisma.TransactionClient,type:string,id:string):Pr
     if (!allocations.length || allocations.some(a=>a.allocableCostMinor<=BigInt(0)||!Number.isFinite(a.percentage)||a.percentage<0||a.percentage>100) || weight!==item.grossMinor || weight<=BigInt(0)) throw new WalletError('INVALID_PAYROLL_ALLOCATIONS','Payroll allocation weights must reconcile to gross pay.');
     const primaryAssignment=item.employee.assignments[0];
     if (!primaryAssignment || allocations.length!==1 || allocations[0].subsidiaryId!==primaryAssignment.subsidiaryId || allocations[0].percentage!==100) throw new WalletError('INVALID_PAYROLL_ASSIGNMENT','Payroll allocation must match the employee’s active primary subsidiary assignment.');
+    let offlineBankSnapshot: Record<string, unknown> | undefined;
+    if (item.employee.isOfflineStaff) {
+      const offlineBank = await getVerifiedOfflineStaffBank(tx, item.employeeId, item.employee.legalName);
+      offlineBankSnapshot = {
+        bankAccountId: offlineBank.id,
+        accountNumber: offlineBank.accountNumber,
+        bankCode: offlineBank.bankCode,
+        accountName: offlineBank.accountName,
+        isOfflineDirectPay: true,
+      };
+    }
     let assigned=BigInt(0);
     for(let i=0;i<allocations.length;i++) {
       const a=allocations[i]; const amount=i===allocations.length-1?item.netMinor-assigned:item.netMinor*a.allocableCostMinor/weight;assigned+=amount;
-      if(amount>BigInt(0))items.push({sourceType:'PAYROLL_ITEM',sourceId:item.id,sourceKey:batch.payrollType==='REGULAR'?'SALARY:'+batch.period.year+':'+batch.period.month+':'+item.employeeId:'SUPPLEMENTAL:'+batch.id+':'+item.employeeId,employeeId:item.employeeId,organizationId:a.subsidiaryId,amountMinor:amount,category:'SALARY',employeeName:item.employee.legalName,employeeNumber:item.employee.employeeNumber,title:`Salary ${batch.period.year}-${String(batch.period.month).padStart(2,'0')}`});
+      if(amount>BigInt(0))items.push({sourceType:'PAYROLL_ITEM',sourceId:item.id,sourceKey:batch.payrollType==='REGULAR'?'SALARY:'+batch.period.year+':'+batch.period.month+':'+item.employeeId:'SUPPLEMENTAL:'+batch.id+':'+item.employeeId,employeeId:item.employeeId,bankSnapshot:offlineBankSnapshot,organizationId:a.subsidiaryId,amountMinor:amount,category:'SALARY',employeeName:item.employee.legalName,employeeNumber:item.employee.employeeNumber,title:`Salary ${batch.period.year}-${String(batch.period.month).padStart(2,'0')}`});
     }
   }
   if (net!==batch.totalNetMinor) throw new WalletError('PAYROLL_TOTAL_MISMATCH','Batch net total does not equal its employee items.');
-  return {items,sourceHash:hash({...batch,items:batch.items.map(i=>({...i,employee:{id:i.employee.id,role:i.employee.role,status:i.employee.status,approvalStatus:i.employee.approvalStatus,legalName:i.employee.legalName,workEmail:i.employee.workEmail,employeeNumber:i.employee.employeeNumber}}))})};
+  return {items,sourceHash:hash({...batch,items:batch.items.map(i=>({...i,employee:{id:i.employee.id,role:i.employee.role,status:i.employee.status,approvalStatus:i.employee.approvalStatus,legalName:i.employee.legalName,workEmail:i.employee.workEmail,employeeNumber:i.employee.employeeNumber,isOfflineStaff:i.employee.isOfflineStaff}}))})};
 }
 function normalizeBatchRequestIds(input: unknown): string[] {
   if (!Array.isArray(input) || input.length < 2 || input.length > 25 ||
@@ -356,6 +368,47 @@ export async function approveWalletRelease(actor:WalletActor,id:string,confirmat
         await tx.systemNotification.create({data:{employeeId:actor.id,kind:'VENDOR_PAYMENT_QUEUED',title:'Vendor payment approved and queued',body:'The exact verified supplier transfer was reserved. Its bank outcome will be reconciled separately.',linkUrl:'/wallet/funding'}});
         continue;
       }
+      const offlineBank = i.bankSnapshot ? JSON.parse(i.bankSnapshot) : null;
+      if (offlineBank?.isOfflineDirectPay && i.employeeId) {
+        if (process.env.BEMS_WALLET_TRANSFERS_ENABLED === 'false') {
+          throw new WalletError('WITHDRAWALS_NOT_ACTIVATED', 'Direct bank transfers are not enabled for this environment.', 503);
+        }
+        const withdrawalId = randomUUID();
+        const fee = BigInt(process.env.BEMS_WALLET_MAX_TRANSFER_FEE_MINOR || '4500');
+        const [reserved] = await tx.$queryRaw<any[]>`SELECT COALESCE(sum("feeLimitMinor"),0)::bigint AS "amount" FROM "WalletWithdrawal" WHERE "status" IN ('HELD','SUBMITTING','PENDING','UNKNOWN')`;
+        const state = await fundingState(tx, true);
+        if (fee <= BigInt(0) || state.feeReserveMinor < reserved.amount + fee) {
+          throw new WalletError('FEE_RESERVE_INSUFFICIENT', 'Company transfer fee funding is required.', 409);
+        }
+        const monnifyEnv = process.env.MONNIFY_ENVIRONMENT || process.env.MONNIFY_ENV || 'live';
+        const sourceAcc = process.env.MONNIFY_SOURCE_ACCOUNT || process.env.MONNIFY_WALLET_ACCOUNT_NUMBER || '';
+        await tx.$executeRaw`INSERT INTO "WalletWithdrawal" ("id","employeeId","targetType","proposalId","amountMinor","feeLimitMinor","reference","idempotencyKey","intentHash","environment","sourceAccount","bankAccountId","bankCode","accountNumber","accountName") VALUES (${withdrawalId},${i.employeeId},'STAFF',${id},${i.amountMinor},${fee},${'BEMS-S-'+withdrawalId},${'payroll:'+i.sourceId},${hash({id,bank:offlineBank,amount:i.amountMinor})},${monnifyEnv},${sourceAcc},${offlineBank.bankAccountId},${offlineBank.bankCode},${offlineBank.accountNumber},${offlineBank.accountName})`;
+        await journal(tx, actor.id, 'OFFLINE_SALARY_HELD', i.id, 'ENVELOPE:' + i.envelopeId, 'HELD:' + withdrawalId, i.amountMinor);
+        const org = await tx.organization.findUniqueOrThrow({ where: { id: i.organizationId } });
+        await tx.auditEvent.create({
+          data: {
+            actorId: actor.id,
+            actorName: actor.legalName,
+            actorRole: actor.role,
+            groupId: org.parentGroupId || org.id,
+            subsidiaryId: org.id,
+            targetType: 'WALLET_WITHDRAWAL',
+            targetId: withdrawalId,
+            action: 'GMD_OFFLINE_SALARY_DISBURSED',
+            correlationId: id,
+            metadata: JSON.stringify({
+              approvalAuthority: actor.role,
+              employeeId: i.employeeId,
+              payrollItemId: i.sourceId,
+              amountMinor: i.amountMinor.toString(),
+              bankLastFour: String(offlineBank.accountNumber).slice(-4),
+              confirmationHash,
+              note,
+            }),
+          },
+        });
+        continue;
+      }
       const creditId=randomUUID();
       await tx.$executeRaw`INSERT INTO "WalletCreditLot" ("id","proposalId","releaseItemId","sourceType","sourceId","employeeId","organizationId","category","amountMinor","availableMinor","requestId","payrollItemId") VALUES (${creditId},${id},${i.id},${i.sourceType},${i.sourceId},${i.employeeId},${i.organizationId},${i.category},${i.amountMinor},${i.amountMinor},${i.sourceType==='REQUEST'?i.sourceId:null},${i.sourceType==='PAYROLL_ITEM'?i.sourceId:null})`;
       await journal(tx,actor.id,'WALLET_CREDITED',i.id,'ENVELOPE:'+i.envelopeId,'STAFF:'+i.employeeId,i.amountMinor);
@@ -404,8 +457,22 @@ export async function approveWalletRelease(actor:WalletActor,id:string,confirmat
       }
     }
     if (p.sourceType === 'PAYROLL_BATCH') {
-      await tx.payrollBatch.update({where:{id:p.sourceId},data:{status:'WALLET_CREDITED',approvedAt:new Date(),snapshotHash:p.sourceHash}});
-      await tx.payrollItem.updateMany({where:{batchId:p.sourceId},data:{status:'WALLET_CREDITED'}});
+      const directPayItemIds = items
+        .filter((i: any) => {
+          const b = i.bankSnapshot ? JSON.parse(i.bankSnapshot) : null;
+          return Boolean(b?.isOfflineDirectPay);
+        })
+        .map((i: any) => i.sourceId);
+      const walletItemIds = items
+        .filter((i: any) => !directPayItemIds.includes(i.sourceId))
+        .map((i: any) => i.sourceId);
+      await tx.payrollBatch.update({ where: { id: p.sourceId }, data: { status: 'WALLET_CREDITED', approvedAt: new Date(), snapshotHash: p.sourceHash } });
+      if (walletItemIds.length > 0) {
+        await tx.payrollItem.updateMany({ where: { id: { in: walletItemIds } }, data: { status: 'WALLET_CREDITED' } });
+      }
+      if (directPayItemIds.length > 0) {
+        await tx.payrollItem.updateMany({ where: { id: { in: directPayItemIds } }, data: { status: 'MONNIFY_PENDING' } });
+      }
     }
     return {id,status:items[0].vendorId?'MONNIFY_PENDING':'WALLET_CREDITED',amountMinor:p.amountMinor.toString(),creditCount:items.length,alreadyExecuted:false,...(rebalancedResult?{rebalanced:rebalancedResult}:{})};
   });

@@ -239,6 +239,7 @@ import * as route_211 from "../api/wallet/releases/[id]/route";
 import * as route_212 from "../api/wallet/releases/approve-request/route";
 import * as route_213 from "../api/wallet/releases/route";
 import * as route_214 from "../api/wallet/vendors/[id]/verify-bank/route";
+import * as walletStaffVerifyBankRoute from "../api/wallet/staff/[employeeId]/verify-bank/route";
 import * as route_215 from "../api/wallet/withdrawal-plan/route";
 import * as route_216 from "../api/wallet/withdrawals/[id]/cancel/route";
 import * as route_217 from "../api/wallet/withdrawals/route";
@@ -544,6 +545,7 @@ export function registerAllNextApiRoutes(app: FastifyInstance): void {
   mountNextRoute(app, "/api/wallet/releases/approve-request", route_212 as unknown as NextRouteModule);
   mountNextRoute(app, "/api/wallet/releases", route_213 as unknown as NextRouteModule);
   mountNextRoute(app, "/api/wallet/vendors/[id]/verify-bank", route_214 as unknown as NextRouteModule);
+  mountNextRoute(app, "/api/wallet/staff/[employeeId]/verify-bank", walletStaffVerifyBankRoute as unknown as NextRouteModule);
   mountNextRoute(app, "/api/wallet/withdrawal-plan", route_215 as unknown as NextRouteModule);
   mountNextRoute(app, "/api/wallet/withdrawals/[id]/cancel", route_216 as unknown as NextRouteModule);
   mountNextRoute(app, "/api/wallet/withdrawals", route_217 as unknown as NextRouteModule);
