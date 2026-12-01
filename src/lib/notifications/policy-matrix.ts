@@ -66,7 +66,7 @@ export const NOTIFICATION_EVENT_CATALOG: NotificationEventDef[] = [
       STAFF: { inApp: true, email: false, bridge: false },
       GMD: { inApp: true, email: true, bridge: true },
       SUPER_ADMIN: { inApp: true, email: true, bridge: true },
-      CUSTOM_ADMIN: { inApp: true, email: true, bridge: false },
+      CUSTOM_ADMIN: { inApp: true, email: false, bridge: false },
     },
   },
   {
@@ -108,7 +108,7 @@ export const NOTIFICATION_EVENT_CATALOG: NotificationEventDef[] = [
       STAFF: { inApp: true, email: true, bridge: false },
       GMD: { inApp: true, email: false, bridge: false },
       SUPER_ADMIN: { inApp: true, email: false, bridge: false },
-      CUSTOM_ADMIN: { inApp: true, email: true, bridge: false },
+      CUSTOM_ADMIN: { inApp: true, email: false, bridge: false },
     },
   },
   {
@@ -136,7 +136,7 @@ export const NOTIFICATION_EVENT_CATALOG: NotificationEventDef[] = [
       STAFF: { inApp: true, email: true, bridge: true },
       GMD: { inApp: true, email: true, bridge: true },
       SUPER_ADMIN: { inApp: true, email: true, bridge: true },
-      CUSTOM_ADMIN: { inApp: true, email: true, bridge: false },
+      CUSTOM_ADMIN: { inApp: true, email: false, bridge: false },
     },
   },
   {
@@ -164,7 +164,7 @@ export const NOTIFICATION_EVENT_CATALOG: NotificationEventDef[] = [
       STAFF: { inApp: false, email: false, bridge: false },
       GMD: { inApp: true, email: true, bridge: false },
       SUPER_ADMIN: { inApp: true, email: true, bridge: false },
-      CUSTOM_ADMIN: { inApp: true, email: true, bridge: false },
+      CUSTOM_ADMIN: { inApp: true, email: false, bridge: false },
     },
   },
   {
@@ -294,7 +294,7 @@ export const NOTIFICATION_EVENT_CATALOG: NotificationEventDef[] = [
       STAFF: { inApp: true, email: true, bridge: false },
       GMD: { inApp: true, email: true, bridge: false },
       SUPER_ADMIN: { inApp: true, email: true, bridge: false },
-      CUSTOM_ADMIN: { inApp: true, email: true, bridge: false },
+      CUSTOM_ADMIN: { inApp: true, email: false, bridge: false },
     },
   },
   {
@@ -308,7 +308,7 @@ export const NOTIFICATION_EVENT_CATALOG: NotificationEventDef[] = [
       STAFF: { inApp: false, email: false, bridge: false },
       GMD: { inApp: true, email: true, bridge: true },
       SUPER_ADMIN: { inApp: true, email: true, bridge: false },
-      CUSTOM_ADMIN: { inApp: true, email: true, bridge: false },
+      CUSTOM_ADMIN: { inApp: true, email: false, bridge: false },
     },
   },
   {
@@ -350,7 +350,7 @@ export const NOTIFICATION_EVENT_CATALOG: NotificationEventDef[] = [
       STAFF: { inApp: true, email: true, bridge: false },
       GMD: { inApp: true, email: true, bridge: false },
       SUPER_ADMIN: { inApp: true, email: true, bridge: false },
-      CUSTOM_ADMIN: { inApp: true, email: true, bridge: false },
+      CUSTOM_ADMIN: { inApp: true, email: false, bridge: false },
     },
   },
   {
@@ -364,7 +364,7 @@ export const NOTIFICATION_EVENT_CATALOG: NotificationEventDef[] = [
       STAFF: { inApp: true, email: true, bridge: false },
       GMD: { inApp: true, email: true, bridge: true },
       SUPER_ADMIN: { inApp: true, email: true, bridge: true },
-      CUSTOM_ADMIN: { inApp: true, email: true, bridge: false },
+      CUSTOM_ADMIN: { inApp: true, email: false, bridge: false },
     },
   },
   {
@@ -378,7 +378,7 @@ export const NOTIFICATION_EVENT_CATALOG: NotificationEventDef[] = [
       STAFF: { inApp: true, email: true, bridge: false },
       GMD: { inApp: true, email: true, bridge: true },
       SUPER_ADMIN: { inApp: true, email: true, bridge: false },
-      CUSTOM_ADMIN: { inApp: true, email: true, bridge: false },
+      CUSTOM_ADMIN: { inApp: true, email: false, bridge: false },
     },
   },
   {
@@ -408,7 +408,7 @@ export const NOTIFICATION_EVENT_CATALOG: NotificationEventDef[] = [
       STAFF: { inApp: true, email: true, bridge: false },
       GMD: { inApp: true, email: true, bridge: true },
       SUPER_ADMIN: { inApp: true, email: false, bridge: false },
-      CUSTOM_ADMIN: { inApp: true, email: true, bridge: false },
+      CUSTOM_ADMIN: { inApp: true, email: false, bridge: false },
     },
   },
   {
@@ -422,7 +422,7 @@ export const NOTIFICATION_EVENT_CATALOG: NotificationEventDef[] = [
       STAFF: { inApp: true, email: true, bridge: false },
       GMD: { inApp: true, email: false, bridge: false },
       SUPER_ADMIN: { inApp: false, email: false, bridge: false },
-      CUSTOM_ADMIN: { inApp: true, email: true, bridge: false },
+      CUSTOM_ADMIN: { inApp: true, email: false, bridge: false },
     },
   },
   {
@@ -799,7 +799,8 @@ export async function dispatchMatrixNotifications(params: {
           linkUrl: params.actionUrl,
         });
       }
-      if (cfg.email && r.workEmail && r.workEmail.includes('@')) {
+      const isExecutiveEmailRole = ['GMD', 'SUPER_ADMIN', 'SYSTEM_ADMIN'].includes(r.role.toUpperCase());
+      if (cfg.email && (isExecutiveEmailRole || isTarget) && r.workEmail && r.workEmail.includes('@')) {
         emailQueue.push({ to: r.workEmail, name: r.legalName });
       }
       if (cfg.bridge && ['GMD', 'SUPER_ADMIN', 'SYSTEM_ADMIN'].includes(r.role.toUpperCase())) {

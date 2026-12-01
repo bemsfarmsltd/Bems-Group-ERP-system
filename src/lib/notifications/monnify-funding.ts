@@ -71,7 +71,12 @@ export async function notifyExecutivesMonnifyWalletFunded(params: MonnifyWalletF
         exec.customAdminProfileId,
         'MONNIFY_WALLET_FUNDED'
       );
-      if (cfg.email && exec.workEmail && exec.workEmail.includes('@')) {
+      if (
+        cfg.email &&
+        ['GMD', 'SUPER_ADMIN', 'SYSTEM_ADMIN'].includes(exec.role.toUpperCase()) &&
+        exec.workEmail &&
+        exec.workEmail.includes('@')
+      ) {
         emailTargets.push(exec.workEmail);
       }
       if (!cfg.inApp) continue;

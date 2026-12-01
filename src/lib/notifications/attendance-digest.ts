@@ -59,7 +59,7 @@ export async function sendDailyAttendanceDigestEmail(params: SendDailyAttendance
   } else {
     const [execs, matrix] = await Promise.all([
       prisma.employee.findMany({
-        where: { status: 'ACTIVE', approvalStatus: 'APPROVED', role: { in: ['GMD', 'SUPER_ADMIN', 'SYSTEM_ADMIN', 'CUSTOM_ADMIN'] } },
+        where: { status: 'ACTIVE', approvalStatus: 'APPROVED', role: { in: ['GMD', 'SUPER_ADMIN', 'SYSTEM_ADMIN'] } },
         select: { id: true, workEmail: true, role: true, customAdminProfileId: true },
       }),
       getNotificationPolicyMatrix(prisma),
