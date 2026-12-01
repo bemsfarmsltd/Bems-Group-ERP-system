@@ -452,11 +452,36 @@ class StaffApiService {
     };
   }
 
+  /// Fetch active staff/supervisors for the "Senior Staff Aware" selector
+  static Future<List<Map<String, dynamic>>> fetchSeniorStaffDirectory({
+    String? token,
+    String? employeeId,
+  }) async {
+    try {
+      final res = await _executeWithFailover(
+        (host) => http.get(
+          Uri.parse('$host/api/requests/senior-staff'),
+          headers: _headers(token: token, employeeId: employeeId),
+        ),
+      );
+      if (res.statusCode == 200) {
+        final data = jsonDecode(res.body);
+        if (data is Map && data['staff'] is List) {
+          return List<Map<String, dynamic>>.from(data['staff']);
+        }
+      }
+    } catch (_) {}
+    return [];
+  }
+
   /// Post a new fund request with due date, recurrence, and 3-way matching vendor
   static Future<bool> createFundRequest({
     required String title,
+    String? description,
     required String justification,
     required String deliverable,
+    String? seniorStaffId,
+    String? seniorStaffName,
     required String category,
     required String subsidiary,
     required String department,
@@ -478,8 +503,11 @@ class StaffApiService {
         headers: _headers(token: token, employeeId: employeeId),
         body: jsonEncode({
           'title': title,
+          if (description != null && description.isNotEmpty) 'description': description,
           'justification': justification,
           'deliverable': deliverable,
+          if (seniorStaffId != null && seniorStaffId.isNotEmpty) 'seniorStaffId': seniorStaffId,
+          if (seniorStaffName != null && seniorStaffName.isNotEmpty) 'seniorStaffName': seniorStaffName,
           'category': category,
           'subsidiary': subsidiary,
           'department': department,

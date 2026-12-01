@@ -60,8 +60,11 @@ export function StaffNewFundRequestModal({
   // Form State
   const [amountInput, setAmountInput] = useState('');
   const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
   const [justification, setJustification] = useState('');
   const [deliverable, setDeliverable] = useState('');
+  const [seniorStaffList, setSeniorStaffList] = useState<Array<{ id: string; legalName: string; jobTitle?: string }>>([]);
+  const [selectedSeniorStaffId, setSelectedSeniorStaffId] = useState<string>('');
 
   // Target Subsidiary
   const [selectedSubsidiaryId, setSelectedSubsidiaryId] = useState<string>('');
@@ -120,6 +123,16 @@ export function StaffNewFundRequestModal({
       setSelectedVendorId(vendors[0].id);
     }
   }, [vendors, selectedVendorId]);
+
+  useEffect(() => {
+    if (!isOpen || seniorStaffList.length > 0) return;
+    fetch('/api/requests/senior-staff', { credentials: 'include' })
+      .then((res) => res.json())
+      .then((data) => {
+        if (Array.isArray(data?.staff)) setSeniorStaffList(data.staff);
+      })
+      .catch(() => {});
+  }, [isOpen, seniorStaffList.length]);
 
   // Lock body scroll when modal is open
   useEffect(() => {
@@ -188,13 +201,23 @@ export function StaffNewFundRequestModal({
       return;
     }
 
-    if (!title.trim()) {
-      setErrorMessage('Please enter an expenditure title / purpose.');
+    if (title.trim().length < 3) {
+      setErrorMessage('Please enter a specific Request Name / Title (at least 3 characters).');
       return;
     }
 
-    if (!justification.trim()) {
-      setErrorMessage('Please provide a business justification.');
+    if (description.trim().length < 5) {
+      setErrorMessage('Please provide a Request Description (at least 5 characters).');
+      return;
+    }
+
+    if (justification.trim().length < 5) {
+      setErrorMessage('Please provide a Business Justification (at least 5 characters).');
+      return;
+    }
+
+    if (seniorStaffList.length > 0 && !selectedSeniorStaffId) {
+      setErrorMessage('Please select the Senior Staff member who is aware of this request.');
       return;
     }
 
@@ -207,6 +230,7 @@ export function StaffNewFundRequestModal({
     try {
       const dueDateTimeIso = new Date(`${dueDate}T${dueTime || '14:00'}:00`).toISOString();
 
+      const selectedSenior = seniorStaffList.find((s) => s.id === selectedSeniorStaffId);
       const payload = {
         subsidiaryId: selectedSubsidiaryId,
         requestType: payeeType === 'VENDOR' ? 'ORDINARY' : 'ADVANCE',
@@ -214,8 +238,11 @@ export function StaffNewFundRequestModal({
         amountNaira: numericAmount,
         vendorId: payeeType === 'VENDOR' ? selectedVendorId : null,
         title: title.trim(),
+        description: description.trim(),
         justification: justification.trim(),
         deliverable: deliverable.trim(),
+        seniorStaffId: selectedSeniorStaffId || null,
+        seniorStaffName: selectedSenior?.legalName || null,
         neededBy: dueDateTimeIso,
         dueDate: `${dueDate}, ${dueTime}`,
         urgency: selectedUrgency,
@@ -311,10 +338,10 @@ export function StaffNewFundRequestModal({
 
           {/* Card 2: Main Form Fields Container matching mobile layout */}
           <div className="p-4 bg-white rounded-2xl border border-[#E2E8F0] shadow-sm space-y-4">
-            {/* Field: Purpose / Title */}
+            {/* Field: Request Name / Title */}
             <div>
               <label className="text-[10px] font-black uppercase tracking-wider text-[#64748B] block mb-1.5">
-                EXPENDITURE PURPOSE
+                REQUEST NAME / TITLE *
               </label>
               <div className="flex items-center gap-2.5 px-3 py-2.5 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] focus-within:border-[#EA580C] transition-all">
                 <FileText className="w-4 h-4 text-slate-400 shrink-0" />
@@ -326,6 +353,20 @@ export function StaffNewFundRequestModal({
                   className="w-full bg-transparent text-xs font-semibold text-[#0F172A] focus:outline-none placeholder:text-slate-400"
                 />
               </div>
+            </div>
+
+            {/* Field: Request Description */}
+            <div>
+              <label className="text-[10px] font-black uppercase tracking-wider text-[#64748B] block mb-1.5">
+                REQUEST DESCRIPTION *
+              </label>
+              <textarea
+                rows={3}
+                placeholder="Itemized breakdown of what is being requested, quantities, or service scope..."
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                className="w-full p-3 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] text-xs font-semibold text-[#0F172A] focus:outline-none placeholder:text-slate-400 resize-none"
+              />
             </div>
 
             {/* Field: Due Date & Time Picker */}
@@ -513,7 +554,7 @@ export function StaffNewFundRequestModal({
             {/* Field: Business Justification */}
             <div>
               <label className="text-[10px] font-black uppercase tracking-wider text-[#64748B] block mb-1.5">
-                BUSINESS JUSTIFICATION
+                BUSINESS JUSTIFICATION *
               </label>
               <textarea
                 rows={3}
@@ -524,10 +565,29 @@ export function StaffNewFundRequestModal({
               />
             </div>
 
-            {/* Field: Mandatory Verification Proof */}
+            {/* Field: Senior Staff Aware */}
             <div>
               <label className="text-[10px] font-black uppercase tracking-wider text-[#64748B] block mb-1.5">
-                MANDATORY VERIFICATION PROOF (72H RETIREMENT)
+                SENIOR STAFF AWARE (SUPERVISOR / ENDORSER) *
+              </label>
+              <select
+                value={selectedSeniorStaffId}
+                onChange={(e) => setSelectedSeniorStaffId(e.target.value)}
+                className="w-full px-3 py-2.5 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] text-xs font-semibold text-[#0F172A] focus:outline-none"
+              >
+                <option value="">Select senior staff aware of this request...</option>
+                {seniorStaffList.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.legalName}{s.jobTitle ? ` · ${s.jobTitle}` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Field: Expected Deliverable */}
+            <div>
+              <label className="text-[10px] font-black uppercase tracking-wider text-[#64748B] block mb-1.5">
+                EXPECTED DELIVERABLE / PROOF (72H RETIREMENT)
               </label>
               <input
                 type="text"

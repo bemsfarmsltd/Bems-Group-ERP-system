@@ -663,12 +663,34 @@ export function RequestChannelClient({ request: initialRequest, requestNumber }:
         <div className="space-y-6">
           {/* Deliverables & Justification */}
           <div className="glass-panel bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
+            {request.description && (
+              <>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                  Request Description
+                </h3>
+                <p className="text-xs text-slate-700 leading-relaxed bg-slate-50 p-3 rounded-xl border border-slate-200">
+                  {request.description}
+                </p>
+              </>
+            )}
+
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
               Operational Justification
             </h3>
             <p className="text-xs text-slate-700 leading-relaxed bg-slate-50 p-3 rounded-xl border border-slate-200">
               {request.justification}
             </p>
+
+            {request.seniorStaffName && (
+              <>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                  Senior Staff Aware
+                </h3>
+                <p className="text-xs font-semibold text-slate-800 bg-amber-50 p-3 rounded-xl border border-amber-200">
+                  {request.seniorStaffName}
+                </p>
+              </>
+            )}
 
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
               Expected Deliverable

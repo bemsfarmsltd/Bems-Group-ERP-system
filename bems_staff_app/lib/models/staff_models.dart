@@ -250,9 +250,12 @@ class FundRequestItem {
   final String id;
   final String requestNumber;
   final String title;
+  final String description;
   final String purpose;
   final String justification;
   final String deliverable;
+  final String seniorStaffId;
+  final String seniorStaffName;
   final String category;
   final String subsidiary;
   final String department;
@@ -279,9 +282,12 @@ class FundRequestItem {
     required this.id,
     required this.requestNumber,
     required this.title,
+    this.description = '',
     required this.purpose,
     required this.justification,
     required this.deliverable,
+    this.seniorStaffId = '',
+    this.seniorStaffName = '',
     required this.category,
     required this.subsidiary,
     required this.department,
@@ -321,9 +327,12 @@ class FundRequestItem {
       id: json['id']?.toString() ?? '',
       requestNumber: json['requestNumber'] ?? json['code'] ?? '',
       title: json['title'] ?? json['description'] ?? json['purpose'] ?? 'Expenditure Request',
+      description: json['description']?.toString() ?? '',
       purpose: json['purpose'] ?? json['description'] ?? json['title'] ?? 'Requisition',
       justification: json['justification'] ?? json['businessJustification'] ?? '',
       deliverable: json['deliverable'] ?? json['retirementProofRequired'] ?? '',
+      seniorStaffId: json['seniorStaffId']?.toString() ?? '',
+      seniorStaffName: json['seniorStaffName']?.toString() ?? '',
       category: json['category'] ?? 'OPERATIONAL',
       subsidiary: json['subsidiary'] is Map
           ? (json['subsidiary']['legalName'] ?? '')

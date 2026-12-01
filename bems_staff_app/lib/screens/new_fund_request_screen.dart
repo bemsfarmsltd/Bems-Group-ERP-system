@@ -23,6 +23,7 @@ class NewFundRequestScreen extends StatefulWidget {
 
 class _NewFundRequestScreenState extends State<NewFundRequestScreen> {
   final _titleController = TextEditingController();
+  final _descriptionController = TextEditingController();
   final _amountController = TextEditingController();
   final _justificationController = TextEditingController();
   final _deliverableController = TextEditingController();
@@ -62,6 +63,9 @@ class _NewFundRequestScreenState extends State<NewFundRequestScreen> {
 
   List<Map<String, String>> _approvedVendors = [];
   List<Map<String, dynamic>> _organizations = [];
+  List<Map<String, dynamic>> _seniorStaffList = [];
+  String? _selectedSeniorStaffId;
+  String? _selectedSeniorStaffName;
   final List<Map<String, dynamic>> _attachments = [];
   bool _isUploadingAttachment = false;
 
@@ -184,9 +188,14 @@ class _NewFundRequestScreenState extends State<NewFundRequestScreen> {
     final existing = widget.existingRequest;
     if (existing != null) {
       _titleController.text = existing.title;
+      _descriptionController.text = existing.description;
       _amountController.text = existing.amountNaira > 0 ? existing.amountNaira.toStringAsFixed(0) : '';
       _justificationController.text = existing.justification;
       _deliverableController.text = existing.deliverable;
+      if (existing.seniorStaffId.isNotEmpty) {
+        _selectedSeniorStaffId = existing.seniorStaffId;
+        _selectedSeniorStaffName = existing.seniorStaffName;
+      }
       if (_categories.contains(existing.category)) {
         _selectedCategory = existing.category;
       } else if (existing.category.isNotEmpty) {
@@ -214,9 +223,11 @@ class _NewFundRequestScreenState extends State<NewFundRequestScreen> {
       final results = await Future.wait([
         StaffApiService.fetchVendors(employeeId: widget.user.id),
         StaffApiService.fetchOrganizationStructure(employeeId: widget.user.id),
+        StaffApiService.fetchSeniorStaffDirectory(token: widget.user.token, employeeId: widget.user.id),
       ]);
       final vendors = results[0];
       final orgs = results[1];
+      final seniorStaff = results[2];
 
       if (mounted) {
         setState(() {
@@ -238,6 +249,9 @@ class _NewFundRequestScreenState extends State<NewFundRequestScreen> {
               _selectedSubsidiary = (_organizations.first['legalName'] ?? '').toString();
             }
           }
+          if (seniorStaff.isNotEmpty) {
+            _seniorStaffList = seniorStaff;
+          }
         });
       }
     } catch (_) {}
@@ -246,6 +260,7 @@ class _NewFundRequestScreenState extends State<NewFundRequestScreen> {
   @override
   void dispose() {
     _titleController.dispose();
+    _descriptionController.dispose();
     _amountController.dispose();
     _justificationController.dispose();
     _deliverableController.dispose();
@@ -309,21 +324,30 @@ class _NewFundRequestScreenState extends State<NewFundRequestScreen> {
 
   Future<void> _submitRequest() async {
     final title = _titleController.text.trim();
+    final description = _descriptionController.text.trim();
     final amountText = _amountController.text.replaceAll(',', '').replaceAll('₦', '').trim();
     final amount = double.tryParse(amountText) ?? 0;
     final justification = _justificationController.text.trim();
     final deliverable = _deliverableController.text.trim();
 
-    if (title.isEmpty) {
-      _showError('Please enter a brief request title / purpose.');
+    if (title.length < 3) {
+      _showError('Please enter a specific Request Name / Title (at least 3 characters).');
+      return;
+    }
+    if (description.length < 5) {
+      _showError('Please provide a clear Request Description (at least 5 characters).');
       return;
     }
     if (amount <= 0) {
       _showError('Please enter a valid amount.');
       return;
     }
-    if (justification.isEmpty) {
-      _showError('Please provide a business justification.');
+    if (justification.length < 5) {
+      _showError('Please provide a Business Justification (at least 5 characters).');
+      return;
+    }
+    if (_seniorStaffList.isNotEmpty && (_selectedSeniorStaffId == null || _selectedSeniorStaffId!.isEmpty)) {
+      _showError('Please select the Senior Staff member who is aware of this request.');
       return;
     }
 
@@ -364,8 +388,11 @@ class _NewFundRequestScreenState extends State<NewFundRequestScreen> {
 
       await StaffApiService.createFundRequest(
         title: title,
+        description: description,
         justification: justification,
         deliverable: deliverable,
+        seniorStaffId: _selectedSeniorStaffId,
+        seniorStaffName: _selectedSeniorStaffName,
         category: _selectedCategory,
         subsidiary: _selectedSubsidiary,
         department: widget.user.department.isNotEmpty ? widget.user.department : 'Operations',
@@ -529,13 +556,25 @@ class _NewFundRequestScreenState extends State<NewFundRequestScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Title
-                  _buildSectionLabel('EXPENDITURE PURPOSE'),
+                  // Request Name / Title
+                  _buildSectionLabel('REQUEST NAME / TITLE *'),
                   const SizedBox(height: 6),
                   _buildTextField(
                     controller: _titleController,
                     hintText: 'e.g. Bulk procurement of yellow maize (Batch 43)',
                     icon: Icons.title_rounded,
+                  ),
+
+                  const SizedBox(height: 16),
+
+                  // Request Description
+                  _buildSectionLabel('REQUEST DESCRIPTION *'),
+                  const SizedBox(height: 6),
+                  _buildTextField(
+                    controller: _descriptionController,
+                    hintText: 'Itemized breakdown of what is being requested, quantities, or service scope...',
+                    maxLines: 3,
+                    icon: Icons.description_outlined,
                   ),
 
                   const SizedBox(height: 16),
@@ -862,7 +901,7 @@ class _NewFundRequestScreenState extends State<NewFundRequestScreen> {
                   const SizedBox(height: 16),
 
                   // Justification
-                  _buildSectionLabel('BUSINESS JUSTIFICATION'),
+                  _buildSectionLabel('BUSINESS JUSTIFICATION *'),
                   const SizedBox(height: 6),
                   _buildTextField(
                     controller: _justificationController,
@@ -873,8 +912,59 @@ class _NewFundRequestScreenState extends State<NewFundRequestScreen> {
 
                   const SizedBox(height: 16),
 
+                  // Senior Staff Aware
+                  _buildSectionLabel('SENIOR STAFF AWARE (SUPERVISOR / ENDORSER) *'),
+                  const SizedBox(height: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        value: _seniorStaffList.any((s) => s['id']?.toString() == _selectedSeniorStaffId)
+                            ? _selectedSeniorStaffId
+                            : null,
+                        hint: const Text(
+                          'Select senior staff aware of this request...',
+                          style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
+                        ),
+                        isExpanded: true,
+                        dropdownColor: Colors.white,
+                        items: _seniorStaffList.map((s) {
+                          final id = (s['id'] ?? '').toString();
+                          final name = (s['legalName'] ?? '').toString();
+                          final title = (s['jobTitle'] ?? '').toString();
+                          return DropdownMenuItem<String>(
+                            value: id,
+                            child: Text(
+                              title.isNotEmpty ? '$name · $title' : name,
+                              style: const TextStyle(color: Color(0xFF0F172A), fontSize: 13, fontWeight: FontWeight.w600),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          );
+                        }).toList(),
+                        onChanged: (val) {
+                          if (val == null) return;
+                          final found = _seniorStaffList.firstWhere(
+                            (s) => s['id']?.toString() == val,
+                            orElse: () => <String, dynamic>{},
+                          );
+                          setState(() {
+                            _selectedSeniorStaffId = val;
+                            _selectedSeniorStaffName = (found['legalName'] ?? '').toString();
+                          });
+                        },
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 16),
+
                   // Deliverable
-                  _buildSectionLabel('MANDATORY VERIFICATION PROOF (72H RETIREMENT)'),
+                  _buildSectionLabel('EXPECTED DELIVERABLE / PROOF (72H RETIREMENT)'),
                   const SizedBox(height: 6),
                   _buildTextField(
                     controller: _deliverableController,

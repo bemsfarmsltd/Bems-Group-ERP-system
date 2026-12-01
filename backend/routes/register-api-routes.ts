@@ -193,6 +193,7 @@ import * as route_166 from "../api/reports/export/route";
 import * as route_167 from "../api/requests/[requestNumber]/action/route";
 import * as route_168 from "../api/requests/[requestNumber]/route";
 import * as route_169 from "../api/requests/create/route";
+import * as requestsSeniorStaffRoute from "../api/requests/senior-staff/route";
 import * as route_170 from "../api/requests/route";
 import * as route_171 from "../api/settings/route";
 import * as route_172 from "../api/staff/[employeeId]/banking/route";
@@ -464,6 +465,7 @@ export function registerAllNextApiRoutes(app: FastifyInstance): void {
   mountNextRoute(app, "/api/requests/[requestNumber]/action", route_167 as unknown as NextRouteModule);
   mountNextRoute(app, "/api/requests/[requestNumber]", route_168 as unknown as NextRouteModule);
   mountNextRoute(app, "/api/requests/create", route_169 as unknown as NextRouteModule);
+  mountNextRoute(app, "/api/requests/senior-staff", requestsSeniorStaffRoute as unknown as NextRouteModule);
   mountNextRoute(app, "/api/requests", route_170 as unknown as NextRouteModule);
   mountNextRoute(app, "/api/settings", route_171 as unknown as NextRouteModule);
   mountNextRoute(app, "/api/staff/[employeeId]/banking", route_172 as unknown as NextRouteModule);

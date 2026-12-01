@@ -189,6 +189,7 @@ model Employee {
   employmentAgreements  EmploymentAgreement[]
   expenditureRequests   ExpenditureRequest[]
   disbursementAssignments ExpenditureRequest[] @relation("DisbursementAssignee")
+  seniorStaffRequests   ExpenditureRequest[] @relation("SeniorStaffAware")
   approvalSteps         ApprovalStep[]
   disbursementsRecorded Disbursement[]       @relation("RecordedBy")
   verificationsDone     PaymentVerification[]
@@ -480,8 +481,12 @@ model ExpenditureRequest {
   amountMinor          BigInt        // In minor units (kobo)
   currency             String        @default("NGN")
   title                String
+  description          String?
   justification        String
   deliverable          String
+  seniorStaffId        String?
+  seniorStaff          Employee?     @relation("SeniorStaffAware", fields: [seniorStaffId], references: [id])
+  seniorStaffName      String?
   neededBy             DateTime
   requestVersion       Int           @default(1)
   

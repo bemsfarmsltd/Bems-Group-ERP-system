@@ -224,8 +224,11 @@ export async function GET(request: Request) {
           month: "short",
           day: "numeric",
         }) : null,
+        description: (req as any).description ?? null,
         justification: req.justification,
         deliverable: req.deliverable,
+        seniorStaffId: (req as any).seniorStaffId ?? null,
+        seniorStaffName: (req as any).seniorStaffName ?? null,
         isRecurring: req.isRecurring,
         recurringInterval: req.recurringInterval,
         recurringAutoPay: req.recurringAutoPay,
@@ -274,8 +277,11 @@ export async function POST(request: Request) {
       amountNaira,
       amountMinor: inputAmountMinor,
       title,
+      description,
       justification,
       deliverable,
+      seniorStaffId,
+      seniorStaffName,
       neededBy,
       dueDate,
       isRecurring,
@@ -361,9 +367,25 @@ export async function POST(request: Request) {
     }
 
     const titleStr = typeof title === "string" && title.trim() ? title.trim() : "Expenditure Request";
+    const descStr = typeof description === "string" && description.trim() ? description.trim() : null;
     const justStr = justification || "Official business operational expense.";
     const delivStr = deliverable || "Itemized receipt and proof of delivery.";
     const needDate = neededBy ? new Date(neededBy) : (dueDate ? new Date(dueDate) : new Date(Date.now() + 7 * 24 * 3600 * 1000));
+
+    let resolvedSeniorStaffId: string | null = typeof seniorStaffId === "string" && seniorStaffId.trim() ? seniorStaffId.trim() : null;
+    let resolvedSeniorStaffName: string | null = typeof seniorStaffName === "string" && seniorStaffName.trim() ? seniorStaffName.trim() : null;
+    if (resolvedSeniorStaffId) {
+      const seniorEmp = await prisma.employee.findFirst({
+        where: { id: resolvedSeniorStaffId, status: "ACTIVE" },
+        select: { id: true, legalName: true },
+      });
+      if (seniorEmp) {
+        resolvedSeniorStaffId = seniorEmp.id;
+        resolvedSeniorStaffName = seniorEmp.legalName;
+      } else {
+        resolvedSeniorStaffId = null;
+      }
+    }
 
     // In 3-role model, staff submits and GMD approves directly
     const initialApproverRole = "GMD";
@@ -388,8 +410,11 @@ export async function POST(request: Request) {
           amountMinor,
           currency: "NGN",
           title: titleStr,
+          description: descStr,
           justification: justStr,
           deliverable: delivStr,
+          seniorStaffId: resolvedSeniorStaffId,
+          seniorStaffName: resolvedSeniorStaffName,
           neededBy: effectiveNeededBy,
           approvalStatus: "IN_REVIEW",
           paymentStatus: "UNPAID",
@@ -405,7 +430,7 @@ export async function POST(request: Request) {
                   authorName: "System",
                   authorRole: "SYSTEM",
                   messageType: "AUDIT_EVENT",
-                  body: `Request ${reqNum} created and submitted. Assigned to The Group Managing Director for executive approval.`,
+                  body: `Request ${reqNum} created and submitted. Assigned to The Group Managing Director for executive approval.${resolvedSeniorStaffName ? ` Senior staff aware: ${resolvedSeniorStaffName}.` : ''}`,
                 },
               },
             },
@@ -453,6 +478,17 @@ export async function POST(request: Request) {
         subsidiaryName: org?.legalName || "BEMS Group",
         justification: justStr,
       });
+      if (resolvedSeniorStaffId && resolvedSeniorStaffId !== actor.id) {
+        await prisma.systemNotification.create({
+          data: {
+            employeeId: resolvedSeniorStaffId,
+            kind: "REQUEST_SENIOR_STAFF_CC",
+            title: `You were listed as Senior Staff Aware (${newRequest.requestNumber})`,
+            body: `${actor.legalName} submitted "${titleStr}" (₦${(Number(amountMinor) / 100).toLocaleString("en-NG")}) and listed you as the senior staff aware.`,
+            linkUrl: `/requests/${encodeURIComponent(newRequest.requestNumber)}`,
+          },
+        }).catch(() => {});
+      }
     } catch (notifErr) {
       console.error("Notification bridge error:", notifErr);
     }
