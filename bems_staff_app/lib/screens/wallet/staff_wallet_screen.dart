@@ -583,20 +583,108 @@ class _StaffWalletScreenState extends State<StaffWalletScreen> {
                   Row(
                     children: [
                       Expanded(
-                        child: ChoiceChip(
-                          label: Text('Salary (${walletMoney(salaryTotal.toString())})', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
-                          selected: selectedCreditLot == 'SALARY_ALL',
-                          selectedColor: const Color(0xFFDCFCE7),
-                          onSelected: salaryTotal > BigInt.zero ? (_) => setModal(() => selectedCreditLot = 'SALARY_ALL') : null,
+                        child: InkWell(
+                          onTap: salaryTotal > BigInt.zero ? () => setModal(() => selectedCreditLot = 'SALARY_ALL') : null,
+                          borderRadius: BorderRadius.circular(12),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: selectedCreditLot == 'SALARY_ALL'
+                                  ? const Color(0xFFF0FDF4)
+                                  : (salaryTotal > BigInt.zero ? const Color(0xFFF8FAFC) : const Color(0xFFF1F5F9)),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: selectedCreditLot == 'SALARY_ALL' ? const Color(0xFF16A34A) : const Color(0xFFE2E8F0),
+                                width: selectedCreditLot == 'SALARY_ALL' ? 1.5 : 1,
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      'Salary',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: salaryTotal > BigInt.zero ? const Color(0xFF15803D) : const Color(0xFF94A3B8),
+                                      ),
+                                    ),
+                                    if (selectedCreditLot == 'SALARY_ALL')
+                                      const Icon(Icons.check_circle_rounded, size: 15, color: Color(0xFF16A34A)),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    walletMoney(salaryTotal.toString()),
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w900,
+                                      color: salaryTotal > BigInt.zero ? const Color(0xFF0F172A) : const Color(0xFF94A3B8),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: ChoiceChip(
-                          label: Text('Request (${walletMoney(requestTotal.toString())})', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
-                          selected: selectedCreditLot == 'REQUEST_ALL',
-                          selectedColor: const Color(0xFFFFEDD5),
-                          onSelected: requestTotal > BigInt.zero ? (_) => setModal(() => selectedCreditLot = 'REQUEST_ALL') : null,
+                        child: InkWell(
+                          onTap: requestTotal > BigInt.zero ? () => setModal(() => selectedCreditLot = 'REQUEST_ALL') : null,
+                          borderRadius: BorderRadius.circular(12),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: selectedCreditLot == 'REQUEST_ALL'
+                                  ? const Color(0xFFFFF7ED)
+                                  : (requestTotal > BigInt.zero ? const Color(0xFFF8FAFC) : const Color(0xFFF1F5F9)),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: selectedCreditLot == 'REQUEST_ALL' ? const Color(0xFFEA580C) : const Color(0xFFE2E8F0),
+                                width: selectedCreditLot == 'REQUEST_ALL' ? 1.5 : 1,
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      'Request Funds',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: requestTotal > BigInt.zero ? const Color(0xFFEA580C) : const Color(0xFF94A3B8),
+                                      ),
+                                    ),
+                                    if (selectedCreditLot == 'REQUEST_ALL')
+                                      const Icon(Icons.check_circle_rounded, size: 15, color: Color(0xFFEA580C)),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    walletMoney(requestTotal.toString()),
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w900,
+                                      color: requestTotal > BigInt.zero ? const Color(0xFF0F172A) : const Color(0xFF94A3B8),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
                     ],
@@ -747,7 +835,10 @@ class _StaffWalletScreenState extends State<StaffWalletScreen> {
                   const SizedBox(height: 16),
 
                   // STEP 2: AMOUNT INPUT
-                  const Text('WITHDRAWAL AMOUNT (₦)', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF64748B), letterSpacing: 0.5)),
+                  Text(
+                    'WITHDRAWAL AMOUNT (₦) · ${selectedCreditLot == 'SALARY_ALL' ? 'Salary' : 'Request'} Max ${walletMoney((selectedCreditLot == 'SALARY_ALL' ? salaryTotal : requestTotal).toString())}',
+                    style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF64748B), letterSpacing: 0.4),
+                  ),
                   const SizedBox(height: 8),
                   TextField(
                     controller: amountController,
@@ -773,8 +864,11 @@ class _StaffWalletScreenState extends State<StaffWalletScreen> {
                       _buildChip('₦50,000', () => amountController.text = '50000'),
                       _buildChip('Max Channel', () {
                         final channelMax = selectedCreditLot == 'SALARY_ALL' ? salaryTotal : requestTotal;
-                        final val = (channelMax ~/ BigInt.from(100)).toString();
-                        amountController.text = val;
+                        final whole = channelMax ~/ BigInt.from(100);
+                        final kobo = channelMax % BigInt.from(100);
+                        amountController.text = kobo == BigInt.zero
+                            ? whole.toString()
+                            : '$whole.${kobo.toString().padLeft(2, '0')}';
                       }),
                     ],
                   ),
@@ -864,11 +958,19 @@ class _StaffWalletScreenState extends State<StaffWalletScreen> {
       final amountMinor = _minor(rawAmount);
       final amountInt = BigInt.tryParse(amountMinor) ?? BigInt.zero;
 
+      final selectedChannelInt = credit == 'SALARY_ALL'
+          ? salaryTotal
+          : (credit == 'REQUEST_ALL' ? requestTotal : availableInt);
+      final channelLabel = credit == 'SALARY_ALL'
+          ? 'Salary'
+          : (credit == 'REQUEST_ALL' ? 'Request Funds' : 'wallet');
+
       // Graceful Insufficient Balance Check BEFORE prompting for password
-      if (amountInt > availableInt || availableInt <= BigInt.zero) {
+      if (amountInt > selectedChannelInt || selectedChannelInt <= BigInt.zero) {
         _showInsufficientBalanceDialog(
           requestedAmount: amountMinor,
-          availableAmount: availableMinor,
+          availableAmount: selectedChannelInt.toString(),
+          channelLabel: channelLabel,
         );
         return;
       }
@@ -1014,6 +1116,7 @@ class _StaffWalletScreenState extends State<StaffWalletScreen> {
   void _showInsufficientBalanceDialog({
     required String requestedAmount,
     required String availableAmount,
+    String channelLabel = 'wallet',
   }) {
     showDialog(
       context: context,
@@ -1043,7 +1146,7 @@ class _StaffWalletScreenState extends State<StaffWalletScreen> {
               ),
               const SizedBox(height: 8),
               Text(
-                'You requested ${walletMoney(requestedAmount)}, but your available GMD-approved wallet balance is ${walletMoney(availableAmount)}.',
+                'You requested ${walletMoney(requestedAmount)}, but your available GMD-approved $channelLabel balance is ${walletMoney(availableAmount)}.',
                 style: const TextStyle(fontSize: 13, color: Color(0xFF475569), height: 1.45),
                 textAlign: TextAlign.center,
               ),
