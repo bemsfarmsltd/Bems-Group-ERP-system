@@ -107,6 +107,15 @@ export default function FundingView({
   const [sourceId, setSourceId] = useState(initialPayrollBatchId ?? '');
   const [batchRequestIds, setBatchRequestIds] = useState<string[]>([]);
   const [mapping, setMapping] = useState<Record<string, string>>({});
+  const releasePrepRef = useRef<HTMLDivElement | null>(null);
+  const didScrollToPayroll = useRef(false);
+
+  useEffect(() => {
+    if (initialPayrollBatchId && data && !didScrollToPayroll.current && releasePrepRef.current) {
+      didScrollToPayroll.current = true;
+      releasePrepRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [initialPayrollBatchId, data]);
 
   // Confirmation Modal State (GMD Password-proven approval / Issue Ack / Pool Pause)
   const [confirmation, setConfirmation] = useState<any>(null);
@@ -1156,6 +1165,7 @@ export default function FundingView({
 
           {/* Prepare Release Preview */}
           <div
+            ref={releasePrepRef}
             style={{
               background: '#ffffff',
               border: '1px solid #e2e8f0',
