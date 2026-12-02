@@ -15,6 +15,7 @@ import { sendApprovalDecisionEmail, sendSalaryWalletCreditedEmail } from '@/lib/
 import { generateOperationalIntercompanyNotes, generatePayrollIntercompanyNotes } from '@/lib/services/intercompany';
 import { getVerifiedOfflineStaffBank } from './offline-staff-bank';
 import { markPeriodAdjustmentsApplied } from '@/lib/payroll-deductions';
+import { formatPayrollPeriodLabel } from '@/lib/payroll-proration';
 type Item={sourceType:string;sourceId:string;employeeId:string|null;vendorId?:string;bankSnapshot?:any;organizationId:string;amountMinor:bigint;category:string;employeeName:string;employeeNumber:string;title:string;sourceKey:string};
 type Input={sourceType:string;sourceId:string;requestIds?:unknown;envelopeId?:string;envelopesByOrganization?:Record<string,string>;coveringEnvelopeId?:string};
 function formatNairaMinor(minor: bigint): string {
@@ -70,7 +71,7 @@ async function sourceItems(tx:Prisma.TransactionClient,type:string,id:string):Pr
     let assigned=BigInt(0);
     for(let i=0;i<allocations.length;i++) {
       const a=allocations[i]; const amount=i===allocations.length-1?item.netMinor-assigned:item.netMinor*a.allocableCostMinor/weight;assigned+=amount;
-      if(amount>BigInt(0))items.push({sourceType:'PAYROLL_ITEM',sourceId:item.id,sourceKey:batch.payrollType==='REGULAR'?'SALARY:'+batch.period.year+':'+batch.period.month+':'+item.employeeId:'SUPPLEMENTAL:'+batch.id+':'+item.employeeId,employeeId:item.employeeId,bankSnapshot:offlineBankSnapshot,organizationId:a.subsidiaryId,amountMinor:amount,category:'SALARY',employeeName:item.employee.legalName,employeeNumber:item.employee.employeeNumber,title:`Salary ${batch.period.year}-${String(batch.period.month).padStart(2,'0')}`});
+      if(amount>BigInt(0))items.push({sourceType:'PAYROLL_ITEM',sourceId:item.id,sourceKey:batch.payrollType==='REGULAR'?'SALARY:'+batch.period.year+':'+batch.period.month+':'+item.employeeId:'SUPPLEMENTAL:'+batch.id+':'+item.employeeId,employeeId:item.employeeId,bankSnapshot:offlineBankSnapshot,organizationId:a.subsidiaryId,amountMinor:amount,category:'SALARY',employeeName:item.employee.legalName,employeeNumber:item.employee.employeeNumber,title:`${formatPayrollPeriodLabel(batch.period.year, batch.period.month)} Salary`});
     }
   }
   if (net!==batch.totalNetMinor) throw new WalletError('PAYROLL_TOTAL_MISMATCH','Batch net total does not equal its employee items.');
@@ -548,9 +549,7 @@ export async function approveWalletRelease(actor:WalletActor,id:string,confirmat
             },
           },
         });
-        const periodName = new Intl.DateTimeFormat('en', { month: 'long', year: 'numeric' }).format(
-          new Date(updatedBatch.period.year, updatedBatch.period.month - 1, 1)
-        );
+        const periodName = formatPayrollPeriodLabel(updatedBatch.period.year, updatedBatch.period.month);
         for (const pi of creditedPayrollItems) {
           if (pi.employee.workEmail) {
             salaryEmails.push({

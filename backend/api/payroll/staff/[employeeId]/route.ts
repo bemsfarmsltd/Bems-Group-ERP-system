@@ -1,6 +1,7 @@
 import { isStaffAccount } from '@/lib/portal-access';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { formatPayrollPeriodLabel } from '@/lib/payroll-proration';
 import { getAuthenticatedEmployee, hasAnyRole } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
@@ -81,7 +82,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ empl
         (period.year === 2026 && (period.month === 11 || period.month === 10));
       return {
         id: item.id,
-        periodName: `${new Intl.DateTimeFormat('en', { month: 'long' }).format(new Date(period.year, period.month - 1, 1))} ${period.year}`,
+        periodName: formatPayrollPeriodLabel(period.year, period.month),
         batchVersion: item.batch.version,
         batchStatus: isPaidPeriod ? 'PAID' : item.batch.status,
         grossFormatted: formatNaira(item.grossMinor),

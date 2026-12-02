@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { computeProratedGrossMinor } from '../src/lib/payroll-proration';
+import { computeProratedGrossMinor, formatPayrollPeriodLabel } from '../src/lib/payroll-proration';
 import { computeMonthlyAttendanceDeductionMap } from '../src/lib/payroll-deductions';
 
 describe('computeProratedGrossMinor (3rd-of-previous-month to 3rd-of-current-month)', () => {
@@ -83,5 +83,11 @@ describe('computeProratedGrossMinor (3rd-of-previous-month to 3rd-of-current-mon
         where: { workDate: { startsWith: '2026-12' } },
       })
     );
+  });
+
+  it('formats payroll period labels in arrears (preceding earned month)', () => {
+    expect(formatPayrollPeriodLabel(2026, 11)).toBe('October 2026');
+    expect(formatPayrollPeriodLabel(2026, 12)).toBe('November 2026');
+    expect(formatPayrollPeriodLabel(2027, 1)).toBe('December 2026');
   });
 });

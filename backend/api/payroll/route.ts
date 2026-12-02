@@ -1,4 +1,4 @@
-import { computeProratedGrossMinor } from '@/lib/payroll-proration';
+import { computeProratedGrossMinor, formatPayrollPeriodLabel } from '@/lib/payroll-proration';
 import { executeDashboardCommand } from '@/lib/staged-actions';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
@@ -112,7 +112,7 @@ export async function GET(req: NextRequest) {
         id: p.id,
         year: p.year,
         month: p.month,
-        periodName: `${new Intl.DateTimeFormat('en', { month: 'long' }).format(new Date(p.year, p.month - 1, 1))} ${p.year}`,
+        periodName: formatPayrollPeriodLabel(p.year, p.month),
         lockStatus: isPaidHistorical ? 'LOCKED' : p.lockStatus,
         batchStatus: isPaidHistorical && b ? 'PAID' : (b?.status || 'NOT_PREPARED'),
         batchVersion: b?.version || 1,
@@ -198,7 +198,7 @@ export async function GET(req: NextRequest) {
           id: period.id,
           year: period.year,
           month: period.month,
-          periodName: `${new Intl.DateTimeFormat('en', { month: 'long' }).format(new Date(period.year, period.month - 1, 1))} ${period.year}`,
+          periodName: formatPayrollPeriodLabel(period.year, period.month),
           startsOn: period.startsOn.toISOString(),
           endsOn: period.endsOn.toISOString(),
           lockStatus: period.lockStatus
@@ -571,7 +571,7 @@ export async function GET(req: NextRequest) {
         id: period.id,
         year: period.year,
         month: period.month,
-        periodName: `${new Intl.DateTimeFormat('en', { month: 'long' }).format(new Date(period.year, period.month - 1, 1))} ${period.year} Payroll Run`,
+        periodName: `${formatPayrollPeriodLabel(period.year, period.month)} Payroll Run`,
         startsOn: period.startsOn,
         endsOn: period.endsOn,
         lockStatus: period.lockStatus
@@ -707,7 +707,7 @@ export async function POST(req: NextRequest) {
         month: nextMonth,
       }).catch(() => {});
 
-      const nextPeriodName = `${new Intl.DateTimeFormat('en', { month: 'long' }).format(new Date(nextYear, nextMonth - 1, 1))} ${nextYear}`;
+      const nextPeriodName = formatPayrollPeriodLabel(nextYear, nextMonth);
       return NextResponse.json({
         success: true,
         nextPeriod: { year: nextYear, month: nextMonth, periodName: nextPeriodName },

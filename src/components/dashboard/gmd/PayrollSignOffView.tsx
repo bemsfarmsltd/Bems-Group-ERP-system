@@ -666,7 +666,7 @@ export function PayrollSignOffView({
               >
                 {(data?.availablePeriods || []).map((p) => (
                   <option key={p.id} value={`${p.year}-${p.month}`}>
-                    {p.periodName} — {p.batchStatus === 'PAID' ? `✓ Disbursed${p.totalNetFormatted ? ` (${p.totalNetFormatted})` : ''}` : p.batchStatus === 'APPROVED' ? 'Approved' : p.batchStatus === 'SUBMITTED' ? 'Active / Next Run' : 'Not Prepared'}
+                    {p.periodName} — {p.batchStatus === 'PAID' ? `✓ Disbursed${p.totalNetFormatted ? ` (${p.totalNetFormatted})` : ''}` : p.batchStatus === 'WALLET_CREDITED' ? `✓ Credited${p.totalNetFormatted ? ` (${p.totalNetFormatted})` : ''}` : p.batchStatus === 'APPROVED' ? 'Approved' : p.batchStatus === 'SUBMITTED' ? 'Active / Next Run' : 'Not Prepared'}
                   </option>
                 ))}
               </select>
@@ -817,6 +817,8 @@ export function PayrollSignOffView({
               const key = `${p.year}-${p.month}`;
               const isCurrentSelected = (selectedPeriodKey || (data?.period ? `${data.period.year}-${data.period.month}` : '')) === key;
               const isPaid = p.batchStatus === 'PAID';
+              const isCredited = p.batchStatus === 'WALLET_CREDITED';
+              const isSettled = isPaid || isCredited;
               return (
                 <button
                   key={p.id}
@@ -830,17 +832,17 @@ export function PayrollSignOffView({
                     borderRadius: '8px',
                     border: isCurrentSelected
                       ? '1.5px solid #ea580c'
-                      : isPaid
+                      : isSettled
                         ? '1px solid #a7f3d0'
                         : '1px solid #cbd5e1',
                     background: isCurrentSelected
                       ? '#fff7ed'
-                      : isPaid
+                      : isSettled
                         ? '#f0fdf4'
                         : '#f8fafc',
                     color: isCurrentSelected
                       ? '#c2410c'
-                      : isPaid
+                      : isSettled
                         ? '#047857'
                         : '#334155',
                     fontSize: '10.5px',
@@ -859,13 +861,15 @@ export function PayrollSignOffView({
                       fontWeight: 800,
                       padding: '1px 6px',
                       borderRadius: '5px',
-                      background: isPaid ? '#d1fae5' : '#ffedd5',
-                      color: isPaid ? '#065f46' : '#9a3412',
+                      background: isSettled ? '#d1fae5' : '#ffedd5',
+                      color: isSettled ? '#065f46' : '#9a3412',
                     }}
                   >
                     {isPaid
                       ? `✓ Paid${p.totalNetFormatted ? ` · ${p.totalNetFormatted}` : ''}`
-                      : 'Active / Next Run'}
+                      : isCredited
+                        ? `✓ Credited${p.totalNetFormatted ? ` · ${p.totalNetFormatted}` : ''}`
+                        : 'Active / Next Run'}
                   </span>
                 </button>
               );
@@ -916,7 +920,7 @@ export function PayrollSignOffView({
       )}
 
       {/* 7-DAY PAYDAY RADAR ALERT BANNER */}
-      {data?.radar?.isRadarActive && (
+      {data?.radar?.isRadarActive && data?.batch?.status !== 'WALLET_CREDITED' && data?.batch?.status !== 'PAID' && (
         <div style={{
           marginBottom: '14px',
           padding: '12px 16px',

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { getAuthenticatedEmployee, getHrAuthorizationScope, hasAnyRole } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { formatPayrollPeriodLabel } from '@/lib/payroll-proration';
 
 export const dynamic = 'force-dynamic';
 
@@ -51,9 +52,7 @@ export async function GET(
     }
 
     const period = item.batch.period;
-    const periodLabel = `${new Intl.DateTimeFormat('en', { month: 'long' }).format(
-      new Date(period.year, period.month - 1, 1)
-    )} ${period.year}`;
+    const periodLabel = formatPayrollPeriodLabel(period.year, period.month);
     const assignment = item.employee.assignments[0];
     const subsidiaryName = assignment?.subsidiary?.legalName || 'BEMS Group';
     const departmentName = assignment?.department?.name || 'Operations';

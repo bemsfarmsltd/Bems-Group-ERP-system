@@ -17,6 +17,20 @@ export interface PayrollCycleBounds {
   totalDays: number;
 }
 
+/**
+ * BEMS Group pays salaries in arrears on the 3rd of each month.
+ * The database stores (paydayYear, paydayMonth) — e.g. (2026, 12) for the Dec 3 payday —
+ * which pays the preceding earned month ("November 2026").
+ */
+export function formatPayrollPeriodLabel(paydayYear: number, paydayMonth: number): string {
+  const earnedYear = paydayMonth === 1 ? paydayYear - 1 : paydayYear;
+  const earnedMonth = paydayMonth === 1 ? 12 : paydayMonth - 1;
+  const monthName = new Intl.DateTimeFormat('en', { month: 'long', timeZone: 'UTC' }).format(
+    new Date(Date.UTC(earnedYear, earnedMonth - 1, 1))
+  );
+  return `${monthName} ${earnedYear}`;
+}
+
 export function getPayrollCycleBounds(payrollYear: number, payrollMonth: number): PayrollCycleBounds {
   const prevYear = payrollMonth === 1 ? payrollYear - 1 : payrollYear;
   const prevMonth = payrollMonth === 1 ? 12 : payrollMonth - 1;

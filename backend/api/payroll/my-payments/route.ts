@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getAuthenticatedEmployee } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { formatPayrollPeriodLabel } from '@/lib/payroll-proration';
 import { getLagosTime } from '@/lib/attendance/token';
 
 export const dynamic = 'force-dynamic';
@@ -116,7 +117,7 @@ export async function GET(request: Request) {
   const payslips = payrollItems.map(item => {
     const period = item.batch.period;
     const disbursement = item.disbursement;
-    const periodName = `${new Intl.DateTimeFormat('en', { month: 'long' }).format(new Date(period.year, period.month - 1, 1))} ${period.year}`;
+    const periodName = formatPayrollPeriodLabel(period.year, period.month);
 
     return {
       id: item.id,

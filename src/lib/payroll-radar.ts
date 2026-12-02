@@ -1,4 +1,5 @@
 import { prisma } from './prisma';
+import { formatPayrollPeriodLabel } from './payroll-proration';
 
 /**
  * Payroll Payday Automation & 7-Day GMD Notification Radar
@@ -44,14 +45,12 @@ export async function evaluatePaydayRadar(): Promise<PaydayRadarStatus> {
     targetYear = targetPayday.getFullYear();
   }
 
-  const periodName = `${new Intl.DateTimeFormat('en', { month: 'long' }).format(new Date(targetYear, targetMonth - 1, 1))} ${targetYear}`;
+  const periodName = formatPayrollPeriodLabel(targetYear, targetMonth);
 
   // Calculate days remaining (using start-of-day comparison)
   const startOfToday = new Date(currentYear, currentMonth, currentDay).getTime();
   const startOfPayday = new Date(targetPayday.getFullYear(), targetPayday.getMonth(), targetPayday.getDate()).getTime();
   const daysRemaining = Math.round((startOfPayday - startOfToday) / (1000 * 60 * 60 * 24));
-
-  const isRadarActive = daysRemaining >= 0 && daysRemaining <= 7;
 
   // Check period and batch status in database
   const period = await prisma.payrollPeriod.findFirst({
@@ -66,11 +65,12 @@ export async function evaluatePaydayRadar(): Promise<PaydayRadarStatus> {
 
   const latestBatch = period?.batches[0] || null;
   const batchStatus = latestBatch?.status || null;
+  const isRadarActive = daysRemaining >= 0 && daysRemaining <= 7 && batchStatus !== 'PAID' && batchStatus !== 'WALLET_CREDITED';
 
   let notifiedToday = false;
 
-  // If radar is active and batch is not yet fully PAID, evaluate sending notification to GMD
-  if (isRadarActive && batchStatus !== 'PAID') {
+  // If radar is active and batch is not yet fully PAID/WALLET_CREDITED, evaluate sending notification to GMD
+  if (isRadarActive) {
     // Check if notification was already sent to GMD today
     const twentyHoursAgo = new Date(Date.now() - 20 * 60 * 60 * 1000);
     const existingNotification = await prisma.systemNotification.findFirst({

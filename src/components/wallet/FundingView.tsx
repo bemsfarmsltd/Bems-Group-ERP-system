@@ -1,6 +1,7 @@
 'use client';
 import { WalletReleaseAuthorization } from './WalletReleaseAuthorization';
 import { isBemsGroup, normalizeOrganizationIdentifier } from '@/lib/organization-identity';
+import { formatPayrollPeriodLabel } from '@/lib/payroll-proration';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -1242,7 +1243,7 @@ export default function FundingView({
                     <option key={r.id} value={r.id}>
                       {sourceType === 'REQUEST'
                         ? `${r.vendor?.name || r.requester?.legalName} — ${r.title} — ${walletMoney(r.amountMinor)}`
-                        : `Salary ${r.period?.year}-${r.period?.month} · ${walletMoney(r.totalNetMinor)}`}
+                        : `${r.period ? formatPayrollPeriodLabel(r.period.year, r.period.month) : 'Monthly'} Salary · ${walletMoney(r.totalNetMinor)}`}
                     </option>
                   ))}
                 </select>
