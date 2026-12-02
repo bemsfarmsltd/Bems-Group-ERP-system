@@ -471,24 +471,51 @@ export default function WalletView({ brandColor = '#ea580c' }: { brandColor?: st
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <div>
-                  <label style={{ fontSize: 10, fontWeight: 600, color: '#475569', display: 'block', marginBottom: 4 }}>Select Approved Source Credit</label>
-                  <select
-                    value={creditId}
-                    onChange={(e) => setCreditId(e.target.value)}
-                    style={{ width: '100%', padding: '6px 10px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: 11, background: '#fff', boxSizing: 'border-box' }}
-                  >
-                    <option value="">Choose funding source…</option>
-                    <option value="ALL">Combine all approved sources (oldest first)</option>
-                    {data.credits
-                      ?.filter((c: any) => BigInt(c.availableMinor || '0') > BigInt(0))
-                      ?.map((c: any) => (
-                        <option key={c.id} value={c.id}>
-                          {c.category} · {walletMoney(c.availableMinor)} available
-                        </option>
-                      ))}
-                  </select>
-                </div>
+                {(() => {
+                  const availableCredits = (data.credits || []).filter((c: any) => BigInt(c.availableMinor || '0') > BigInt(0));
+                  const salaryCredits = availableCredits.filter((c: any) => c.category === 'SALARY');
+                  const requestCredits = availableCredits.filter((c: any) => c.category !== 'SALARY');
+                  const salaryTotal = salaryCredits.reduce((s: bigint, c: any) => s + BigInt(c.availableMinor || '0'), BigInt(0));
+                  const requestTotal = requestCredits.reduce((s: bigint, c: any) => s + BigInt(c.availableMinor || '0'), BigInt(0));
+                  return (
+                    <>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                        <span style={{ fontSize: 10, fontWeight: 700, padding: '3px 8px', borderRadius: 6, background: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0' }}>
+                          Salary Channel: {walletMoney(salaryTotal.toString())}
+                        </span>
+                        <span style={{ fontSize: 10, fontWeight: 700, padding: '3px 8px', borderRadius: 6, background: '#fff7ed', color: '#c2410c', border: '1px solid #fed7aa' }}>
+                          Request Channel: {walletMoney(requestTotal.toString())}
+                        </span>
+                      </div>
+                      <div>
+                        <label style={{ fontSize: 10, fontWeight: 600, color: '#475569', display: 'block', marginBottom: 4 }}>Select Approved Source Channel</label>
+                        <select
+                          value={creditId}
+                          onChange={(e) => setCreditId(e.target.value)}
+                          style={{ width: '100%', padding: '6px 10px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: 11, background: '#fff', boxSizing: 'border-box' }}
+                        >
+                          <option value="">Choose Salary or Request source…</option>
+                          {salaryCredits.length > 1 && (
+                            <option value="SALARY_ALL">All Salary funds (oldest first) · {walletMoney(salaryTotal.toString())}</option>
+                          )}
+                          {requestCredits.length > 1 && (
+                            <option value="REQUEST_ALL">All Request funds (oldest first) · {walletMoney(requestTotal.toString())}</option>
+                          )}
+                          {salaryCredits.map((c: any) => (
+                            <option key={c.id} value={c.id}>
+                              Salary · {walletMoney(c.availableMinor)} available
+                            </option>
+                          ))}
+                          {requestCredits.map((c: any) => (
+                            <option key={c.id} value={c.id}>
+                              Request ({c.category}) · {walletMoney(c.availableMinor)} available
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </>
+                  );
+                })()}
 
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 8 }}>
                   <div>
@@ -526,12 +553,13 @@ export default function WalletView({ brandColor = '#ea580c' }: { brandColor?: st
                     run(async () => {
                       const amountMinor = nairaToMinor(amount);
                       const intent =
-                        creditId === 'ALL'
+                        creditId === 'SALARY_ALL' || creditId === 'REQUEST_ALL'
                           ? (
                               await walletApi('withdrawal-plan', {
                                 amountMinor,
                                 bankAccountId: data.banks[0].id,
                                 idempotencyKey: key.current,
+                                channel: creditId === 'SALARY_ALL' ? 'SALARY' : 'REQUEST',
                               })
                             ).intent
                           : {

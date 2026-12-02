@@ -58,9 +58,15 @@ export async function requestWalletWithdrawal(actor:WalletActor,input:any,proof?
     const state=await fundingState(tx,true);
     const [fees]=await tx.$queryRaw<any[]>`SELECT COALESCE(sum("feeLimitMinor"),0)::bigint AS "reserved" FROM "WalletWithdrawal" WHERE "status" IN ('HELD','SUBMITTING','PENDING','UNKNOWN')`;
     if(state.feeReserveMinor<fees.reserved+feeLimit)throw new WalletError('FEE_RESERVE_INSUFFICIENT','The company must replenish its transfer-fee reserve. Your approved principal is unchanged.',409);
+    let seenChannel: 'SALARY' | 'REQUEST' | null = null;
     for(const allocation of intent.creditAllocations){
       const [lot]=await tx.$queryRaw<any[]>`SELECT c.*,p."status" AS "approvalStatus",p."approvedById" FROM "WalletCreditLot" c JOIN "WalletReleaseProposal" p ON p."id"=c."proposalId" WHERE c."id"=${allocation.creditLotId} AND c."employeeId"=${actor.id} FOR UPDATE OF c`;
       if(!lot||lot.approvalStatus!=='EXECUTED'||!lot.approvedById||lot.frozen||lot.availableMinor<BigInt(allocation.amountMinor))throw new WalletError('NO_APPROVED_FUNDS','Each withdrawal must use your own available GMD-approved credit lots.',409);
+      const lotChannel: 'SALARY' | 'REQUEST' = lot.category === 'SALARY' ? 'SALARY' : 'REQUEST';
+      if (seenChannel && seenChannel !== lotChannel) {
+        throw new WalletError('MIXED_CHANNEL_WITHDRAWAL', 'Salary funds and request funds must be withdrawn separately.', 400);
+      }
+      seenChannel = lotChannel;
       await tx.$executeRaw`UPDATE "WalletCreditLot" SET "availableMinor"="availableMinor"-${BigInt(allocation.amountMinor)},"heldMinor"="heldMinor"+${BigInt(allocation.amountMinor)} WHERE "id"=${lot.id}`;
     }
     const id=randomUUID(),reference='BEMS-W-'+id;
@@ -146,12 +152,22 @@ export async function cancelQueuedWithdrawal(actor:WalletActor,id:string){
   return {id,status:'CANCELED'};
  });
 }
-export async function planWalletWithdrawal(actor:WalletActor,input:{amountMinor:string;bankAccountId:string;idempotencyKey:string}){
+export async function planWalletWithdrawal(actor:WalletActor,input:{amountMinor:string;bankAccountId:string;idempotencyKey:string;channel?:'SALARY'|'REQUEST'}){
  const amount=minorUnits(input.amountMinor);
  return walletTransaction(async tx=>{
   await assertPayoutsEnabled(tx);
   await liveWalletActor(tx,actor);if(!isStaffAccount(actor.role))throw new WalletError('OWNER_REQUIRED','Only staff can plan their own withdrawal.',403);
-  const rows=await tx.$queryRaw<any[]>`SELECT c."id",c."availableMinor",c."category" FROM "WalletCreditLot" c JOIN "WalletReleaseProposal" p ON p."id"=c."proposalId" WHERE c."employeeId"=${actor.id} AND c."availableMinor">0 AND NOT c."frozen" AND p."status"='EXECUTED' ORDER BY c."createdAt",c."id" LIMIT 1000`;
+  const allRows=await tx.$queryRaw<any[]>`SELECT c."id",c."availableMinor",c."category" FROM "WalletCreditLot" c JOIN "WalletReleaseProposal" p ON p."id"=c."proposalId" WHERE c."employeeId"=${actor.id} AND c."availableMinor">0 AND NOT c."frozen" AND p."status"='EXECUTED' ORDER BY c."createdAt",c."id" LIMIT 1000`;
+  const hasSalary = allRows.some(r => r.category === 'SALARY');
+  const hasRequest = allRows.some(r => r.category !== 'SALARY');
+  if (!input.channel && hasSalary && hasRequest) {
+    throw new WalletError('CHANNEL_SELECTION_REQUIRED', 'Salary funds and request funds must be withdrawn separately. Choose a channel first.', 400);
+  }
+  const rows = input.channel === 'SALARY'
+    ? allRows.filter(r => r.category === 'SALARY')
+    : input.channel === 'REQUEST'
+      ? allRows.filter(r => r.category !== 'SALARY')
+      : allRows;
   let remaining=amount;const creditAllocations=[];
   for(const c of rows){if(remaining===BigInt(0))break;const part=remaining<c.availableMinor?remaining:c.availableMinor;creditAllocations.push({creditLotId:c.id,amountMinor:part.toString()});remaining-=part;}
   if(remaining>BigInt(0)){
@@ -159,8 +175,9 @@ export async function planWalletWithdrawal(actor:WalletActor,input:{amountMinor:
     if(frozenCheck && BigInt(frozenCheck.frozenMinor || 0) >= remaining){
       throw new WalletError('REQUEST_PAYOUT_PAUSED','Payout for your approved request is currently paused on hold by Finance.',409);
     }
-    throw new WalletError('INSUFFICIENT_WALLET_BALANCE','Your available approved sources cannot cover this withdrawal.',409);
+    throw new WalletError('INSUFFICIENT_WALLET_BALANCE','Your available approved sources in this channel cannot cover this withdrawal.',409);
   }
-  return {intent:challengePayload('WITHDRAWAL',{...input,creditAllocations}),allocationPreview:creditAllocations.map(a=>({...a,category:rows.find(r=>r.id===a.creditLotId).category}))};
+  const { channel: _ignoredChannel, ...intentBase } = input;
+  return {intent:challengePayload('WITHDRAWAL',{...intentBase,creditAllocations}),allocationPreview:creditAllocations.map(a=>({...a,category:rows.find(r=>r.id===a.creditLotId).category}))};
  });
 }

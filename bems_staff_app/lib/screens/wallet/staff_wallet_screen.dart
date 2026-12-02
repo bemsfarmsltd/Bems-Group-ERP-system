@@ -515,7 +515,19 @@ class _StaffWalletScreenState extends State<StaffWalletScreen> {
 
     final amountController = TextEditingController();
     final narrationController = TextEditingController();
-    String? selectedCreditLot = 'ALL';
+    final rawCredits = List<dynamic>.from(wallet['credits'] as List<dynamic>? ?? []);
+    BigInt salaryTotal = BigInt.zero;
+    BigInt requestTotal = BigInt.zero;
+    for (final c in rawCredits) {
+      final avail = BigInt.tryParse(c['availableMinor']?.toString() ?? '0') ?? BigInt.zero;
+      if (avail <= BigInt.zero) continue;
+      if (c['category'] == 'SALARY') {
+        salaryTotal += avail;
+      } else {
+        requestTotal += avail;
+      }
+    }
+    String selectedCreditLot = salaryTotal > BigInt.zero ? 'SALARY_ALL' : 'REQUEST_ALL';
 
     final submitted = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
@@ -564,6 +576,30 @@ class _StaffWalletScreenState extends State<StaffWalletScreen> {
                   Text(
                     'Available Balance: ${walletMoney(availableMinor)} · Company pays Monnify transfer fees',
                     style: const TextStyle(fontSize: 12, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text('WITHDRAWAL CHANNEL (STRICTLY SEPARATED)', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF64748B), letterSpacing: 0.5)),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ChoiceChip(
+                          label: Text('Salary (${walletMoney(salaryTotal.toString())})', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+                          selected: selectedCreditLot == 'SALARY_ALL',
+                          selectedColor: const Color(0xFFDCFCE7),
+                          onSelected: salaryTotal > BigInt.zero ? (_) => setModal(() => selectedCreditLot = 'SALARY_ALL') : null,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: ChoiceChip(
+                          label: Text('Request (${walletMoney(requestTotal.toString())})', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+                          selected: selectedCreditLot == 'REQUEST_ALL',
+                          selectedColor: const Color(0xFFFFEDD5),
+                          onSelected: requestTotal > BigInt.zero ? (_) => setModal(() => selectedCreditLot = 'REQUEST_ALL') : null,
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 16),
 
@@ -735,8 +771,9 @@ class _StaffWalletScreenState extends State<StaffWalletScreen> {
                       _buildChip('₦5,000', () => amountController.text = '5000'),
                       _buildChip('₦10,000', () => amountController.text = '10000'),
                       _buildChip('₦50,000', () => amountController.text = '50000'),
-                      _buildChip('Max All', () {
-                        final val = (availableInt ~/ BigInt.from(100)).toString();
+                      _buildChip('Max Channel', () {
+                        final channelMax = selectedCreditLot == 'SALARY_ALL' ? salaryTotal : requestTotal;
+                        final val = (channelMax ~/ BigInt.from(100)).toString();
                         amountController.text = val;
                       }),
                     ],
@@ -853,8 +890,13 @@ class _StaffWalletScreenState extends State<StaffWalletScreen> {
         ]
       };
 
-      if (credit == 'ALL') {
-        final plan = await StaffApiService.walletRequest(widget.user, 'withdrawal-plan', candidate);
+      if (credit == 'SALARY_ALL' || credit == 'REQUEST_ALL') {
+        final plan = await StaffApiService.walletRequest(widget.user, 'withdrawal-plan', {
+          'amountMinor': amountMinor,
+          'bankAccountId': bank['id'],
+          'idempotencyKey': 'mobile-${DateTime.now().microsecondsSinceEpoch}-$credit',
+          'channel': credit == 'SALARY_ALL' ? 'SALARY' : 'REQUEST',
+        });
         candidate = Map<String, dynamic>.from(plan['intent'] as Map);
       }
 
