@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { computeProratedGrossMinor } from '../src/lib/payroll-proration';
+import { computeMonthlyAttendanceDeductionMap } from '../src/lib/payroll-deductions';
 
 describe('computeProratedGrossMinor (3rd-of-previous-month to 3rd-of-current-month)', () => {
   const fullGross = BigInt(30_000_000); // ₦300,000 in kobo
@@ -62,5 +63,25 @@ describe('computeProratedGrossMinor (3rd-of-previous-month to 3rd-of-current-mon
     expect(res.workedDays).toBe(24);
     expect(res.grossMinor).toBe(BigInt(24_000_000));
     expect(res.isProrated).toBe(true);
+  });
+
+  it('queries attendance deductions using the 3rd-to-3rd cycle window', async () => {
+    const findMany = vi.fn().mockResolvedValue([]);
+    const mockDb = { attendanceRecord: { findMany } } as any;
+
+    await computeMonthlyAttendanceDeductionMap(2026, 12, mockDb);
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { workDate: { gte: '2026-11-03', lt: '2026-12-03' } },
+      })
+    );
+
+    findMany.mockClear();
+    await computeMonthlyAttendanceDeductionMap(2027, 1, mockDb);
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { workDate: { gte: '2026-12-03', lt: '2027-01-03' } },
+      })
+    );
   });
 });

@@ -8,6 +8,36 @@ export interface ProratedSalaryResult {
   cycleEndIso: string;
 }
 
+export interface PayrollCycleBounds {
+  cycleStartIso: string;
+  cycleEndIso: string;
+  cycleEndExclIso: string;
+  cycleStartUtcMs: number;
+  cycleEndExclUtcMs: number;
+  totalDays: number;
+}
+
+export function getPayrollCycleBounds(payrollYear: number, payrollMonth: number): PayrollCycleBounds {
+  const prevYear = payrollMonth === 1 ? payrollYear - 1 : payrollYear;
+  const prevMonth = payrollMonth === 1 ? 12 : payrollMonth - 1;
+
+  const cycleStartUtcMs = Date.UTC(prevYear, prevMonth - 1, 3);
+  const cycleEndExclUtcMs = Date.UTC(payrollYear, payrollMonth - 1, 3);
+  const totalDays = Math.max(1, Math.round((cycleEndExclUtcMs - cycleStartUtcMs) / 86_400_000));
+  const cycleStartIso = new Date(cycleStartUtcMs).toISOString().slice(0, 10);
+  const cycleEndIso = new Date(cycleEndExclUtcMs - 86_400_000).toISOString().slice(0, 10);
+  const cycleEndExclIso = new Date(cycleEndExclUtcMs).toISOString().slice(0, 10);
+
+  return {
+    cycleStartIso,
+    cycleEndIso,
+    cycleEndExclIso,
+    cycleStartUtcMs,
+    cycleEndExclUtcMs,
+    totalDays,
+  };
+}
+
 /**
  * Computes first-cycle prorated gross salary based on BEMS Group's 3rd-to-3rd payroll cycle:
  * - Payroll for (year, month) covers [3rd of previous month, 3rd of (year, month)).
@@ -22,14 +52,13 @@ export function computeProratedGrossMinor(
   payrollYear: number,
   payrollMonth: number
 ): ProratedSalaryResult {
-  const prevYear = payrollMonth === 1 ? payrollYear - 1 : payrollYear;
-  const prevMonth = payrollMonth === 1 ? 12 : payrollMonth - 1;
-
-  const cycleStartUtcMs = Date.UTC(prevYear, prevMonth - 1, 3);
-  const cycleEndExclUtcMs = Date.UTC(payrollYear, payrollMonth - 1, 3);
-  const totalDays = Math.max(1, Math.round((cycleEndExclUtcMs - cycleStartUtcMs) / 86_400_000));
-  const cycleStartIso = new Date(cycleStartUtcMs).toISOString().slice(0, 10);
-  const cycleEndIso = new Date(cycleEndExclUtcMs - 86_400_000).toISOString().slice(0, 10);
+  const {
+    cycleStartIso,
+    cycleEndIso,
+    cycleStartUtcMs,
+    cycleEndExclUtcMs,
+    totalDays,
+  } = getPayrollCycleBounds(payrollYear, payrollMonth);
 
   if (!resumptionDate || fullGrossMinor <= BigInt(0)) {
     return {
