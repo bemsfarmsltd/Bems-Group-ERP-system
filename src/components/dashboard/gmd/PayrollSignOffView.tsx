@@ -1679,7 +1679,7 @@ export function PayrollSignOffView({
               )}
 
               <p style={{ fontSize: '11px', color: '#475569' }}>
-                Continue to Wallet Funding to select the funded subsidiary budgets and approve this batch.
+                Continue to Wallet Funding to pull net salaries directly from the Monnify pool (separate from Request budgets), record subsidiary payroll expenses, and authorize release.
               </p>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>

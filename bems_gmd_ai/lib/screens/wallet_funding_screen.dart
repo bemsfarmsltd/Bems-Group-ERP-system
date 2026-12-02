@@ -279,6 +279,35 @@ class _WalletFundingScreenState extends State<WalletFundingScreen> {
 
   Future<void> _prepare(Map<String, dynamic> data, String type,
       Map<String, dynamic> source) async {
+    if (type == 'PAYROLL_BATCH') {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('Direct Monnify Payroll Release'),
+          content: Text(
+            'Stage net salary payout (${_money((source['totalNetMinor'] ?? '0').toString())}) directly from unallocated Monnify funds? Subsidiary Request budget envelopes will not be touched, and each subsidiary\'s payroll cost will be recorded separately.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Prepare preview'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+      await _run(() async {
+        await ApiService.walletRequest('releases', {
+          'sourceType': type,
+          'sourceId': source['id'],
+        });
+      });
+      return;
+    }
     final ids = <String>{};
     if (type == 'REQUEST') {
       ids.add(source['subsidiaryId'] as String);

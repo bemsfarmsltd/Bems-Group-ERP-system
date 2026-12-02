@@ -21,7 +21,7 @@ export async function GET(request: Request) {
     if (cached) {
       return NextResponse.json(cached);
     }
-    const [organizations, walletEnvelopes, requests, intercompanyNotes, departments, assignments, disbursements, accountabilityCases, companyBankAccounts, allStaffEmployees] = await Promise.all([
+    const [organizations, walletEnvelopes, executedSalaryReleases, requests, intercompanyNotes, departments, assignments, disbursements, accountabilityCases, companyBankAccounts, allStaffEmployees] = await Promise.all([
       prisma.organization.findMany({
         orderBy: { createdAt: 'asc' },
         include: {
@@ -32,6 +32,13 @@ export async function GET(request: Request) {
         SELECT "organizationId", "parentId", "allocatedMinor", "remainingMinor"
         FROM "WalletBudgetEnvelope"
         WHERE "status" = 'ACTIVE'
+      `,
+      prisma.$queryRaw<Array<{ organizationId: string; totalMinor: bigint }>>`
+        SELECT i."organizationId", COALESCE(sum(i."amountMinor"), 0)::bigint AS "totalMinor"
+        FROM "WalletReleaseItem" i
+        JOIN "WalletReleaseProposal" p ON p."id" = i."proposalId"
+        WHERE p."status" = 'EXECUTED' AND i."category" = 'SALARY'
+        GROUP BY i."organizationId"
       `,
       prisma.expenditureRequest.findMany({
         include: {
@@ -146,6 +153,8 @@ export async function GET(request: Request) {
       const orgDisbursements = disbursements.filter((d) => d.payerOrgId === org.id);
       const envelopeSpent = Math.max(0, totalBudget - moneyLeft);
       const totalSpent = totalBudget > 0 ? envelopeSpent : orgDisbursements.reduce((acc, d) => acc + Number(d.amountMinor) / 100, 0);
+      const salaryRow = executedSalaryReleases.find((s) => s.organizationId === org.id);
+      const payrollSpent = salaryRow ? Number(salaryRow.totalMinor) / 100 : 0;
 
       const orgRequests = requests.filter((r) => r.subsidiaryId === org.id);
       const totalCommitted = orgRequests
@@ -300,6 +309,8 @@ export async function GET(request: Request) {
         leadership: orgLeadership,
         budget: totalBudget,
         spent: totalSpent,
+        requestSpent: totalSpent,
+        payrollSpent,
         approvedUnpaid: totalCommitted,
         moneyLeft,
         utilisationPct,

@@ -12,7 +12,7 @@ import { assertPayoutsEnabled } from './payout-control';
 import { consumeWalletChallenge, SecurityProof } from './security';
 import { accountabilityDeadline } from '@/lib/services/accountability-deadline';
 import { sendApprovalDecisionEmail, sendSalaryWalletCreditedEmail } from '@/lib/email';
-import { generateOperationalIntercompanyNotes } from '@/lib/services/intercompany';
+import { generateOperationalIntercompanyNotes, generatePayrollIntercompanyNotes } from '@/lib/services/intercompany';
 import { getVerifiedOfflineStaffBank } from './offline-staff-bank';
 import { markPeriodAdjustmentsApplied } from '@/lib/payroll-deductions';
 type Item={sourceType:string;sourceId:string;employeeId:string|null;vendorId?:string;bankSnapshot?:any;organizationId:string;amountMinor:bigint;category:string;employeeName:string;employeeNumber:string;title:string;sourceKey:string};
@@ -116,6 +116,9 @@ export async function stageWalletRelease(actor:WalletActor,input:Input,context:C
     if(request?.vendorId && context.staffRequestOnly)throw new WalletError('SOURCE_NOT_ELIGIBLE','Use the verified vendor payment flow.',409);
     if(request?.vendorId)await verifiedVendorDestination(request.vendorId);
   }
+  if(input.sourceType==='PAYROLL_BATCH'){
+    await (await import('./monnify-balance')).ensureWalletFundingFresh(actor);
+  }
   return walletTransaction(async tx=>{
     await assertPayoutsEnabled(tx);
     await liveWalletActor(tx,actor);
@@ -138,6 +141,10 @@ export async function stageWalletRelease(actor:WalletActor,input:Input,context:C
       if(context.staffRequestOnly && (item.vendorId || item.employeeId===actor.id))throw new WalletError('SOURCE_NOT_ELIGIBLE','Choose an eligible staff requisition.',409);
       const employee=item.employeeId?await tx.employee.findUnique({where:{id:item.employeeId}}):null;
       if(!item.vendorId&&(!employee || !isStaffAccount(employee.role)||employee.approvalStatus!=='APPROVED'||!['ACTIVE','ON_LEAVE'].includes(employee.status)))throw new WalletError('INVALID_BENEFICIARY','All recipients must be approved staff with portal access.');
+      if (input.sourceType === 'PAYROLL_BATCH') {
+        items.push({ ...item, id: randomUUID(), envelopeId: null, envelopeLabel: 'Direct Monnify Pool (Payroll)' });
+        continue;
+      }
       const envelopeId=input.envelopesByOrganization?.[item.organizationId]||input.envelopeId;
       const [envelope]=context.staffRequestOnly
         ? await tx.$queryRaw<any[]>`SELECT * FROM "WalletBudgetEnvelope" WHERE "organizationId"=${item.organizationId} AND "status"='ACTIVE' ORDER BY "remainingMinor" DESC,"createdAt","id" LIMIT 1`
@@ -216,9 +223,22 @@ export async function stageWalletRelease(actor:WalletActor,input:Input,context:C
       }
       items.push({...item,id:randomUUID(),envelopeId:envelope.id,envelopeLabel:envelope.label});
     }
+    if (input.sourceType === 'PAYROLL_BATCH') {
+      const currentFunding = await fundingState(tx);
+      const totalPayrollNet = items.reduce((n, i) => n + i.amountMinor, BigInt(0));
+      const requiredFees = await requiredFeeReserve(tx, items);
+      const feeIncrease = requiredFees > currentFunding.feeReserveMinor ? requiredFees - currentFunding.feeReserveMinor : BigInt(0);
+      if (currentFunding.freeMinor < totalPayrollNet + feeIncrease) {
+        throw new WalletError(
+          'INSUFFICIENT_MONNIFY_POOL',
+          `Unallocated Monnify pool (${formatNairaMinor(currentFunding.freeMinor)}) cannot cover payroll net (${formatNairaMinor(totalPayrollNet)}) plus transfer fee reserve (${formatNairaMinor(feeIncrease)}). Top up Monnify before staging payroll.`,
+          409
+        );
+      }
+    }
     const amount=items.reduce((n,i)=>n+i.amountMinor,BigInt(0)),confirmationHash=batchIds ? requestBatchConfirmation(id, source.sourceHash, expiresAt, items) : hash({version:2,id,type:input.sourceType,sourceId,items,sourceHash:source.sourceHash,expiresAt,...(rebalance?{rebalance}:{})});
     await tx.$executeRaw`INSERT INTO "WalletReleaseProposal" ("id","createdById","sourceType","sourceId","envelopeId","amountMinor","category","sourceHash","confirmationHash","expiresAt","conversationId","workspaceId") VALUES (${id},${actor.id},${input.sourceType},${sourceId},${rebalance?.coveringEnvelopeId||null},${amount},${batchIds?'REQUEST_BATCH':input.sourceType==='PAYROLL_BATCH'?'SALARY':items[0].category},${source.sourceHash},${confirmationHash},${expiresAt},${context.conversationId||null},${context.workspaceId||null})`;
-    for(const i of items)await tx.$executeRaw`INSERT INTO "WalletReleaseItem" ("id","proposalId","sourceType","sourceId","employeeId","organizationId","envelopeId","amountMinor","category","vendorId","bankSnapshot") VALUES (${i.id},${id},${i.sourceType},${i.sourceId},${i.employeeId},${i.organizationId},${i.envelopeId},${i.amountMinor},${i.category},${i.vendorId||null},${i.bankSnapshot?JSON.stringify(i.bankSnapshot):null})`;
+    for(const i of items)await tx.$executeRaw`INSERT INTO "WalletReleaseItem" ("id","proposalId","sourceType","sourceId","employeeId","organizationId","envelopeId","amountMinor","category","vendorId","bankSnapshot") VALUES (${i.id},${id},${i.sourceType},${i.sourceId},${i.employeeId},${i.organizationId},${i.envelopeId||null},${i.amountMinor},${i.category},${i.vendorId||null},${i.bankSnapshot?JSON.stringify(i.bankSnapshot):null})`;
     return walletJson({id,confirmationHash,expiresAt,sourceType:input.sourceType,sourceId,amountMinor:amount,currency:'NGN',items,...(rebalance?{rebalance}:{}),requiredApprover:financialApproverLabel(),conversationId:context.conversationId||null,message:'Preview only. An authorized financial approver must securely confirm this exact release.'});
   });
 }
@@ -275,7 +295,24 @@ export async function approveWalletRelease(actor:WalletActor,id:string,confirmat
     const currentFunding=await fundingState(tx,true);
     const extraDirectFee=source.items.some(i=>i.vendorId)?BigInt(process.env.BEMS_WALLET_MAX_TRANSFER_FEE_MINOR||'4500'):BigInt(0);
     const fees=await requiredFeeReserve(tx,source.items,extraDirectFee);
-    if(fees>currentFunding.feeReserveMinor){const increase=fees-currentFunding.feeReserveMinor;if(increase>currentFunding.freeMinor)throw new WalletError('FEE_RESERVE_INSUFFICIENT','Fund company fees as well as staff/vendor principal before approval.',409);await tx.$executeRaw`UPDATE "WalletFundingPool" SET "feeReserveMinor"=${fees} WHERE "id"='MONNIFY_NGN'`;}
+    const feeIncrease = fees > currentFunding.feeReserveMinor ? fees - currentFunding.feeReserveMinor : BigInt(0);
+    const directPoolPrincipal = items.reduce((n: bigint, i: any) => (!i.envelopeId ? n + BigInt(i.amountMinor) : n), BigInt(0));
+    if (directPoolPrincipal > BigInt(0)) {
+      if (p.sourceType !== 'PAYROLL_BATCH' || items.some((i: any) => !i.envelopeId && i.category !== 'SALARY')) {
+        throw new WalletError('BUDGET_SCOPE_MISMATCH', 'Only salary payroll batches can draw directly from the Monnify funding pool.', 409);
+      }
+      if (directPoolPrincipal + feeIncrease > currentFunding.freeMinor) {
+        throw new WalletError(
+          'INSUFFICIENT_MONNIFY_POOL',
+          `Unallocated Monnify balance (${formatNairaMinor(currentFunding.freeMinor)}) cannot cover salary payout (${formatNairaMinor(directPoolPrincipal)}) plus transfer fee reserve (${formatNairaMinor(feeIncrease)}). Top up Monnify before approving.`,
+          409
+        );
+      }
+    }
+    if (feeIncrease > BigInt(0)) {
+      if (feeIncrease > currentFunding.freeMinor) throw new WalletError('FEE_RESERVE_INSUFFICIENT','Fund company fees as well as staff/vendor principal before approval.',409);
+      await tx.$executeRaw`UPDATE "WalletFundingPool" SET "feeReserveMinor"=${fees} WHERE "id"='MONNIFY_NGN'`;
+    }
     await tx.$executeRaw`UPDATE "WalletReleaseProposal" SET "status"='EXECUTED',"approvedById"=${actor.id},"approvedAt"=now() WHERE "id"=${id}`;
     lowBudgetAlerts.length = 0;
     rebalancedResult = null;
@@ -353,8 +390,13 @@ export async function approveWalletRelease(actor:WalletActor,id:string,confirmat
       }
     }
     for(const i of items) {
-      const count=await tx.$executeRaw`UPDATE "WalletBudgetEnvelope" SET "remainingMinor"="remainingMinor"-${i.amountMinor},"version"="version"+1 WHERE "id"=${i.envelopeId} AND "organizationId"=${i.organizationId} AND "status"='ACTIVE' AND "remainingMinor">=${i.amountMinor}`;
-      if(count!==1)throw new WalletError('BUDGET_EXCEEDED','A funded subsidiary budget cannot cover this release.',409);
+      if (i.envelopeId) {
+        const count=await tx.$executeRaw`UPDATE "WalletBudgetEnvelope" SET "remainingMinor"="remainingMinor"-${i.amountMinor},"version"="version"+1 WHERE "id"=${i.envelopeId} AND "organizationId"=${i.organizationId} AND "status"='ACTIVE' AND "remainingMinor">=${i.amountMinor}`;
+        if(count!==1)throw new WalletError('BUDGET_EXCEEDED','A funded subsidiary budget cannot cover this release.',409);
+      } else if (p.sourceType !== 'PAYROLL_BATCH' || i.category !== 'SALARY') {
+        throw new WalletError('BUDGET_SCOPE_MISMATCH', 'A funded subsidiary budget envelope is required for non-payroll releases.', 409);
+      }
+      const sourceAccountKey = i.envelopeId ? ('ENVELOPE:' + i.envelopeId) : ('MONNIFY_PAYROLL:' + i.organizationId);
       if(i.vendorId){
         if(process.env.BEMS_WALLET_TRANSFERS_ENABLED==='false')throw new WalletError('WITHDRAWALS_NOT_ACTIVATED','Vendor transfers are not enabled for this environment.',503);
         const bank=JSON.parse(i.bankSnapshot);const withdrawalId=randomUUID();const fee=BigInt(process.env.BEMS_WALLET_MAX_TRANSFER_FEE_MINOR||'4500');
@@ -385,7 +427,7 @@ export async function approveWalletRelease(actor:WalletActor,id:string,confirmat
         const monnifyEnv = process.env.MONNIFY_ENVIRONMENT || process.env.MONNIFY_ENV || 'live';
         const sourceAcc = process.env.MONNIFY_SOURCE_ACCOUNT || process.env.MONNIFY_WALLET_ACCOUNT_NUMBER || '';
         await tx.$executeRaw`INSERT INTO "WalletWithdrawal" ("id","employeeId","targetType","proposalId","amountMinor","feeLimitMinor","reference","idempotencyKey","intentHash","environment","sourceAccount","bankAccountId","bankCode","accountNumber","accountName") VALUES (${withdrawalId},${i.employeeId},'STAFF',${id},${i.amountMinor},${fee},${'BEMS-S-'+withdrawalId},${'payroll:'+i.sourceId},${hash({id,bank:offlineBank,amount:i.amountMinor})},${monnifyEnv},${sourceAcc},${offlineBank.bankAccountId},${offlineBank.bankCode},${offlineBank.accountNumber},${offlineBank.accountName})`;
-        await journal(tx, actor.id, 'OFFLINE_SALARY_HELD', i.id, 'ENVELOPE:' + i.envelopeId, 'HELD:' + withdrawalId, i.amountMinor);
+        await journal(tx, actor.id, 'OFFLINE_SALARY_HELD', i.id, sourceAccountKey, 'HELD:' + withdrawalId, i.amountMinor);
         const org = await tx.organization.findUniqueOrThrow({ where: { id: i.organizationId } });
         await tx.auditEvent.create({
           data: {
@@ -413,9 +455,9 @@ export async function approveWalletRelease(actor:WalletActor,id:string,confirmat
       }
       const creditId=randomUUID();
       await tx.$executeRaw`INSERT INTO "WalletCreditLot" ("id","proposalId","releaseItemId","sourceType","sourceId","employeeId","organizationId","category","amountMinor","availableMinor","requestId","payrollItemId") VALUES (${creditId},${id},${i.id},${i.sourceType},${i.sourceId},${i.employeeId},${i.organizationId},${i.category},${i.amountMinor},${i.amountMinor},${i.sourceType==='REQUEST'?i.sourceId:null},${i.sourceType==='PAYROLL_ITEM'?i.sourceId:null})`;
-      await journal(tx,actor.id,'WALLET_CREDITED',i.id,'ENVELOPE:'+i.envelopeId,'STAFF:'+i.employeeId,i.amountMinor);
+      await journal(tx,actor.id,'WALLET_CREDITED',i.id,sourceAccountKey,'STAFF:'+i.employeeId,i.amountMinor);
       const org=await tx.organization.findUniqueOrThrow({where:{id:i.organizationId}});
-      await tx.auditEvent.create({data:{actorId:actor.id,actorName:actor.legalName,actorRole:actor.role,groupId:org.parentGroupId||org.id,subsidiaryId:org.id,targetType:'WALLET_CREDIT',targetId:creditId,action:'GMD_WALLET_RELEASED',correlationId:id,metadata:JSON.stringify({approvalAuthority:actor.role,temporarySuperAdminAccess:actor.role!=='GMD',amountMinor:i.amountMinor.toString(),sourceId:i.sourceId,envelopeId:i.envelopeId,confirmationHash,note})}});
+      await tx.auditEvent.create({data:{actorId:actor.id,actorName:actor.legalName,actorRole:actor.role,groupId:org.parentGroupId||org.id,subsidiaryId:org.id,targetType:'WALLET_CREDIT',targetId:creditId,action:'GMD_WALLET_RELEASED',correlationId:id,metadata:JSON.stringify({approvalAuthority:actor.role,temporarySuperAdminAccess:actor.role!=='GMD',amountMinor:i.amountMinor.toString(),sourceId:i.sourceId,category:i.category,fundingSource:i.envelopeId?'SUBSIDIARY_ENVELOPE':'MONNIFY_DIRECT_PAYROLL',envelopeId:i.envelopeId||null,confirmationHash,note})}});
       await tx.systemNotification.create({data:{employeeId:i.employeeId,kind:'WALLET_CREDITED',title:'Approved funds added to your wallet',body:'An authorized executive approved your payment. View the source and available funds in your wallet.',linkUrl:'/wallet'}});
     }
     const affectedEnvelopeIds = [...new Set(items.map((i: any) => i.envelopeId).filter(Boolean))];
@@ -471,8 +513,23 @@ export async function approveWalletRelease(actor:WalletActor,id:string,confirmat
       const updatedBatch = await tx.payrollBatch.update({
         where: { id: p.sourceId },
         data: { status: 'WALLET_CREDITED', approvedAt: new Date(), snapshotHash: p.sourceHash },
-        select: { periodId: true, period: { select: { year: true, month: true } } },
+        select: { periodId: true, paymentEntityId: true, period: { select: { year: true, month: true } } },
       });
+      const uniqueReleasedPayrollItemIds = [...new Set(items.map((i: any) => i.sourceId).filter(Boolean))];
+      const payingEntityId = updatedBatch.paymentEntityId || (await tx.organization.findFirst({ where: { type: 'GROUP', status: 'ACTIVE' }, select: { id: true } }))?.id;
+      if (payingEntityId) {
+        for (const payrollItemId of uniqueReleasedPayrollItemIds) {
+          await generatePayrollIntercompanyNotes(
+            {
+              payrollItemId,
+              payingEntityId,
+              periodId: updatedBatch.periodId,
+              actor: { id: actor.id, legalName: actor.legalName, role: actor.role },
+            },
+            tx
+          );
+        }
+      }
       if (walletItemIds.length > 0) {
         const uniqueWalletItemIds = [...new Set(walletItemIds)];
         await tx.payrollItem.updateMany({ where: { id: { in: uniqueWalletItemIds } }, data: { status: 'WALLET_CREDITED' } });

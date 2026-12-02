@@ -116,7 +116,7 @@ export async function applyWalletEvidence(id:string,leaseToken:string,e:Transfer
         if(status!=='SUCCEEDED'){
           const[item]=await tx.$queryRaw<any[]>`SELECT "envelopeId" FROM "WalletReleaseItem" WHERE "proposalId"=${w.proposalId} AND "vendorId"=${w.vendorId}`;
           to='UNALLOCATED:NGN';
-          if(item){const n=await tx.$executeRaw`UPDATE "WalletBudgetEnvelope" SET "remainingMinor"="remainingMinor"+${w.amountMinor},"version"="version"+1 WHERE "id"=${item.envelopeId} AND "status"='ACTIVE'`;if(n)to='ENVELOPE:'+item.envelopeId;}
+          if(item?.envelopeId){const n=await tx.$executeRaw`UPDATE "WalletBudgetEnvelope" SET "remainingMinor"="remainingMinor"+${w.amountMinor},"version"="version"+1 WHERE "id"=${item.envelopeId} AND "status"='ACTIVE'`;if(n)to='ENVELOPE:'+item.envelopeId;}
         }
         await journal(tx,w.employeeId,status==='SUCCEEDED'?'WITHDRAWAL_SETTLED':status==='REVERSED'?'WITHDRAWAL_REVERSED':'WITHDRAWAL_RELEASED',id+':'+status,w.status==='SUCCEEDED'?'VENDOR_BANK_SETTLED:'+id:'VENDOR_HELD:'+id,to,w.amountMinor);
         await tx.expenditureRequest.update({where:{id:w.requestId},data:{paymentStatus:'MONNIFY_'+status}});
@@ -129,7 +129,7 @@ export async function applyWalletEvidence(id:string,leaseToken:string,e:Transfer
           ? await tx.$queryRaw<any[]>`SELECT "envelopeId" FROM "WalletReleaseItem" WHERE "proposalId"=${w.proposalId} AND "sourceType"='PAYROLL_ITEM' AND "sourceId"=${payrollItemId} LIMIT 1`
           : [];
         to='UNALLOCATED:NGN';
-        if(item){const n=await tx.$executeRaw`UPDATE "WalletBudgetEnvelope" SET "remainingMinor"="remainingMinor"+${w.amountMinor},"version"="version"+1 WHERE "id"=${item.envelopeId} AND "status"='ACTIVE'`;if(n)to='ENVELOPE:'+item.envelopeId;}
+        if(item?.envelopeId){const n=await tx.$executeRaw`UPDATE "WalletBudgetEnvelope" SET "remainingMinor"="remainingMinor"+${w.amountMinor},"version"="version"+1 WHERE "id"=${item.envelopeId} AND "status"='ACTIVE'`;if(n)to='ENVELOPE:'+item.envelopeId;}
       }
       await journal(tx,w.employeeId,status==='SUCCEEDED'?'WITHDRAWAL_SETTLED':status==='REVERSED'?'WITHDRAWAL_REVERSED':'WITHDRAWAL_RELEASED',id+':'+status,w.status==='SUCCEEDED'?'BANK_SETTLED:'+id:'HELD:'+id,to,w.amountMinor);
       if(payrollItemId){

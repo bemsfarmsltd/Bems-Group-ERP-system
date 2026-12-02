@@ -48,10 +48,12 @@ vi.mock('@/lib/wallet/fees', () => ({
 
 vi.mock('@/lib/services/intercompany', () => ({
   generateOperationalIntercompanyNotes: vi.fn(),
+  generatePayrollIntercompanyNotes: vi.fn(async () => ({ generatedCount: 0, notes: [] })),
 }));
 
 vi.mock('@/lib/email', () => ({
   sendApprovalDecisionEmail: vi.fn(async () => undefined),
+  sendSalaryWalletCreditedEmail: vi.fn(async () => undefined),
 }));
 
 vi.mock('@/lib/notifications/policy-matrix', () => ({
@@ -70,6 +72,7 @@ vi.mock('@/lib/wallet/core', async () => {
     liveWalletActor: vi.fn(async (_tx: any, actor: any) => actor),
     fundingState: vi.fn(async () => ({
       poolBalanceMinor: BigInt(10_000_000),
+      freeMinor: BigInt(50_000_000),
       feeReserveMinor: BigInt(500_000),
     })),
     journal: vi.fn(async () => undefined),
@@ -342,7 +345,7 @@ describe('Offline Staff Direct-to-Bank Payroll Flow', () => {
         sourceId: 'item-wisdom',
         employeeId: 'wisdom-1',
         organizationId: 'sub-1',
-        envelopeId: 'env-1',
+        envelopeId: null,
         amountMinor: BigInt(5_000_000),
         category: 'SALARY',
         vendorId: null,
@@ -355,7 +358,7 @@ describe('Offline Staff Direct-to-Bank Payroll Flow', () => {
         sourceId: 'item-online',
         employeeId: 'online-1',
         organizationId: 'sub-1',
-        envelopeId: 'env-1',
+        envelopeId: null,
         amountMinor: BigInt(10_000_000),
         category: 'SALARY',
         vendorId: null,
@@ -382,6 +385,7 @@ describe('Offline Staff Direct-to-Bank Payroll Flow', () => {
 
     const withdrawalsInserted: any[] = [];
     const creditLotsInserted: any[] = [];
+    const envelopeUpdates: any[] = [];
     const payrollItemUpdates: any[] = [];
 
     mockState.tx = {
@@ -404,6 +408,7 @@ describe('Offline Staff Direct-to-Bank Payroll Flow', () => {
       }),
       $executeRaw: vi.fn(async (strings: TemplateStringsArray, ...values: any[]) => {
         const sql = strings.join('?');
+        if (sql.includes('UPDATE "WalletBudgetEnvelope"')) envelopeUpdates.push(values);
         if (sql.includes('INSERT INTO "WalletWithdrawal"')) withdrawalsInserted.push(values);
         if (sql.includes('INSERT INTO "WalletCreditLot"')) creditLotsInserted.push(values);
         return 1;
@@ -422,7 +427,7 @@ describe('Offline Staff Direct-to-Bank Payroll Flow', () => {
       },
       payrollBatch: {
         findUnique: vi.fn(async () => batchObj),
-        update: vi.fn(async () => ({ periodId: 'period-1' })),
+        update: vi.fn(async () => ({ periodId: 'period-1', paymentEntityId: 'grp-1', period: { year: 2026, month: 12 } })),
       },
       payrollDeductionAdjustment: {
         updateMany: vi.fn(async () => ({ count: 0 })),
@@ -432,12 +437,25 @@ describe('Offline Staff Direct-to-Bank Payroll Flow', () => {
           payrollItemUpdates.push(args);
           return { count: 1 };
         }),
+        findMany: vi.fn(async () => [
+          {
+            grossMinor: BigInt(10_000_000),
+            employeeDeductionsMinor: BigInt(0),
+            netMinor: BigInt(10_000_000),
+            employee: {
+              workEmail: 'online@bems.ng',
+              legalName: 'Online Staff',
+              employeeNumber: 'BEMS-002',
+            },
+          },
+        ]),
       },
     };
 
     const result = await approveWalletRelease(gmdActor, 'prop-1', proposalRow.confirmationHash);
 
     expect(result.status).toBe('WALLET_CREDITED');
+    expect(envelopeUpdates).toHaveLength(0);
     expect(withdrawalsInserted).toHaveLength(1);
     expect(creditLotsInserted).toHaveLength(1);
     expect(payrollItemUpdates).toEqual([

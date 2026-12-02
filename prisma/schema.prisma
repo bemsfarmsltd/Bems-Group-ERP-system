@@ -1313,7 +1313,7 @@ model WalletReleaseItem {
   sourceId String
   employeeId String?
   organizationId String
-  envelopeId String
+  envelopeId String?
   amountMinor BigInt
   category String
   @@unique([proposalId, sourceType, sourceId, organizationId])

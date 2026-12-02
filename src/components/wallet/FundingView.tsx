@@ -1228,7 +1228,48 @@ export default function FundingView({
 
             </div>
 
-            {releaseOrganizations.length > 0 && (
+            {releaseOrganizations.length > 0 && sourceType === 'PAYROLL_BATCH' && selectedPaymentSource && (
+              <div style={{ background: '#f8fafc', padding: 12, borderRadius: 8, border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                  <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#0f172a' }}>
+                    Direct Monnify Pool Funding · Subsidiary Salary Expense Allocation
+                  </span>
+                  <span style={{
+                    fontSize: '10px',
+                    fontWeight: 700,
+                    padding: '2px 8px',
+                    borderRadius: 999,
+                    background: BigInt(data?.funding?.freeMinor || '0') >= BigInt(selectedPaymentSource.totalNetMinor || '0') ? '#ecfdf5' : '#fef2f2',
+                    color: BigInt(data?.funding?.freeMinor || '0') >= BigInt(selectedPaymentSource.totalNetMinor || '0') ? '#047857' : '#b91c1c',
+                    border: `1px solid ${BigInt(data?.funding?.freeMinor || '0') >= BigInt(selectedPaymentSource.totalNetMinor || '0') ? '#a7f3d0' : '#fecaca'}`,
+                  }}>
+                    Monnify Free Pool: {walletMoney(data?.funding?.freeMinor || '0')} · Net Payroll: {walletMoney(selectedPaymentSource.totalNetMinor || '0')}
+                  </span>
+                </div>
+                <p style={{ margin: 0, fontSize: 10.5, color: '#475569' }}>
+                  Pulls directly from unallocated Monnify funds without touching subsidiary Request budget envelopes. Each subsidiary&apos;s salary cost is recorded separately as payroll expense &amp; intercompany recharge.
+                </p>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  {releaseOrganizations.map((orgId) => {
+                    const org = data?.organizations?.find((o: any) => o.id === orgId);
+                    const subItems = (selectedPaymentSource.items || []).filter((i: any) =>
+                      (i.allocations || []).some((a: any) => a.subsidiaryId === orgId)
+                    );
+                    const subNetMinor = subItems.reduce((sum: bigint, i: any) => sum + BigInt(i.netMinor || '0'), BigInt(0));
+                    return (
+                      <div key={orgId} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, fontSize: 11, background: '#ffffff', padding: '6px 10px', borderRadius: 6, border: '1px solid #e2e8f0' }}>
+                        <span style={{ fontWeight: 600, color: '#334155' }}>
+                          {org?.legalName || 'Subsidiary'} <span style={{ color: '#64748b', fontWeight: 500 }}>({subItems.length} staff)</span>
+                        </span>
+                        <span style={{ fontWeight: 700, color: '#0f172a' }}>{walletMoney(subNetMinor.toString())}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {releaseOrganizations.length > 0 && sourceType !== 'PAYROLL_BATCH' && (
               <div style={{ background: '#f8fafc', padding: 12, borderRadius: 8, border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <span style={{ fontSize: '10px', fontWeight: 700, color: '#334155' }}>
                   Map to Subsidiary Budget Envelopes:
@@ -1264,12 +1305,16 @@ export default function FundingView({
                 busy ||
                 (sourceType === 'REQUEST_BATCH' ? selectedBatchRequests.length < 2 || selectedBatchRequests.length !== batchRequestIds.length : !sourceId) ||
                 !releaseOrganizations.length ||
-                releaseOrganizations.some((o) => !mapping[o])
+                (sourceType !== 'PAYROLL_BATCH' && releaseOrganizations.some((o) => !mapping[o]))
               }
               onClick={() =>
                 run(async () => {
-                  await api('releases', { sourceType, sourceId, envelopesByOrganization: mapping,
-                    ...(sourceType === 'REQUEST_BATCH' ? { requestIds: batchRequestIds } : {}) });
+                  await api('releases', {
+                    sourceType,
+                    sourceId,
+                    ...(sourceType !== 'PAYROLL_BATCH' ? { envelopesByOrganization: mapping } : {}),
+                    ...(sourceType === 'REQUEST_BATCH' ? { requestIds: batchRequestIds } : {}),
+                  });
                   setNotice('Release preview staged. Awaiting designated GMD approval.');
                   setSourceId('');
                   setBatchRequestIds([]);
