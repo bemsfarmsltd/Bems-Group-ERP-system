@@ -3,6 +3,7 @@ import "./globals.css";
 import "./connect.css";
 import { AppProvider } from "@/context/AppContext";
 import { QueryProvider } from "@/context/QueryProvider";
+import { TopRightModuleHotCorner } from "@/components/layout/TopRightModuleHotCorner";
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -50,6 +51,7 @@ export default function RootLayout({
         <QueryProvider>
           <AppProvider>
             {children}
+            <TopRightModuleHotCorner />
           </AppProvider>
         </QueryProvider>
       </body>
