@@ -82,6 +82,7 @@ vi.mock('@/lib/wallet/core', async () => {
 
 import { saveVerifiedOfflineStaffBank } from '@/lib/wallet/offline-staff-bank';
 import { stageWalletRelease, approveWalletRelease } from '@/lib/wallet/releases';
+import { hasAuthorizedTransfer } from '@/lib/wallet/transfer-authorization';
 import { hash } from '@/lib/wallet/core';
 
 const adminActor: any = {
@@ -462,5 +463,38 @@ describe('Offline Staff Direct-to-Bank Payroll Flow', () => {
       { where: { id: { in: ['item-online'] } }, data: { status: 'WALLET_CREDITED' } },
       { where: { id: { in: ['item-wisdom'] } }, data: { status: 'MONNIFY_PENDING' } },
     ]);
+  });
+
+  it('authorizes offline direct-pay payroll transfer in hasAuthorizedTransfer and rejects tampered amount', async () => {
+    const offlineBank = {
+      bankAccountId: 'bank-wisdom-1',
+      accountNumber: '0022956427',
+      bankCode: '044',
+      accountName: 'CHJRISTOPHER WISDOM OKONA',
+      isOfflineDirectPay: true,
+    };
+    const amountMinor = BigInt(6_000_000);
+    const tx = {
+      $queryRaw: vi.fn(async () => [{ bankSnapshot: JSON.stringify(offlineBank), bankVerified: true }]),
+    } as any;
+
+    const validTransfer = {
+      id: 'w-1',
+      employeeId: 'wisdom-1',
+      targetType: 'STAFF',
+      proposalId: 'prop-1',
+      requestId: null,
+      vendorId: null,
+      bankAccountId: 'bank-wisdom-1',
+      idempotencyKey: 'payroll:item-wisdom',
+      amountMinor,
+      bankCode: '044',
+      accountNumber: '0022956427',
+      accountName: 'CHJRISTOPHER WISDOM OKONA',
+      intentHash: hash({ id: 'prop-1', bank: offlineBank, amount: amountMinor }),
+    };
+
+    expect(await hasAuthorizedTransfer(tx, validTransfer)).toBe(true);
+    expect(await hasAuthorizedTransfer(tx, { ...validTransfer, amountMinor: BigInt(9_000_000) })).toBe(false);
   });
 });

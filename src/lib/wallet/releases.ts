@@ -580,8 +580,13 @@ export async function approveWalletRelease(actor:WalletActor,id:string,confirmat
   for (const approval of approvals) {
     void sendApprovalDecisionEmail(approval).catch(err => console.error('[Wallet Release Email Error]', err));
   }
-  for (const salaryEmail of salaryEmails) {
-    void sendSalaryWalletCreditedEmail(salaryEmail).catch(err => console.error('[Salary Wallet Email Error]', err));
+  if (salaryEmails.length > 0) {
+    void (async () => {
+      for (const salaryEmail of salaryEmails) {
+        await sendSalaryWalletCreditedEmail(salaryEmail).catch(err => console.error('[Salary Wallet Email Error]', err));
+        await new Promise(resolve => setTimeout(resolve, 250));
+      }
+    })();
   }
   if (!result.alreadyExecuted && 'amountMinor' in result && result.amountMinor) {
     void import('@/lib/notifications/policy-matrix').then(m => m.dispatchMatrixNotifications({

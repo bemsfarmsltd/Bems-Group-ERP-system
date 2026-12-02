@@ -1048,31 +1048,41 @@ export function PayrollSignOffView({
                     fontWeight: 700,
                     padding: '1px 6px',
                     borderRadius: '4px',
-                    background: !data.monnifyCoverage.configured
-                      ? '#f1f5f9'
-                      : data.monnifyCoverage.covered
-                        ? '#ecfdf5'
-                        : '#fef2f2',
-                    color: !data.monnifyCoverage.configured
-                      ? '#475569'
-                      : data.monnifyCoverage.covered
-                        ? '#047857'
-                        : '#b91c1c',
-                    border: `1px solid ${
-                      !data.monnifyCoverage.configured
-                        ? '#cbd5e1'
+                    background: (data?.batch?.status === 'WALLET_CREDITED' || data?.batch?.status === 'PAID')
+                      ? '#ecfdf5'
+                      : !data.monnifyCoverage.configured
+                        ? '#f1f5f9'
                         : data.monnifyCoverage.covered
-                          ? '#a7f3d0'
-                          : '#fecaca'
+                          ? '#ecfdf5'
+                          : '#fef2f2',
+                    color: (data?.batch?.status === 'WALLET_CREDITED' || data?.batch?.status === 'PAID')
+                      ? '#047857'
+                      : !data.monnifyCoverage.configured
+                        ? '#475569'
+                        : data.monnifyCoverage.covered
+                          ? '#047857'
+                          : '#b91c1c',
+                    border: `1px solid ${
+                      (data?.batch?.status === 'WALLET_CREDITED' || data?.batch?.status === 'PAID')
+                        ? '#a7f3d0'
+                        : !data.monnifyCoverage.configured
+                          ? '#cbd5e1'
+                          : data.monnifyCoverage.covered
+                            ? '#a7f3d0'
+                            : '#fecaca'
                     }`,
                     whiteSpace: 'nowrap',
                   }}
                 >
-                  {!data.monnifyCoverage.configured
-                    ? 'Monnify not configured'
-                    : data.monnifyCoverage.covered
-                      ? `✓ Monnify Covered (${data.monnifyCoverage.freeFormatted})`
-                      : `⚠ Shortfall ${data.monnifyCoverage.shortfallFormatted}`}
+                  {data?.batch?.status === 'WALLET_CREDITED'
+                    ? '✓ Credited to Staff Wallets'
+                    : data?.batch?.status === 'PAID'
+                      ? '✓ Payroll Disbursed'
+                      : !data.monnifyCoverage.configured
+                        ? 'Monnify not configured'
+                        : data.monnifyCoverage.covered
+                          ? `✓ Monnify Covered (${data.monnifyCoverage.freeFormatted})`
+                          : `⚠ Shortfall ${data.monnifyCoverage.shortfallFormatted}`}
                 </span>
               )}
             </div>

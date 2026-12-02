@@ -9,6 +9,7 @@ type StoredTransfer = {
   requestId: string | null;
   vendorId: string | null;
   bankAccountId: string | null;
+  idempotencyKey?: string | null;
   amountMinor: bigint;
   bankCode: string;
   accountNumber: string;
@@ -39,6 +40,42 @@ export async function hasAuthorizedTransfer(tx: Prisma.TransactionClient, transf
   }
 
   if (transfer.targetType !== 'STAFF') return false;
+
+  if (transfer.proposalId && String(transfer.idempotencyKey || '').startsWith('payroll:')) {
+    const payrollItemId = String(transfer.idempotencyKey).slice('payroll:'.length);
+    const [item] = await tx.$queryRaw<Array<{ bankSnapshot: string | null; bankVerified: boolean }>>`
+      SELECT i."bankSnapshot",
+        EXISTS (
+          SELECT 1 FROM "WalletBankAccount" b
+          JOIN "Employee" e ON e."id" = b."employeeId"
+          WHERE b."id" = ${transfer.bankAccountId} AND b."employeeId" = ${transfer.employeeId}
+            AND b."active" AND b."bankCode" = ${transfer.bankCode}
+            AND b."accountNumber" = ${transfer.accountNumber} AND b."accountName" = ${transfer.accountName}
+            AND e."isOfflineStaff" = true AND e."role" IN ('STAFF','CUSTOM_ADMIN')
+            AND e."approvalStatus" = 'APPROVED' AND e."status" IN ('ACTIVE','ON_LEAVE')
+        ) AS "bankVerified"
+      FROM "WalletReleaseItem" i
+      JOIN "WalletReleaseProposal" p ON p."id" = i."proposalId"
+      WHERE p."id" = ${transfer.proposalId} AND p."status" = 'EXECUTED'
+        AND p."approvedById" IS NOT NULL AND p."sourceType" = 'PAYROLL_BATCH'
+        AND i."sourceType" = 'PAYROLL_ITEM' AND i."sourceId" = ${payrollItemId}
+        AND i."employeeId" = ${transfer.employeeId} AND i."amountMinor" = ${transfer.amountMinor}
+    `;
+    if (!item?.bankSnapshot || !item.bankVerified) return false;
+    let offlineBank: any = null;
+    try {
+      offlineBank = JSON.parse(item.bankSnapshot);
+    } catch {
+      return false;
+    }
+    return Boolean(offlineBank?.isOfflineDirectPay)
+      && offlineBank.bankAccountId === transfer.bankAccountId
+      && offlineBank.bankCode === transfer.bankCode
+      && offlineBank.accountNumber === transfer.accountNumber
+      && offlineBank.accountName === transfer.accountName
+      && transfer.intentHash === hash({ id: transfer.proposalId, bank: offlineBank, amount: transfer.amountMinor });
+  }
+
   const [authorization] = await tx.$queryRaw<Array<{ amount: bigint; valid: boolean; bankVerified: boolean }>>`
     SELECT COALESCE(sum(a."amountMinor"),0)::bigint AS "amount",
       COALESCE(bool_and(c."employeeId" = ${transfer.employeeId} AND NOT c."frozen"
