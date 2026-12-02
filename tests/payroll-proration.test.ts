@@ -65,14 +65,14 @@ describe('computeProratedGrossMinor (3rd-of-previous-month to 3rd-of-current-mon
     expect(res.isProrated).toBe(true);
   });
 
-  it('queries attendance deductions using the 3rd-to-3rd cycle window', async () => {
+  it('queries attendance deductions using the preceding calendar month', async () => {
     const findMany = vi.fn().mockResolvedValue([]);
     const mockDb = { attendanceRecord: { findMany } } as any;
 
     await computeMonthlyAttendanceDeductionMap(2026, 12, mockDb);
     expect(findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { workDate: { gte: '2026-11-03', lt: '2026-12-03' } },
+        where: { workDate: { startsWith: '2026-11' } },
       })
     );
 
@@ -80,7 +80,7 @@ describe('computeProratedGrossMinor (3rd-of-previous-month to 3rd-of-current-mon
     await computeMonthlyAttendanceDeductionMap(2027, 1, mockDb);
     expect(findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { workDate: { gte: '2026-12-03', lt: '2027-01-03' } },
+        where: { workDate: { startsWith: '2026-12' } },
       })
     );
   });

@@ -1,6 +1,5 @@
 import { prisma } from '@/lib/prisma';
 import { isWeeklyOffDay } from '@/lib/attendance/token';
-import { getPayrollCycleBounds } from '@/lib/payroll-proration';
 import type { Prisma } from '@prisma/client';
 
 type AttendanceDb = Pick<Prisma.TransactionClient, 'attendanceRecord'>;
@@ -26,7 +25,7 @@ export interface AdjustmentDeductionSummary {
 
 /**
  * Computes per-employee attendance deduction stats for a payroll period (year, month).
- * Payday is the 3rd of each month, so payroll for (year, month) covers [prevMonth-03, month-03).
+ * Payday is the 3rd of each month, so payroll for (year, month) uses the PRECEDING month's attendance.
  * Pre-December 2026 payrolls have zero attendance deductions.
  */
 export async function computeMonthlyAttendanceDeductionMap(
@@ -38,15 +37,12 @@ export async function computeMonthlyAttendanceDeductionMap(
   const isPreDecember2026 = year < 2026 || (year === 2026 && month <= 11);
   if (isPreDecember2026) return map;
 
-  const { cycleStartIso, cycleEndExclIso } = getPayrollCycleBounds(year, month);
+  const attYear = month === 1 ? year - 1 : year;
+  const attMonth = month === 1 ? 12 : month - 1;
+  const monthPrefix = `${attYear}-${String(attMonth).padStart(2, '0')}`;
 
   const monthlyAttendance = await db.attendanceRecord.findMany({
-    where: {
-      workDate: {
-        gte: cycleStartIso,
-        lt: cycleEndExclIso,
-      },
-    },
+    where: { workDate: { startsWith: monthPrefix } },
     select: {
       employeeId: true,
       workDate: true,
