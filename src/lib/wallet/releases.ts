@@ -11,7 +11,7 @@ import { WalletActor, WalletError, fundingState, hash, journal, liveWalletActor,
 import { assertPayoutsEnabled } from './payout-control';
 import { consumeWalletChallenge, SecurityProof } from './security';
 import { accountabilityDeadline } from '@/lib/services/accountability-deadline';
-import { sendApprovalDecisionEmail } from '@/lib/email';
+import { sendApprovalDecisionEmail, sendSalaryWalletCreditedEmail } from '@/lib/email';
 import { generateOperationalIntercompanyNotes } from '@/lib/services/intercompany';
 import { getVerifiedOfflineStaffBank } from './offline-staff-bank';
 import { markPeriodAdjustmentsApplied } from '@/lib/payroll-deductions';
@@ -228,6 +228,7 @@ export async function approveWalletRelease(actor:WalletActor,id:string,confirmat
   if(!(await canActorApproveFunds(actor)))throw new WalletError('GMD_REQUIRED','Only the designated GMD can release funds (unless explicitly permitted in Control Center).',403);
   await (await import('./monnify-balance')).ensureWalletFundingFresh(actor);
   const approvals: Parameters<typeof sendApprovalDecisionEmail>[0][] = [];
+  const salaryEmails: Parameters<typeof sendSalaryWalletCreditedEmail>[0][] = [];
   const lowBudgetAlerts: Array<{ orgName: string; remainingPct: number; remainingMinor: bigint }> = [];
   let rebalancedResult: { coveringOrganizationName: string; coveringEnvelopeLabel: string; amountMinor: string; debitNoteNumber: string; creditNoteNumber: string } | null = null;
   const result = await walletTransaction(async tx=>{
@@ -467,9 +468,47 @@ export async function approveWalletRelease(actor:WalletActor,id:string,confirmat
       const walletItemIds = items
         .filter((i: any) => !directPayItemIds.includes(i.sourceId))
         .map((i: any) => i.sourceId);
-      const updatedBatch = await tx.payrollBatch.update({ where: { id: p.sourceId }, data: { status: 'WALLET_CREDITED', approvedAt: new Date(), snapshotHash: p.sourceHash }, select: { periodId: true } });
+      const updatedBatch = await tx.payrollBatch.update({
+        where: { id: p.sourceId },
+        data: { status: 'WALLET_CREDITED', approvedAt: new Date(), snapshotHash: p.sourceHash },
+        select: { periodId: true, period: { select: { year: true, month: true } } },
+      });
       if (walletItemIds.length > 0) {
-        await tx.payrollItem.updateMany({ where: { id: { in: walletItemIds } }, data: { status: 'WALLET_CREDITED' } });
+        const uniqueWalletItemIds = [...new Set(walletItemIds)];
+        await tx.payrollItem.updateMany({ where: { id: { in: uniqueWalletItemIds } }, data: { status: 'WALLET_CREDITED' } });
+        const creditedPayrollItems = await tx.payrollItem.findMany({
+          where: { id: { in: uniqueWalletItemIds } },
+          select: {
+            grossMinor: true,
+            employeeDeductionsMinor: true,
+            netMinor: true,
+            employee: {
+              select: {
+                workEmail: true,
+                legalName: true,
+                employeeNumber: true,
+              },
+            },
+          },
+        });
+        const periodName = new Intl.DateTimeFormat('en', { month: 'long', year: 'numeric' }).format(
+          new Date(updatedBatch.period.year, updatedBatch.period.month - 1, 1)
+        );
+        for (const pi of creditedPayrollItems) {
+          if (pi.employee.workEmail) {
+            salaryEmails.push({
+              to: pi.employee.workEmail,
+              recipientName: pi.employee.legalName,
+              employeeNumber: pi.employee.employeeNumber,
+              periodName,
+              grossMinor: Number(pi.grossMinor),
+              deductionsMinor: Number(pi.employeeDeductionsMinor),
+              netMinor: Number(pi.netMinor),
+              approvedBy: actor.legalName,
+              approvedByRole: actor.role,
+            });
+          }
+        }
       }
       if (directPayItemIds.length > 0) {
         await tx.payrollItem.updateMany({ where: { id: { in: directPayItemIds } }, data: { status: 'MONNIFY_PENDING' } });
@@ -483,6 +522,9 @@ export async function approveWalletRelease(actor:WalletActor,id:string,confirmat
   });
   for (const approval of approvals) {
     void sendApprovalDecisionEmail(approval).catch(err => console.error('[Wallet Release Email Error]', err));
+  }
+  for (const salaryEmail of salaryEmails) {
+    void sendSalaryWalletCreditedEmail(salaryEmail).catch(err => console.error('[Salary Wallet Email Error]', err));
   }
   if (!result.alreadyExecuted && 'amountMinor' in result && result.amountMinor) {
     void import('@/lib/notifications/policy-matrix').then(m => m.dispatchMatrixNotifications({
