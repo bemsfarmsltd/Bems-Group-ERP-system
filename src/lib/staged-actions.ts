@@ -4955,6 +4955,99 @@ export async function executeBusinessCommand(tx: Prisma.TransactionClient, input
         recordId = leave.id;
         url = `/hr`;
         resultRecord = leave;
+      } else if (subAction === 'END_LEAVE' || subAction === 'REVOKE_LEAVE') {
+        const leaveId = materialPayload.leaveRequestId || materialPayload.leaveId || materialPayload.id;
+        if (!leaveId) throw new Error('leaveId is required to end or revoke an approved leave.');
+        const existing = await tx.leaveRequest.findUnique({ where: { id: leaveId } });
+        if (!existing || existing.status !== 'APPROVED') {
+          throw new StaleTargetError('Only approved leave requests can be ended or revoked.');
+        }
+        await verifyTargetEmployeeAccess(actor as any, existing.employeeId, { allowExecutiveTarget: false });
+        if (existing.employeeId === actor.id) {
+          throw new StagedPermissionError('A different authorized reviewer must end or revoke your leave.');
+        }
+
+        const mode = String(materialPayload.mode || 'REVOKE').toUpperCase() === 'END_EARLY' ? 'END_EARLY' : 'REVOKE';
+        const today = new Date().toISOString().slice(0, 10);
+        const requestedEndDate = String(materialPayload.effectiveEndDate || today).slice(0, 10);
+        const customNote = String(materialPayload.reviewNote || materialPayload.reason || '').trim();
+
+        const isFullRevoke = mode === 'REVOKE' || requestedEndDate < existing.startDate;
+        const nextStatus = isFullRevoke ? 'CANCELLED' : 'APPROVED';
+        const nextEndDate = isFullRevoke
+          ? existing.endDate
+          : requestedEndDate < existing.endDate
+          ? requestedEndDate
+          : existing.endDate;
+
+        const updated = await tx.leaveRequest.update({
+          where: { id: leaveId },
+          data: {
+            status: nextStatus,
+            endDate: nextEndDate,
+            reviewedById: actor.id,
+            reviewedByName: actor.legalName,
+            reviewNote:
+              customNote ||
+              (isFullRevoke ? `Leave revoked by ${actor.legalName}` : `Leave ended early (${nextEndDate}) by ${actor.legalName}`),
+            reviewedAt: new Date(),
+          },
+        });
+
+        // Clean up auto-synced ON_LEAVE attendance records for revoked/unused dates
+        await tx.attendanceRecord.deleteMany({
+          where: {
+            employeeId: existing.employeeId,
+            status: 'ON_LEAVE',
+            isManualOverride: true,
+            overrideReason: { startsWith: 'Approved ' },
+            workDate: isFullRevoke
+              ? { gte: existing.startDate, lte: existing.endDate }
+              : { gt: nextEndDate, lte: existing.endDate },
+          },
+        });
+
+        // Restore employee status from ON_LEAVE -> ACTIVE if no other approved leave covers today
+        const emp = await tx.employee.findUnique({
+          where: { id: existing.employeeId },
+          select: { status: true },
+        });
+        if (emp?.status === 'ON_LEAVE') {
+          const otherActiveLeave = await tx.leaveRequest.findFirst({
+            where: {
+              employeeId: existing.employeeId,
+              id: { not: leaveId },
+              status: 'APPROVED',
+              startDate: { lte: today },
+              endDate: { gte: today },
+            },
+            select: { id: true },
+          });
+          if (!otherActiveLeave) {
+            await tx.employee.update({
+              where: { id: existing.employeeId },
+              data: { status: 'ACTIVE' },
+            });
+          }
+        }
+
+        await tx.systemNotification.create({
+          data: {
+            employeeId: updated.employeeId,
+            kind: 'ALERT',
+            title: isFullRevoke ? 'Approved Leave Revoked' : 'Leave Ended Early',
+            body: isFullRevoke
+              ? `Your ${updated.leaveType.replace(/_/g, ' ')} leave (${existing.startDate} to ${existing.endDate}) was revoked by ${actor.legalName}.`
+              : `Your ${updated.leaveType.replace(/_/g, ' ')} leave was ended early (${existing.startDate} to ${nextEndDate}) by ${actor.legalName}.`,
+            linkUrl: '/',
+          },
+        });
+        notificationIntentIds.push(updated.employeeId);
+        notificationsDeliveredIds.push(updated.employeeId);
+        recordType = 'leave_request';
+        recordId = updated.id;
+        url = `/hr`;
+        resultRecord = updated;
       } else {
         const leaveId = materialPayload.leaveRequestId || materialPayload.leaveId || materialPayload.id;
         if (!leaveId) throw new Error('leaveId is required to approve or reject a leave request.');

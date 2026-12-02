@@ -106,7 +106,13 @@ export async function POST(req: Request) {
     const actor = await getAuthenticatedEmployee(req);
     if (!actor) return NextResponse.json({ error: 'Sign in to manage leave.' }, { status: 401 });
     const body = await req.json();
-    const actions: Record<string, string> = { CREATE: 'CREATE_LEAVE', APPROVE: 'APPROVE_LEAVE', REJECT: 'REJECT_LEAVE' };
+    const actions: Record<string, string> = {
+      CREATE: 'CREATE_LEAVE',
+      APPROVE: 'APPROVE_LEAVE',
+      REJECT: 'REJECT_LEAVE',
+      END: 'END_LEAVE',
+      REVOKE: 'END_LEAVE',
+    };
     const sub_action = actions[String(body.action || '').toUpperCase()];
     if (!sub_action) return NextResponse.json({ error: 'Unknown leave action.' }, { status: 400 });
     if (sub_action !== 'CREATE_LEAVE') {
@@ -122,8 +128,12 @@ export async function POST(req: Request) {
     });
     void import('@/lib/notifications/policy-matrix').then(m => m.dispatchMatrixNotifications({
       eventKey: 'LEAVE_REQUEST',
-      title: sub_action === 'CREATE_LEAVE' ? `Leave Requested: ${actor.legalName}` : `Leave ${sub_action === 'APPROVE_LEAVE' ? 'Approved' : 'Rejected'}`,
-      body: `${actor.legalName} ${sub_action === 'CREATE_LEAVE' ? `submitted a ${body.leaveType || 'Leave'} request` : `updated a leave request`}.`,
+      title: sub_action === 'CREATE_LEAVE'
+        ? `Leave Requested: ${actor.legalName}`
+        : sub_action === 'END_LEAVE'
+        ? 'Leave Ended / Revoked'
+        : `Leave ${sub_action === 'APPROVE_LEAVE' ? 'Approved' : 'Rejected'}`,
+      body: `${actor.legalName} ${sub_action === 'CREATE_LEAVE' ? `submitted a ${body.leaveType || 'Leave'} request` : sub_action === 'END_LEAVE' ? 'ended or revoked an approved leave request' : 'updated a leave request'}.`,
       category: 'LEAVE',
       priority: 'IMPORTANT',
       actionLabel: 'Open HR Leave',

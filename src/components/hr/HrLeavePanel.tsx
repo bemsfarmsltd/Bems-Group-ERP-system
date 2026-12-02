@@ -173,6 +173,47 @@ export default function HrLeavePanel({
     }
   };
 
+  const handleEndLeave = async (leaveId: string, mode: 'END_EARLY' | 'REVOKE', customNote?: string) => {
+    setBusyId(leaveId);
+    setBanner(null);
+    try {
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const res = await fetch('/api/hr/leave', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: mode === 'REVOKE' ? 'REVOKE' : 'END',
+          mode,
+          leaveRequestId: leaveId,
+          effectiveEndDate: todayIso,
+          reviewNote:
+            (customNote || '').trim() ||
+            (mode === 'REVOKE' ? 'Leave revoked via HR Workspace' : `Leave ended early (${todayIso}) via HR Workspace`),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setBanner({ type: 'err', text: data.error || 'Failed to end or revoke leave.' });
+      } else {
+        setBanner({
+          type: 'ok',
+          text:
+            mode === 'REVOKE'
+              ? 'Approved leave revoked. Auto-synced ON_LEAVE attendance records cleared and leave balance restored.'
+              : `Approved leave ended early as of ${todayIso}. Unused leave days restored.`,
+        });
+        setSelectedLeave(null);
+        setReviewNoteInput('');
+        await loadData();
+        onRefreshOverview();
+      }
+    } catch {
+      setBanner({ type: 'err', text: 'Network error updating leave.' });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const persistLeavePolicies = async (nextPolicies: HrLeavePolicyItem[], successMsg: string) => {
     setSavingPolicy(true);
     setBanner(null);
@@ -1055,13 +1096,52 @@ export default function HrLeavePanel({
                   </div>
                 </div>
               ) : (
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
-                  <div>
-                    <strong>Decision:</strong> {selectedLeave.status} by <strong>{selectedLeave.reviewedByName || 'Executive'}</strong>
-                    {selectedLeave.reviewedAt ? ` on ${new Date(selectedLeave.reviewedAt).toLocaleString('en-GB')}` : ''}
+                <div className="space-y-3">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+                    <div>
+                      <strong>Decision:</strong> {selectedLeave.status} by <strong>{selectedLeave.reviewedByName || 'Executive'}</strong>
+                      {selectedLeave.reviewedAt ? ` on ${new Date(selectedLeave.reviewedAt).toLocaleString('en-GB')}` : ''}
+                    </div>
+                    {selectedLeave.reviewNote && (
+                      <div className="mt-1"><strong>Review Note:</strong> {selectedLeave.reviewNote}</div>
+                    )}
                   </div>
-                  {selectedLeave.reviewNote && (
-                    <div className="mt-1"><strong>Review Note:</strong> {selectedLeave.reviewNote}</div>
+
+                  {selectedLeave.status === 'APPROVED' && (
+                    <div className="space-y-3 pt-2 border-t border-slate-100">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Reason for Ending / Revoking Leave (Optional)
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={reviewNoteInput}
+                          onChange={(e) => setReviewNoteInput(e.target.value)}
+                          placeholder="e.g. Staff resumed early, test leave cancelled, or dates rescheduled..."
+                          className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900"
+                        />
+                      </div>
+                      <div className="flex flex-wrap justify-end gap-2">
+                        {selectedLeave.endDate > new Date().toISOString().slice(0, 10) && (
+                          <button
+                            type="button"
+                            disabled={busyId === selectedLeave.id}
+                            onClick={() => void handleEndLeave(selectedLeave.id, 'END_EARLY', reviewNoteInput)}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                          >
+                            End Leave Today
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={busyId === selectedLeave.id}
+                          onClick={() => void handleEndLeave(selectedLeave.id, 'REVOKE', reviewNoteInput)}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                        >
+                          <XCircle className="h-3.5 w-3.5" /> Revoke / Cancel Leave
+                        </button>
+                      </div>
+                    </div>
                   )}
                 </div>
               )}
