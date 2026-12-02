@@ -210,107 +210,103 @@ export function TopRightModuleHotCorner() {
         />
       </div>
 
-      {/* Click-outside backdrop */}
-      {open && (
-        <div
-          className="fixed inset-0 z-[9991] bg-slate-900/10 backdrop-blur-[1px] transition-opacity duration-200"
-          onClick={() => setOpen(false)}
-        />
-      )}
-
-      {/* Apple-style Slide-Out Module Dock */}
-      <aside
-        onMouseEnter={() => {
-          insidePanelRef.current = true;
-          if (closeTimerRef.current) {
-            clearTimeout(closeTimerRef.current);
-            closeTimerRef.current = null;
-          }
-        }}
-        onMouseLeave={scheduleClose}
-        style={{
-          transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1)',
-        }}
-        className={`fixed top-3 right-3 z-[9992] w-[320px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-24px)] rounded-2xl border border-slate-200 bg-white/95 backdrop-blur-md shadow-2xl flex flex-col overflow-hidden transition-all duration-300 ${
-          open
-            ? 'translate-x-0 opacity-100 scale-100 pointer-events-auto'
-            : 'translate-x-[112%] opacity-0 scale-95 pointer-events-none'
+      {/* Blurred Background Modal Overlay (macOS Launchpad style) */}
+      <div
+        onClick={() => setOpen(false)}
+        className={`fixed inset-0 z-[9991] flex items-center justify-center p-4 sm:p-6 bg-slate-900/30 backdrop-blur-md transition-all duration-300 ${
+          open ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
         }`}
       >
-        <div className="px-4 py-3.5 border-b border-slate-200 bg-slate-50/80 flex items-center justify-between gap-2">
-          <div>
-            <div className="text-[10px] font-extrabold uppercase tracking-wider text-orange-600">
-              Quick Module Switcher
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="BEMS Enterprise Suite Module Switcher"
+          onClick={(e) => e.stopPropagation()}
+          onMouseEnter={() => {
+            insidePanelRef.current = true;
+            if (closeTimerRef.current) {
+              clearTimeout(closeTimerRef.current);
+              closeTimerRef.current = null;
+            }
+          }}
+          onMouseLeave={scheduleClose}
+          style={{
+            transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1)',
+          }}
+          className={`w-full max-w-3xl rounded-3xl border border-slate-200/90 bg-white/95 backdrop-blur-xl shadow-2xl overflow-hidden origin-top-right transition-all duration-300 ${
+            open ? 'scale-100 translate-y-0 opacity-100' : 'scale-90 -translate-y-4 opacity-0'
+          }`}
+        >
+          <div className="px-6 py-4 border-b border-slate-200/80 bg-slate-50/80 flex items-center justify-between gap-3">
+            <div>
+              <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-orange-600">
+                Quick Module Switcher
+              </div>
+              <div className="text-base font-extrabold text-slate-900">BEMS Enterprise Suite</div>
             </div>
-            <div className="text-sm font-extrabold text-slate-900">BEMS Enterprise Suite</div>
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              aria-label="Close module switcher"
+              className="rounded-xl border border-slate-200 bg-white p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-50"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => setOpen(false)}
-            aria-label="Close module switcher"
-            className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-50"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
 
-        <div className="overflow-y-auto p-2.5 space-y-1.5">
-          {modules.map((mod) => {
-            const Icon = mod.icon;
-            const isActive =
-              mod.href === '/'
-                ? pathname === '/'
-                : mod.matchPrefixes.some((p) => p !== '/' && pathname.startsWith(p));
-            return (
-              <Link
-                key={mod.id}
-                href={mod.href}
-                onClick={() => setOpen(false)}
-                className={`group flex items-center justify-between gap-3 rounded-xl px-3 py-2.5 border transition-all ${
-                  isActive
-                    ? 'bg-orange-50/90 border-orange-200 text-slate-900 shadow-xs'
-                    : 'bg-white border-transparent hover:border-slate-200 hover:bg-slate-50 text-slate-800'
-                }`}
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div
-                    className={`h-9 w-9 rounded-xl flex items-center justify-center shrink-0 border ${
-                      isActive
-                        ? 'bg-orange-600 border-orange-600 text-white'
-                        : 'bg-slate-50 border-slate-200 text-slate-600 group-hover:border-orange-200 group-hover:text-orange-600'
-                    }`}
-                  >
-                    <Icon className="h-4 w-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold truncate flex items-center gap-1.5">
-                      <span>{mod.label}</span>
-                      {isActive && (
-                        <span className="rounded-full bg-orange-600 px-1.5 py-0.5 text-[9px] font-extrabold text-white">
-                          Active
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-[11px] text-slate-500 truncate">{mod.subtitle}</div>
-                  </div>
-                </div>
-                <ArrowUpRight
-                  className={`h-3.5 w-3.5 shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 ${
-                    isActive ? 'text-orange-600' : 'text-slate-300 group-hover:text-slate-500'
+          <div className="p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-h-[70vh] overflow-y-auto">
+            {modules.map((mod) => {
+              const Icon = mod.icon;
+              const isActive =
+                mod.href === '/'
+                  ? pathname === '/'
+                  : mod.matchPrefixes.some((p) => p !== '/' && pathname.startsWith(p));
+              return (
+                <Link
+                  key={mod.id}
+                  href={mod.href}
+                  onClick={() => setOpen(false)}
+                  className={`group flex flex-col justify-between gap-3 rounded-2xl p-4 border transition-all ${
+                    isActive
+                      ? 'bg-orange-50/90 border-orange-300 text-slate-900 shadow-sm'
+                      : 'bg-white border-slate-200/80 hover:border-orange-200 hover:bg-slate-50/80 hover:-translate-y-0.5 hover:shadow-md text-slate-800'
                   }`}
-                />
-              </Link>
-            );
-          })}
-        </div>
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div
+                      className={`h-10 w-10 rounded-xl flex items-center justify-center shrink-0 border transition-colors ${
+                        isActive
+                          ? 'bg-orange-600 border-orange-600 text-white'
+                          : 'bg-slate-50 border-slate-200 text-slate-600 group-hover:border-orange-200 group-hover:bg-orange-50 group-hover:text-orange-600'
+                      }`}
+                    >
+                      <Icon className="h-5 w-5" />
+                    </div>
+                    {isActive ? (
+                      <span className="rounded-full bg-orange-600 px-2 py-0.5 text-[9.5px] font-extrabold text-white">
+                        Active
+                      </span>
+                    ) : (
+                      <ArrowUpRight className="h-4 w-4 text-slate-300 group-hover:text-orange-600 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                    )}
+                  </div>
+                  <div>
+                    <div className="text-xs font-extrabold text-slate-900 truncate">{mod.label}</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5 line-clamp-2">{mod.subtitle}</div>
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
 
-        <div className="px-4 py-2.5 border-t border-slate-100 bg-slate-50/60 flex items-center justify-between text-[10px] font-semibold text-slate-500">
-          <span>Top-right hot corner</span>
-          <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[9.5px] text-slate-600">
-            ⌘⇧M
-          </span>
+          <div className="px-6 py-3 border-t border-slate-100 bg-slate-50/70 flex items-center justify-between text-[11px] font-semibold text-slate-500">
+            <span>Top-right hot corner · Click outside or press Esc to close</span>
+            <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 font-mono text-[10px] text-slate-600">
+              ⌘⇧M
+            </span>
+          </div>
         </div>
-      </aside>
+      </div>
     </>
   );
 }
