@@ -515,15 +515,23 @@ export async function applyCanonicalCompensationChange(
           where: { batchId: ob.id, employeeId },
         });
         if (!existingInBatch) {
+          const prorated = computeProratedGrossMinor(
+            newGrossMinor,
+            employee.resumptionDate,
+            ob.period.year,
+            ob.period.month
+          );
+          const itemGrossMinor = prorated.grossMinor;
+          if (itemGrossMinor <= BigInt(0)) continue;
           const createdItem = await tx.payrollItem.create({
             data: {
               batchId: ob.id,
               employeeId,
               agreementId: agreement.id,
-              grossMinor: newGrossMinor,
+              grossMinor: itemGrossMinor,
               employeeDeductionsMinor: BigInt(0),
               employerCostMinor: BigInt(0),
-              netMinor: newGrossMinor,
+              netMinor: itemGrossMinor,
               currency: effectiveSalary?.currency || 'NGN',
               status: 'CALCULATED',
             },
@@ -533,7 +541,7 @@ export async function applyCanonicalCompensationChange(
               itemId: createdItem.id,
               subsidiaryId: payrollSubsidiaryId,
               percentage: 100,
-              allocableCostMinor: newGrossMinor,
+              allocableCostMinor: itemGrossMinor,
             },
           });
           const batchItems = await tx.payrollItem.findMany({

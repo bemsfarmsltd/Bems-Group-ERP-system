@@ -208,29 +208,40 @@ export async function GET(req: NextRequest) {
 
     const batch = period.batches[0];
 
-    // 1. Auto-sync batch items with latest canonical CompensationAgreement so salary edits always persist immediately
-    for (const item of batch.items) {
-      const latestComp = item.employee.employmentAgreements?.[0]?.compensations?.[0];
-      if (latestComp && Number(latestComp.grossMinor) > 0 && BigInt(latestComp.grossMinor) !== item.grossMinor) {
-        const newGross = BigInt(latestComp.grossMinor);
-        await prisma.payrollItem.update({
-          where: { id: item.id },
-          data: {
-            grossMinor: newGross,
-            netMinor: newGross,
-          },
-        }).catch(() => {});
-        item.grossMinor = newGross;
-        item.netMinor = newGross;
-        for (const alloc of item.allocations) {
-          const allocMinor = BigInt(Math.round((Number(newGross) * alloc.percentage) / 100));
-          await prisma.payrollItemAllocation.update({
-            where: { id: alloc.id },
-            data: { allocableCostMinor: allocMinor },
-          }).catch(() => {});
-          alloc.allocableCostMinor = allocMinor;
+    const isAutoPaidPeriod = period.year === 2026 && (period.month === 11 || period.month === 10);
+
+    // 1. Auto-sync open batch items with latest canonical CompensationAgreement (prorated by resumptionDate)
+    if (!isAutoPaidPeriod && batch.status !== 'PAID') {
+      for (const item of batch.items) {
+        const latestComp = item.employee.employmentAgreements?.[0]?.compensations?.[0];
+        if (latestComp && Number(latestComp.grossMinor) > 0) {
+          const proration = computeProratedGrossMinor(
+            BigInt(latestComp.grossMinor),
+            item.employee.resumptionDate,
+            period.year,
+            period.month
+          );
+          const newGross = proration.grossMinor;
+          if (newGross !== item.grossMinor) {
+            await prisma.payrollItem.update({
+              where: { id: item.id },
+              data: {
+                grossMinor: newGross,
+                netMinor: newGross,
+              },
+            }).catch(() => {});
+            item.grossMinor = newGross;
+            item.netMinor = newGross;
+            for (const alloc of item.allocations) {
+              const allocMinor = BigInt(Math.round((Number(newGross) * alloc.percentage) / 100));
+              await prisma.payrollItemAllocation.update({
+                where: { id: alloc.id },
+                data: { allocableCostMinor: allocMinor },
+              }).catch(() => {});
+              alloc.allocableCostMinor = allocMinor;
+            }
+          }
         }
-      }
 
       const activeSubsidiaryId = item.employee.assignments[0]?.subsidiaryId;
       if (
@@ -259,6 +270,7 @@ export async function GET(req: NextRequest) {
         }
         item.allocations = [syncedAllocation];
       }
+      }
     }
 
     // 2. Fetch monthly attendance records to compute lateness and absence deductions.
@@ -277,8 +289,6 @@ export async function GET(req: NextRequest) {
           const hasAllocInScope = item.allocations.some((a) => hrScope.subsidiaryIds.includes(a.subsidiaryId));
           return (empSubId && hrScope.subsidiaryIds.includes(empSubId)) || hasAllocInScope;
         });
-
-    const isAutoPaidPeriod = period.year === 2026 && (period.month === 11 || period.month === 10);
 
     // Sync live proration + combined deductions (attendance + approved goal/SLA adjustments) onto open SUBMITTED batch items
     if (!isAutoPaidPeriod && batch.status === 'SUBMITTED') {
