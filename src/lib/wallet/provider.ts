@@ -8,14 +8,33 @@ function configuration() {
   if(!['sandbox','live'].includes(environment||'')||!process.env.MONNIFY_API_KEY||!process.env.MONNIFY_SECRET_KEY)throw new WalletError('PROVIDER_NOT_CONFIGURED','Monnify credentials and environment are required.',503);
   return {environment,base:environment==='sandbox'?'https://sandbox.monnify.com':'https://api.monnify.com'};
 }
-export class MonnifySubmissionRejected extends WalletError {constructor(public providerCode:string){super('PROVIDER_SUBMISSION_REJECTED','Monnify definitively rejected this transfer before processing.',409);}}
+export class MonnifySubmissionRejected extends WalletError {
+  constructor(public providerCode: string, public providerMessage?: string) {
+    super(
+      'PROVIDER_SUBMISSION_REJECTED',
+      providerMessage
+        ? `Monnify rejected this transfer (${providerCode}): ${providerMessage}`
+        : 'Monnify definitively rejected this transfer before processing.',
+      409
+    );
+  }
+}
 async function request(path:string,init:RequestInit={},token?:string) {
   const {base}=configuration();
   const response=await fetch(base+path,{...init,cache:'no-store',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{}),...init.headers},signal:AbortSignal.timeout(15000)});
   const data=await response.json();
-  if(path==='/api/v2/disbursements/single'&&data?.requestSuccessful===false&&['D03','D04','D06'].includes(String(data.responseCode)))throw new MonnifySubmissionRejected(String(data.responseCode));
-  if(!response.ok)throw new WalletError('PROVIDER_UNAVAILABLE','Provider outcome could not be verified. Funds remain protected.',503);
-  if(data?.requestSuccessful!==true||!data.responseBody)throw new WalletError('PROVIDER_UNAVAILABLE','Provider outcome could not be verified. Funds remain protected.',503);
+  if(path==='/api/v2/disbursements/single'&&data?.requestSuccessful===false&&['D03','D04','D06'].includes(String(data.responseCode))){
+    console.error('[Monnify Disbursement Rejected]', { path, responseCode: data.responseCode, responseMessage: data.responseMessage });
+    throw new MonnifySubmissionRejected(String(data.responseCode), typeof data.responseMessage === 'string' ? data.responseMessage : undefined);
+  }
+  if(!response.ok){
+    console.error('[Monnify API Error]', { path, status: response.status, responseCode: data?.responseCode, responseMessage: data?.responseMessage });
+    throw new WalletError('PROVIDER_UNAVAILABLE','Provider outcome could not be verified. Funds remain protected.',503);
+  }
+  if(data?.requestSuccessful!==true||!data.responseBody){
+    console.error('[Monnify API Error]', { path, status: response.status, responseCode: data?.responseCode, responseMessage: data?.responseMessage });
+    throw new WalletError('PROVIDER_UNAVAILABLE','Provider outcome could not be verified. Funds remain protected.',503);
+  }
   return data.responseBody;
 }
 async function token() {

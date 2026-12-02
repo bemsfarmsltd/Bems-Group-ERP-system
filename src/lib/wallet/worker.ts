@@ -64,7 +64,15 @@ export async function processWalletTransfer(provider:WalletTransferProvider=real
   }catch(error){
     if(job.submit && error instanceof MonnifySubmissionRejected){
       const result=await applyWalletEvidence(job.id,job.leaseToken,{reference:job.reference,amountMinor:job.amountMinor,currency:'NGN',bankCode:job.bankCode,accountNumber:job.accountNumber,status:'FAILED',feeMinor:BigInt(0),providerReference:null});
-      if(['D04','D06'].includes(error.providerCode))await walletTransaction(tx=>recordWalletIssue(tx,'PROVIDER_SETUP_'+error.providerCode,'Provider funding or static-IP configuration rejected a transfer. Correct setup before resuming.',job.reference));
+      const detail = error.providerMessage
+        ? `Monnify rejected transfer (${error.providerCode}): ${error.providerMessage}`
+        : 'Provider funding or static-IP configuration rejected a transfer. Correct setup before resuming.';
+      await walletTransaction(async tx => {
+        await tx.$executeRaw`UPDATE "WalletWithdrawal" SET "lastError"=${detail.slice(0, 280)} WHERE "id"=${job.id}`;
+        if (['D04', 'D06'].includes(error.providerCode)) {
+          await recordWalletIssue(tx, 'PROVIDER_SETUP_' + error.providerCode, detail, job.reference);
+        }
+      });
       return result;
     }
     await walletTransaction(async tx=>{
