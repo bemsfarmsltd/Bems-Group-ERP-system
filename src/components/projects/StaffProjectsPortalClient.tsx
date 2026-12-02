@@ -77,6 +77,8 @@ export default function StaffProjectsPortalClient() {
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<any>(null);
+  const [myGoals, setMyGoals] = useState<any[]>([]);
+  const [selectedGoalId, setSelectedGoalId] = useState<string | null>(null);
   const [goalsRefreshKey, setGoalsRefreshKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -100,13 +102,22 @@ export default function StaffProjectsPortalClient() {
       const staffToken = getStaffPortalToken();
       const headers: Record<string, string> = {};
       if (staffToken) headers['Authorization'] = `Bearer ${staffToken}`;
-      const res = await fetch('/api/projects?view=staff', { cache: 'no-store', headers });
+      const [res, goalsRes] = await Promise.all([
+        fetch('/api/projects?view=staff', { cache: 'no-store', headers }),
+        fetch('/api/staff-goals?view=staff', { cache: 'no-store', headers }).catch(() => null),
+      ]);
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to load your projects.');
       if (!staffToken && json?.actor?.role && !['STAFF'].includes(String(json.actor.role).toUpperCase())) {
         throw new Error('No active Staff session found. Please sign in with your Staff account at /staff.');
       }
       setData(json);
+      if (goalsRes && goalsRes.ok) {
+        const goalsJson = await goalsRes.json().catch(() => null);
+        if (Array.isArray(goalsJson?.goals)) {
+          setMyGoals(goalsJson.goals);
+        }
+      }
       setGoalsRefreshKey((k) => k + 1);
     } catch (err: any) {
       setError(err?.message || 'Failed to load your projects.');
@@ -541,6 +552,73 @@ export default function StaffProjectsPortalClient() {
                     </div>
                   </div>
 
+                  {/* My Monthly & Annual Goals Quick-Access Card */}
+                  <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <div className="text-[11px] font-extrabold uppercase tracking-wider text-orange-600">
+                          Monthly &amp; Annual Targets
+                        </div>
+                        <h3 className="text-sm font-extrabold text-slate-900">
+                          My Assigned Goals ({myGoals.length})
+                        </h3>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedGoalId(null);
+                          setSection('goals');
+                        }}
+                        className="inline-flex items-center gap-1 rounded-xl border border-orange-200 bg-orange-50 px-3 py-1.5 text-xs font-bold text-orange-700 hover:bg-orange-100"
+                      >
+                        Open Goals Desk <ChevronRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    {myGoals.length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 p-4 text-xs text-slate-500">
+                        No Monthly or Annual Goals assigned to you yet.
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {myGoals.map((g) => {
+                          const pct = Math.min(
+                            100,
+                            Math.round((Number(g.achievedValue || 0) / Math.max(1, Number(g.targetValue || 1))) * 100)
+                          );
+                          return (
+                            <button
+                              key={g.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedGoalId(g.id);
+                                setSection('goals');
+                              }}
+                              className="text-left rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-orange-50/50 hover:border-orange-200 p-3.5 transition space-y-2"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="rounded-md bg-white border border-slate-200 px-2 py-0.5 text-[10px] font-extrabold text-orange-700">
+                                  {g.periodType} · {g.periodLabel}
+                                </span>
+                                <span className="text-[11px] font-bold text-slate-600">
+                                  {g.achievedValue} / {g.targetValue} {g.unit} ({pct}%)
+                                </span>
+                              </div>
+                              <div className="text-xs font-extrabold text-slate-900 truncate">{g.title}</div>
+                              <div className="h-1.5 rounded-full bg-slate-200 overflow-hidden">
+                                <div className="h-full bg-orange-600" style={{ width: `${pct}%` }} />
+                              </div>
+                              <div className="flex items-center justify-between text-[10.5px] text-slate-500">
+                                <span>Deadline: {g.deadline}</span>
+                                <span className="font-bold text-orange-700">Manage Goal →</span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {filteredProjects.map((p) => {
                       const me = (p.members || []).find((m: any) => m.employeeId === actor.id);
@@ -641,7 +719,9 @@ export default function StaffProjectsPortalClient() {
                 </div>
               )}
 
-              {section === 'goals' && <StaffGoalsView key={goalsRefreshKey} staffMode={true} />}
+              {section === 'goals' && (
+                <StaffGoalsView key={goalsRefreshKey} staffMode={true} initialGoalId={selectedGoalId} />
+              )}
 
               {section === 'projects' && (
                 <ProjectsDirectoryView

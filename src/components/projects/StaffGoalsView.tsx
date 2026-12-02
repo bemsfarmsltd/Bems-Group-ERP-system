@@ -20,6 +20,7 @@ import { AssigneeAvatarChip } from '@/components/projects/pmUiPrimitives';
 interface StaffGoalsViewProps {
   staffMode?: boolean;
   isExecutive?: boolean;
+  initialGoalId?: string | null;
 }
 
 function getStaffAuthHeaders(): Record<string, string> {
@@ -58,7 +59,7 @@ function isPastGrace(goal: any): { pastDue: boolean; pastGrace: boolean; graceCu
   };
 }
 
-export default function StaffGoalsView({ staffMode = false, isExecutive = false }: StaffGoalsViewProps) {
+export default function StaffGoalsView({ staffMode = false, isExecutive = false, initialGoalId = null }: StaffGoalsViewProps) {
   const [loading, setLoading] = useState(true);
   const [goals, setGoals] = useState<any[]>([]);
   const [staffOptions, setStaffOptions] = useState<any[]>([]);
@@ -82,6 +83,7 @@ export default function StaffGoalsView({ staffMode = false, isExecutive = false 
   });
 
   const [inspectedEmpId, setInspectedEmpId] = useState<string | null>(null);
+  const [managedGoalId, setManagedGoalId] = useState<string | null>(initialGoalId);
   const [penaltyInputs, setPenaltyInputs] = useState<Record<string, string>>({});
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
   const [progressInputs, setProgressInputs] = useState<Record<string, { val: string; note: string }>>({});
@@ -111,6 +113,12 @@ export default function StaffGoalsView({ staffMode = false, isExecutive = false 
   useEffect(() => {
     void loadGoals();
   }, [loadGoals]);
+
+  useEffect(() => {
+    if (initialGoalId) {
+      setManagedGoalId(initialGoalId);
+    }
+  }, [initialGoalId]);
 
   const filteredGoals = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -521,9 +529,16 @@ export default function StaffGoalsView({ staffMode = false, isExecutive = false 
                       <h4 className="text-sm font-extrabold text-slate-900 mt-1.5">{goal.title}</h4>
                       {goal.description && <p className="text-xs text-slate-500 mt-0.5">{goal.description}</p>}
                     </div>
-                    <div className="text-right text-xs text-slate-500">
+                    <div className="text-right text-xs text-slate-500 flex flex-col items-end gap-1.5">
                       <div>Deadline: <strong className="text-slate-900">{goal.deadline}</strong></div>
                       <div>Progress: <strong className="text-slate-900">{goal.achievedValue} / {goal.targetValue} {goal.unit}</strong> ({pct}%)</div>
+                      <button
+                        type="button"
+                        onClick={() => setManagedGoalId(goal.id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-orange-200 bg-orange-50 px-3 py-1 text-[11px] font-bold text-orange-700 hover:bg-orange-100"
+                      >
+                        Manage Goal <ChevronRight className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   </div>
 
@@ -851,6 +866,153 @@ export default function StaffGoalsView({ staffMode = false, isExecutive = false 
           </div>
         </div>
       )}
+
+      {/* Staff Goal Management Modal */}
+      {staffMode && managedGoalId && (() => {
+        const goal = goals.find((g) => g.id === managedGoalId);
+        if (!goal) return null;
+        const gs = isPastGrace(goal);
+        const pct = Math.min(
+          100,
+          Math.round((Number(goal.achievedValue || 0) / Math.max(1, Number(goal.targetValue || 1))) * 100)
+        );
+        const prog = progressInputs[goal.id] ?? {
+          val: String(goal.achievedValue ?? 0),
+          note: goal.progressNote || '',
+        };
+        return (
+          <div
+            className="fixed inset-0 z-[999] flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4"
+            onClick={() => setManagedGoalId(null)}
+          >
+            <div
+              className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden flex flex-col max-h-[86vh]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-6 py-4 border-b border-slate-200 bg-slate-50/80 flex items-start justify-between gap-3">
+                <div>
+                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-orange-600">
+                    {goal.periodType} Goal · {goal.periodLabel}
+                  </div>
+                  <h3 className="text-lg font-extrabold text-slate-900 mt-0.5">{goal.title}</h3>
+                  {goal.description && <p className="text-xs text-slate-500 mt-0.5">{goal.description}</p>}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setManagedGoalId(null)}
+                  className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-400 hover:text-slate-700"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="overflow-y-auto p-6 space-y-5">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <div className="text-[10px] font-bold uppercase text-slate-500">Target</div>
+                    <div className="text-sm font-extrabold text-slate-900 mt-0.5">
+                      {goal.targetValue} {goal.unit}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <div className="text-[10px] font-bold uppercase text-slate-500">Achieved</div>
+                    <div className="text-sm font-extrabold text-orange-600 mt-0.5">
+                      {goal.achievedValue} ({pct}%)
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <div className="text-[10px] font-bold uppercase text-slate-500">Deadline</div>
+                    <div className="text-sm font-extrabold text-slate-900 mt-0.5">{goal.deadline}</div>
+                    <div className="text-[10px] text-slate-500">Grace: {goal.graceDays ?? 1}d</div>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <div className="text-[10px] font-bold uppercase text-slate-500">Status</div>
+                    <div className="text-xs font-extrabold text-slate-900 mt-1">{goal.status.replace(/_/g, ' ')}</div>
+                    <div className="text-[10px] text-slate-500">Penalty: {goal.penaltyPercent ?? 5}%</div>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between text-xs font-bold text-slate-700 mb-1.5">
+                    <span>Completion Progress</span>
+                    <span>{pct}%</span>
+                  </div>
+                  <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
+                    <div className="h-full bg-orange-600 transition-all" style={{ width: `${pct}%` }} />
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                  <div className="text-xs font-extrabold text-slate-900">Update Your Progress</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <label className="block">
+                      <span className="text-[11px] font-bold text-slate-600">Achieved ({goal.unit})</span>
+                      <input
+                        type="number"
+                        min={0}
+                        value={prog.val}
+                        onChange={(e) => setProgressInputs((p) => ({ ...p, [goal.id]: { ...prog, val: e.target.value } }))}
+                        className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-900"
+                      />
+                    </label>
+                    <label className="block sm:col-span-2">
+                      <span className="text-[11px] font-bold text-slate-600">Proof Link / Deliverable Note</span>
+                      <input
+                        type="text"
+                        value={prog.note}
+                        onChange={(e) => setProgressInputs((p) => ({ ...p, [goal.id]: { ...prog, note: e.target.value } }))}
+                        placeholder="Paste link or describe completed deliverable..."
+                        className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+                      />
+                    </label>
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleUpdateProgress(goal)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-700 disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Save Progress
+                    </button>
+                  </div>
+                </div>
+
+                {(gs.pastDue || goal.penaltyApplied || goal.excuseNote) && (
+                  <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-4 space-y-2.5">
+                    <div className="flex items-center justify-between text-xs font-extrabold text-rose-800">
+                      <span>Delay Excuse / Waiver Request to GMD &amp; Admin</span>
+                      {goal.excuseStatus && <span>Status: {goal.excuseStatus}</span>}
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={excuseInputs[goal.id] ?? goal.excuseNote ?? ''}
+                      onChange={(e) => setExcuseInputs((p) => ({ ...p, [goal.id]: e.target.value }))}
+                      placeholder="Explain why this target wasn't met on time..."
+                      className="w-full rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs text-slate-900"
+                    />
+                    {goal.excuseReviewNote && (
+                      <div className="text-xs text-slate-700">
+                        <strong>Admin Review:</strong> {goal.excuseReviewNote}
+                      </div>
+                    )}
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleSubmitExcuse(goal.id)}
+                        className="rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+                      >
+                        Submit Excuse
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
