@@ -22,6 +22,22 @@ interface StaffGoalsViewProps {
   isExecutive?: boolean;
 }
 
+function getStaffAuthHeaders(): Record<string, string> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw =
+      window.localStorage.getItem('flutter.bems_staff_user') ||
+      window.localStorage.getItem('bems_staff_user');
+    if (!raw) return {};
+    let parsed: any = JSON.parse(raw);
+    if (typeof parsed === 'string') parsed = JSON.parse(parsed);
+    const token = parsed?.token ? String(parsed.token).trim() : '';
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  } catch {
+    return {};
+  }
+}
+
 function addDaysIso(dateStr: string, days: number): string {
   const d = new Date(dateStr);
   if (Number.isNaN(d.getTime())) return dateStr;
@@ -75,7 +91,12 @@ export default function StaffGoalsView({ staffMode = false, isExecutive = false 
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/staff-goals${staffMode ? '?view=staff' : ''}`, { cache: 'no-store' });
+      const headers = staffMode ? getStaffAuthHeaders() : {};
+      const res = await fetch(`/api/staff-goals${staffMode ? '?view=staff' : ''}`, {
+        cache: 'no-store',
+        credentials: 'include',
+        headers,
+      });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to load staff goals');
       setGoals(json.goals || []);
