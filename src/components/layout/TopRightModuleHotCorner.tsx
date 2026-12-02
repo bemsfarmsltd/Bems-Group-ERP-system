@@ -12,8 +12,7 @@ import {
   Clapperboard,
   Lightbulb,
   ShieldCheck,
-  X,
-  ArrowUpRight,
+  Search,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 
@@ -24,6 +23,7 @@ interface HotCornerModule {
   href: string;
   matchPrefixes: string[];
   icon: React.ComponentType<{ className?: string }>;
+  gradient: string;
 }
 
 const EXCLUDED_PATHS = ['/login', '/invite', '/pay', '/attendance/kiosk', '/attendance/face-enroll'];
@@ -32,6 +32,7 @@ export function TopRightModuleHotCorner() {
   const pathname = usePathname() || '/';
   const { currentUser } = useApp();
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
   const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const insidePanelRef = useRef(false);
@@ -46,58 +47,65 @@ export function TopRightModuleHotCorner() {
       {
         id: 'launchpad',
         label: 'All Systems',
-        subtitle: 'Enterprise modules launchpad',
+        subtitle: 'Enterprise launchpad',
         href: '/',
         matchPrefixes: ['/'],
         icon: LayoutGrid,
+        gradient: 'from-slate-700 to-slate-900',
       },
       {
         id: 'finance',
-        label: isStaff ? 'Staff Portal' : 'Finance & Treasury',
-        subtitle: isStaff ? 'Requests, wallet & payslips' : 'Approvals, payroll & Monnify',
+        label: isStaff ? 'Staff Portal' : 'Finance',
+        subtitle: isStaff ? 'Requests & wallet' : 'Treasury & payroll',
         href: isStaff ? '/staff' : '/finance',
         matchPrefixes: isStaff ? ['/staff'] : ['/finance', '/wallet'],
         icon: Wallet,
+        gradient: 'from-emerald-500 to-teal-600',
       },
       {
         id: 'projects',
-        label: isStaff ? 'Staff Projects' : 'Projects & Work',
-        subtitle: 'Boards, timelines & staff goals',
+        label: isStaff ? 'Staff Projects' : 'Projects',
+        subtitle: 'Boards & goals',
         href: isStaff ? '/staff/projects' : '/projects',
         matchPrefixes: ['/projects', '/staff/projects'],
         icon: FolderKanban,
+        gradient: 'from-orange-500 to-amber-600',
       },
       {
         id: 'hr',
-        label: 'Human Resources',
-        subtitle: 'Staff, attendance & leave',
+        label: 'HR & People',
+        subtitle: 'Attendance & leave',
         href: '/hr',
         matchPrefixes: ['/hr', '/attendance'],
         icon: Users,
+        gradient: 'from-sky-500 to-blue-600',
       },
       {
         id: 'operations',
         label: 'Operations',
-        subtitle: 'Procurement, inventory & SOPs',
+        subtitle: 'Inventory & SOPs',
         href: '/operations',
         matchPrefixes: ['/operations'],
         icon: Settings2,
+        gradient: 'from-indigo-500 to-violet-600',
       },
       {
         id: 'media',
-        label: 'Media & Content',
-        subtitle: 'Campaigns & studio assets',
+        label: 'Media',
+        subtitle: 'Campaigns & studio',
         href: '/media',
         matchPrefixes: ['/media'],
         icon: Clapperboard,
+        gradient: 'from-rose-500 to-pink-600',
       },
       {
         id: 'innovation',
-        label: 'Product & Innovation',
-        subtitle: 'Ideas, R&D & roadmaps',
+        label: 'Innovation',
+        subtitle: 'R&D & roadmaps',
         href: isStaff ? '/staff/innovation' : '/innovation',
         matchPrefixes: ['/innovation', '/staff/innovation'],
         icon: Lightbulb,
+        gradient: 'from-amber-400 to-orange-500',
       },
     ];
 
@@ -105,15 +113,24 @@ export function TopRightModuleHotCorner() {
       list.push({
         id: 'control-center',
         label: 'Control Center',
-        subtitle: 'Governance, roles & security',
+        subtitle: 'Governance & roles',
         href: '/control-center',
         matchPrefixes: ['/control-center'],
         icon: ShieldCheck,
+        gradient: 'from-slate-800 to-slate-950',
       });
     }
 
     return list;
   }, [isExecutive, isStaff]);
+
+  const filteredModules = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return modules;
+    return modules.filter(
+      (m) => m.label.toLowerCase().includes(q) || m.subtitle.toLowerCase().includes(q)
+    );
+  }, [modules, query]);
 
   const clearTimers = () => {
     if (openTimerRef.current) {
@@ -210,101 +227,83 @@ export function TopRightModuleHotCorner() {
         />
       </div>
 
-      {/* Blurred Background Modal Overlay (macOS Launchpad style) */}
+      {/* Fullscreen macOS Launchpad Frosted-Glass Overlay (Light Theme) */}
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="BEMS Enterprise Launchpad"
         onClick={() => setOpen(false)}
-        className={`fixed inset-0 z-[9991] flex items-center justify-center p-4 sm:p-6 bg-slate-900/30 backdrop-blur-md transition-all duration-300 ${
-          open ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+        style={{
+          transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1)',
+        }}
+        className={`fixed inset-0 z-[9991] flex flex-col items-center justify-between px-6 py-10 bg-white/75 backdrop-blur-2xl transition-all duration-300 ${
+          open ? 'opacity-100 scale-100 pointer-events-auto' : 'opacity-0 scale-105 pointer-events-none'
         }`}
       >
+        {/* Top Search Pill (Launchpad style) */}
         <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="BEMS Enterprise Suite Module Switcher"
           onClick={(e) => e.stopPropagation()}
-          onMouseEnter={() => {
-            insidePanelRef.current = true;
-            if (closeTimerRef.current) {
-              clearTimeout(closeTimerRef.current);
-              closeTimerRef.current = null;
-            }
-          }}
-          onMouseLeave={scheduleClose}
-          style={{
-            transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1)',
-          }}
-          className={`w-full max-w-3xl rounded-3xl border border-slate-200/90 bg-white/95 backdrop-blur-xl shadow-2xl overflow-hidden origin-top-right transition-all duration-300 ${
-            open ? 'scale-100 translate-y-0 opacity-100' : 'scale-90 -translate-y-4 opacity-0'
-          }`}
+          className="w-full max-w-xs"
         >
-          <div className="px-6 py-4 border-b border-slate-200/80 bg-slate-50/80 flex items-center justify-between gap-3">
-            <div>
-              <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-orange-600">
-                Quick Module Switcher
-              </div>
-              <div className="text-base font-extrabold text-slate-900">BEMS Enterprise Suite</div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              aria-label="Close module switcher"
-              className="rounded-xl border border-slate-200 bg-white p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-50"
-            >
-              <X className="h-4 w-4" />
-            </button>
+          <div className="flex items-center gap-2 rounded-xl border border-slate-300/80 bg-white/80 px-3.5 py-2 shadow-sm focus-within:border-orange-500">
+            <Search className="h-4 w-4 text-slate-400 shrink-0" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search modules..."
+              className="w-full bg-transparent text-xs font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none"
+            />
           </div>
+        </div>
 
-          <div className="p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-h-[70vh] overflow-y-auto">
-            {modules.map((mod) => {
-              const Icon = mod.icon;
-              const isActive =
-                mod.href === '/'
-                  ? pathname === '/'
-                  : mod.matchPrefixes.some((p) => p !== '/' && pathname.startsWith(p));
-              return (
-                <Link
-                  key={mod.id}
-                  href={mod.href}
-                  onClick={() => setOpen(false)}
-                  className={`group flex flex-col justify-between gap-3 rounded-2xl p-4 border transition-all ${
-                    isActive
-                      ? 'bg-orange-50/90 border-orange-300 text-slate-900 shadow-sm'
-                      : 'bg-white border-slate-200/80 hover:border-orange-200 hover:bg-slate-50/80 hover:-translate-y-0.5 hover:shadow-md text-slate-800'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div
-                      className={`h-10 w-10 rounded-xl flex items-center justify-center shrink-0 border transition-colors ${
-                        isActive
-                          ? 'bg-orange-600 border-orange-600 text-white'
-                          : 'bg-slate-50 border-slate-200 text-slate-600 group-hover:border-orange-200 group-hover:bg-orange-50 group-hover:text-orange-600'
-                      }`}
-                    >
-                      <Icon className="h-5 w-5" />
-                    </div>
-                    {isActive ? (
-                      <span className="rounded-full bg-orange-600 px-2 py-0.5 text-[9.5px] font-extrabold text-white">
-                        Active
-                      </span>
-                    ) : (
-                      <ArrowUpRight className="h-4 w-4 text-slate-300 group-hover:text-orange-600 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-                    )}
+        {/* Floating App Icons Grid */}
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="w-full max-w-4xl grid grid-cols-3 sm:grid-cols-4 gap-x-6 gap-y-10 place-items-center my-auto"
+        >
+          {filteredModules.map((mod) => {
+            const Icon = mod.icon;
+            const isActive =
+              mod.href === '/'
+                ? pathname === '/'
+                : mod.matchPrefixes.some((p) => p !== '/' && pathname.startsWith(p));
+            return (
+              <Link
+                key={mod.id}
+                href={mod.href}
+                onClick={() => {
+                  setOpen(false);
+                  setQuery('');
+                }}
+                className="group flex flex-col items-center text-center gap-2.5 w-28 select-none"
+              >
+                <div className="relative">
+                  <div
+                    className={`h-20 w-20 rounded-[22px] bg-gradient-to-br ${mod.gradient} text-white flex items-center justify-center shadow-lg transition-all duration-200 group-hover:scale-110 group-hover:shadow-xl group-active:scale-95 ${
+                      isActive ? 'ring-4 ring-orange-500/40 ring-offset-2 ring-offset-white/80' : ''
+                    }`}
+                  >
+                    <Icon className="h-9 w-9" />
                   </div>
-                  <div>
-                    <div className="text-xs font-extrabold text-slate-900 truncate">{mod.label}</div>
-                    <div className="text-[11px] text-slate-500 mt-0.5 line-clamp-2">{mod.subtitle}</div>
-                  </div>
-                </Link>
-              );
-            })}
-          </div>
+                  {isActive && (
+                    <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 rounded-full bg-orange-600 px-2 py-0.5 text-[9px] font-extrabold text-white shadow">
+                      Active
+                    </span>
+                  )}
+                </div>
+                <div className="text-xs font-bold text-slate-900 leading-tight group-hover:text-orange-600 transition-colors">
+                  {mod.label}
+                </div>
+              </Link>
+            );
+          })}
+        </div>
 
-          <div className="px-6 py-3 border-t border-slate-100 bg-slate-50/70 flex items-center justify-between text-[11px] font-semibold text-slate-500">
-            <span>Top-right hot corner · Click outside or press Esc to close</span>
-            <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 font-mono text-[10px] text-slate-600">
-              ⌘⇧M
-            </span>
-          </div>
+        {/* Subtle Bottom Hint */}
+        <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-500">
+          <span className="h-1.5 w-1.5 rounded-full bg-orange-600" />
+          <span>Click anywhere or press Esc to close · ⌘⇧M</span>
         </div>
       </div>
     </>
