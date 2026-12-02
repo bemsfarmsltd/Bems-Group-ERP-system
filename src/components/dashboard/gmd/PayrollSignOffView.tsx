@@ -1,8 +1,6 @@
 'use client';
 
 import WalletFlowNotice from '@/components/wallet/WalletFlowNotice';
-import { WalletReleaseAuthorization } from '@/components/wallet/WalletReleaseAuthorization';
-import { walletApi } from '@/lib/wallet/client';
 import { resolveApiUrl } from '@/lib/api-client';
 import { OfflineStaffBankVerifyCard } from '@/components/wallet/OfflineStaffBankVerifyCard';
 import React, { useState, useEffect } from 'react';
@@ -228,10 +226,6 @@ export function PayrollSignOffView({
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
   const [signOffModalOpen, setSignOffModalOpen] = useState(false);
-  const [stagedPayrollRelease, setStagedPayrollRelease] = useState<{ id: string; confirmationHash: string; amountMinor: string } | null>(null);
-  const [stagingPayrollRelease, setStagingPayrollRelease] = useState(false);
-  const [stagingPayrollError, setStagingPayrollError] = useState<string | null>(null);
-  const [authorizingPayrollRelease, setAuthorizingPayrollRelease] = useState(false);
   const [paymentItem, setPaymentItem] = useState<PayrollItem | null>(null);
   const [recordingPayment, setRecordingPayment] = useState(false);
   const [staffPayments, setStaffPayments] = useState<Array<{ id: string; amountFormatted: string; periodName: string; bankName: string; reference: string; paidAt: string; status: string; receipt: { fileName: string; url: string } | null; confirmation: { decision: string; note: string | null; confirmedAt: string } | null }> | null>(null);
@@ -335,27 +329,6 @@ export function PayrollSignOffView({
       setNotice(error instanceof Error ? error.message : 'Could not update salary.');
     } finally {
       setSavingSalaryChange(false);
-    }
-  };
-
-  const handleStagePayrollRelease = async () => {
-    if (!data?.batch?.id) return;
-    setStagingPayrollRelease(true);
-    setStagingPayrollError(null);
-    try {
-      const preview = await walletApi('releases', {
-        sourceType: 'PAYROLL_BATCH',
-        sourceId: data.batch.id,
-      });
-      setStagedPayrollRelease({
-        id: preview.id,
-        confirmationHash: preview.confirmationHash,
-        amountMinor: preview.amountMinor,
-      });
-    } catch (err) {
-      setStagingPayrollError(err instanceof Error ? err.message : 'Could not prepare payroll release preview.');
-    } finally {
-      setStagingPayrollRelease(false);
     }
   };
 
@@ -1655,11 +1628,8 @@ export function PayrollSignOffView({
                 </h3>
               </div>
               <button
-                disabled={authorizingPayrollRelease || stagingPayrollRelease}
                 onClick={() => {
                   setSignOffModalOpen(false);
-                  setStagedPayrollRelease(null);
-                  setStagingPayrollError(null);
                 }}
                 style={{ border: 0, background: 'none', color: '#64748b', cursor: 'pointer' }}
               >
@@ -1712,112 +1682,36 @@ export function PayrollSignOffView({
                 </div>
               )}
 
-              {stagingPayrollError && (
-                <div style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: '8px', padding: '10px 12px', fontSize: '11px', color: '#b91c1c', fontWeight: 600 }}>
-                  {stagingPayrollError}
-                </div>
-              )}
+              <p style={{ fontSize: '11px', color: '#475569' }}>
+                Continue to Wallet Funding to review the Direct Monnify Pool breakdown, generate the final beneficiary preview document, and authorize release.
+              </p>
 
-              {!stagedPayrollRelease ? (
-                <>
-                  <p style={{ fontSize: '11px', color: '#475569', margin: 0, lineHeight: 1.5 }}>
-                    Pulls net salaries directly from unallocated Monnify funds (separate from subsidiary Request budgets), records each subsidiary&apos;s payroll expense, credits staff wallets, and emails every staff member.
-                  </p>
-
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
-                    <button
-                      type="button"
-                      disabled={stagingPayrollRelease}
-                      onClick={() => {
-                        setSignOffModalOpen(false);
-                        setStagingPayrollError(null);
-                      }}
-                      style={{
-                        padding: '7px 14px',
-                        borderRadius: '6px',
-                        border: '1px solid #e2e8f0',
-                        background: '#fff',
-                        fontSize: '10.5px',
-                        fontWeight: 700,
-                        color: '#64748b',
-                        cursor: 'pointer'
-                      }}
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      disabled={stagingPayrollRelease || !data?.batch?.id}
-                      onClick={() => void handleStagePayrollRelease()}
-                      style={{
-                        padding: '8px 16px',
-                        borderRadius: '7px',
-                        border: 0,
-                        background: '#059669',
-                        color: '#fff',
-                        fontSize: '11.5px',
-                        fontWeight: 800,
-                        cursor: stagingPayrollRelease ? 'wait' : 'pointer',
-                        opacity: stagingPayrollRelease ? 0.7 : 1,
-                      }}
-                    >
-                      {stagingPayrollRelease ? 'Preparing Direct Monnify Release…' : 'Proceed to GMD Authorization →'}
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <div style={{ background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '10px', padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  <div>
-                    <div style={{ fontSize: '10px', fontWeight: 800, color: '#059669', letterSpacing: '0.5px', textTransform: 'uppercase' }}>
-                      Direct Monnify Pool Ready · Step 2 of 2
-                    </div>
-                    <p style={{ fontSize: '11px', color: '#334155', margin: '3px 0 0' }}>
-                      Authorize releasing <strong>{data?.batch?.totalNetFormatted}</strong> for <strong>{data?.items?.length || 0} employees</strong> using your 8-digit GMD approval PIN.
-                    </p>
-                  </div>
-                  <WalletReleaseAuthorization
-                    key={stagedPayrollRelease.id}
-                    payload={{
-                      id: stagedPayrollRelease.id,
-                      confirmationHash: stagedPayrollRelease.confirmationHash,
-                    }}
-                    onBusy={setAuthorizingPayrollRelease}
-                    onStale={() => {
-                      setStagedPayrollRelease(null);
-                      setStagingPayrollError('Release preview expired or batch changed. Tap "Proceed to GMD Authorization" to refresh.');
-                    }}
-                    onApproved={async () => {
-                      setStagedPayrollRelease(null);
-                      setSignOffModalOpen(false);
-                      setNotice(`✓ ${monthName} payroll released from Monnify! Staff wallets credited and salary notification emails sent.`);
-                      await fetchPayroll(data?.period?.year, data?.period?.month);
-                    }}
-                  />
-                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                    <button
-                      type="button"
-                      disabled={authorizingPayrollRelease}
-                      onClick={() => {
-                        setStagedPayrollRelease(null);
-                        setSignOffModalOpen(false);
-                        setStagingPayrollError(null);
-                      }}
-                      style={{
-                        padding: '6px 12px',
-                        borderRadius: '6px',
-                        border: '1px solid #e2e8f0',
-                        background: '#fff',
-                        fontSize: '10.5px',
-                        fontWeight: 700,
-                        color: '#64748b',
-                        cursor: 'pointer'
-                      }}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </div>
-              )}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSignOffModalOpen(false);
+                  }}
+                  style={{
+                    padding: '7px 14px',
+                    borderRadius: '6px',
+                    border: '1px solid #e2e8f0',
+                    background: '#fff',
+                    fontSize: '10.5px',
+                    fontWeight: 700,
+                    color: '#64748b',
+                    cursor: 'pointer'
+                  }}
+                >
+                  Cancel
+                </button>
+                <a
+                  href={`/wallet/funding?payrollBatch=${encodeURIComponent(data?.batch?.id || '')}`}
+                  className="rounded-md bg-emerald-700 px-4 py-2 text-xs font-bold text-white"
+                >
+                  Continue to Wallet Funding
+                </a>
+              </div>
             </div>
           </div>
         </div>

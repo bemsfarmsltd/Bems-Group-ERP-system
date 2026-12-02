@@ -108,12 +108,24 @@ export default function FundingView({
   const [batchRequestIds, setBatchRequestIds] = useState<string[]>([]);
   const [mapping, setMapping] = useState<Record<string, string>>({});
   const releasePrepRef = useRef<HTMLDivElement | null>(null);
+  const proposalsSectionRef = useRef<HTMLElement | null>(null);
   const didScrollToPayroll = useRef(false);
+  const justStagedProposal = useRef(false);
+
+  useEffect(() => {
+    if (justStagedProposal.current && data?.proposals?.length && proposalsSectionRef.current) {
+      justStagedProposal.current = false;
+      proposalsSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [data?.proposals]);
 
   useEffect(() => {
     if (initialPayrollBatchId && data && !didScrollToPayroll.current && releasePrepRef.current) {
       didScrollToPayroll.current = true;
-      releasePrepRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const target = (data.proposals || []).some((p: any) => p.sourceType === 'PAYROLL_BATCH' && p.sourceId === initialPayrollBatchId)
+        ? proposalsSectionRef.current
+        : releasePrepRef.current;
+      target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   }, [initialPayrollBatchId, data]);
 
@@ -1047,7 +1059,7 @@ export default function FundingView({
 
       {/* TAB 2: FUND RELEASE PREVIEWS */}
       {activeTab === 'releases' && (
-        <section style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        <section ref={proposalsSectionRef} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           {filteredProposals.length === 0 ? (
             <div style={{ padding: '36px', textAlign: 'center', background: '#fff', borderRadius: 12, border: '1px dashed #cbd5e1', color: '#64748b', fontSize: 12 }}>
               No pending release previews in queue. Prepare a preview below to stage a payment.
@@ -1310,6 +1322,12 @@ export default function FundingView({
               </div>
             )}
 
+            {error && (
+              <div style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, padding: '8px 12px', fontSize: 11, color: '#b91c1c', fontWeight: 600 }}>
+                {error}
+              </div>
+            )}
+
             <button
               disabled={
                 busy ||
@@ -1325,10 +1343,11 @@ export default function FundingView({
                     ...(sourceType !== 'PAYROLL_BATCH' ? { envelopesByOrganization: mapping } : {}),
                     ...(sourceType === 'REQUEST_BATCH' ? { requestIds: batchRequestIds } : {}),
                   });
-                  setNotice('Release preview staged. Awaiting designated GMD approval.');
+                  setNotice('Release preview staged. Review the beneficiary preview card above and tap "Review & Execute Approval".');
                   setSourceId('');
                   setBatchRequestIds([]);
                   setMapping({});
+                  justStagedProposal.current = true;
                 })
               }
               style={{
@@ -1340,10 +1359,11 @@ export default function FundingView({
                 background: effectiveBrandColor,
                 color: '#fff',
                 border: 0,
-                cursor: 'pointer',
+                cursor: busy ? 'wait' : 'pointer',
+                opacity: busy ? 0.7 : 1,
               }}
             >
-              Prepare GMD Preview →
+              {busy ? 'Preparing GMD Preview…' : 'Prepare GMD Preview →'}
             </button>
           </div>
         </section>
@@ -2040,7 +2060,7 @@ export default function FundingView({
       {/* CONFIRMATION MODAL (GMD SIGN-OFF, LIGHT THEME) */}
       {confirmation && (
         <div style={{ position: 'fixed', inset: 0, zIndex: 999, background: 'rgba(15, 23, 42, 0.45)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-          <div style={{ width: '100%', maxWidth: 520, background: '#ffffff', borderRadius: 12, padding: 20, boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)', border: `1px solid ${effectiveBrandColor}40`, display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ width: '100%', maxWidth: 520, maxHeight: '90vh', overflowY: 'auto', background: '#ffffff', borderRadius: 12, padding: 20, boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)', border: `1px solid ${effectiveBrandColor}40`, display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid #f1f5f9', paddingBottom: 10 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 <ShieldCheck size={16} color={effectiveBrandColor} />
