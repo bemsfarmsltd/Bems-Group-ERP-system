@@ -77,6 +77,7 @@ export default function StaffProjectsPortalClient() {
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<any>(null);
+  const [goalsRefreshKey, setGoalsRefreshKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [createDefaults, setCreateDefaults] = useState<{ status?: string; dueDate?: string; projectId?: string }>({});
@@ -106,6 +107,7 @@ export default function StaffProjectsPortalClient() {
         throw new Error('No active Staff session found. Please sign in with your Staff account at /staff.');
       }
       setData(json);
+      setGoalsRefreshKey((k) => k + 1);
     } catch (err: any) {
       setError(err?.message || 'Failed to load your projects.');
     } finally {
@@ -639,7 +641,7 @@ export default function StaffProjectsPortalClient() {
                 </div>
               )}
 
-              {section === 'goals' && <StaffGoalsView staffMode={true} />}
+              {section === 'goals' && <StaffGoalsView key={goalsRefreshKey} staffMode={true} />}
 
               {section === 'projects' && (
                 <ProjectsDirectoryView
