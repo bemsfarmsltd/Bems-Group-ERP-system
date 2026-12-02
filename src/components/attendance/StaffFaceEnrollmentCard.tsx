@@ -49,6 +49,7 @@ export function StaffFaceEnrollmentCard({
   const [statusHint, setStatusHint] = useState('Initializing camera & biometric models...');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [lightingStatus, setLightingStatus] = useState<'GOOD' | 'TOO_DARK' | 'TOO_BRIGHT'>('GOOD');
   const [voiceMuted, setVoiceMuted] = useState(false);
   const voiceMutedRef = useRef(false);
@@ -79,6 +80,7 @@ export function StaffFaceEnrollmentCard({
       });
       if (res.ok) {
         const json = await res.json();
+        setAuthError(null);
         setData(json);
         if (
           json.isExecutiveExempt ||
@@ -88,6 +90,10 @@ export function StaffFaceEnrollmentCard({
         ) {
           setPromptBannerOpen(false);
         }
+      } else if (res.status === 401) {
+        setAuthError('Your Staff App session was not detected in this browser. Open Face ID Enrollment from the Staff App or sign in to the Staff Portal first.');
+      } else {
+        setAuthError('Could not load your Face ID profile. Please refresh and try again.');
       }
     } catch {
       // ignore
@@ -406,8 +412,10 @@ export function StaffFaceEnrollmentCard({
                 </span>
               )}
             </div>
-            <p style={{ margin: '3px 0 0', fontSize: '12px', color: '#475569' }}>
-              {status === 'APPROVED'
+            <p style={{ margin: '3px 0 0', fontSize: '12px', color: authError ? '#b91c1c' : '#475569', fontWeight: authError ? 600 : 400 }}>
+              {authError
+                ? authError
+                : status === 'APPROVED'
                 ? 'Your Face ID is verified and locked. Walk up to the office reception kiosk tablet to clock in/out by camera.'
                 : status === 'PENDING_APPROVAL'
                 ? 'Your Face ID has been captured and is awaiting HR / Super Admin approval before kiosk face clock-in unlocks.'

@@ -915,6 +915,19 @@ export function getStoredStaffAppSession(): {
     return { headers: {}, user: null };
   }
   try {
+    if (window.location.hash && window.location.hash.includes('staffToken=')) {
+      const hashParams = new URLSearchParams(window.location.hash.slice(1));
+      const hashToken = (hashParams.get('staffToken') || '').trim();
+      const hashStaffId = (hashParams.get('staffId') || '').trim();
+      if (hashToken) {
+        const handoffPayload = JSON.stringify({
+          id: hashStaffId || undefined,
+          token: hashToken,
+        });
+        window.localStorage.setItem('bems_staff_user', handoffPayload);
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+    }
     const raw =
       window.localStorage.getItem('flutter.bems_staff_user') ||
       window.localStorage.getItem('bems_staff_user');

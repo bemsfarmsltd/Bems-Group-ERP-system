@@ -161,11 +161,106 @@ class _StaffMainScreenState extends State<StaffMainScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkWeeklyDeductionPopup();
       _refreshUnreadMessages(showModalIfNew: true);
+      _checkFaceEnrollmentPrompt();
     });
     if (!_currentUser.staffAppModules.contains('finance')) return;
     _loadData();
     _loadBiometricSettings();
     StaffNotificationService().startPeriodicSync(_currentUser);
+  }
+
+  Future<void> _openFaceEnrollmentPage() async {
+    final token = _currentUser.token.trim();
+    final staffId = _currentUser.id.trim();
+    final hashPart = token.isNotEmpty
+        ? '#staffToken=${Uri.encodeComponent(token)}&staffId=${Uri.encodeComponent(staffId)}'
+        : '';
+    final url = Uri.parse('https://bemserp.work/attendance/face-enroll?autostart=1$hashPart');
+    await launchUrl(url, mode: LaunchMode.externalApplication);
+  }
+
+  bool _facePromptDialogShown = false;
+
+  Future<void> _checkFaceEnrollmentPrompt() async {
+    if (_facePromptDialogShown || !mounted) return;
+    final profile = await StaffApiService.fetchFaceProfileStatus(
+      token: _currentUser.token,
+      employeeId: _currentUser.id,
+    );
+    if (!mounted || profile == null) return;
+    final shouldPrompt = profile['shouldPromptEnrollment'] == true;
+    if (!shouldPrompt) return;
+
+    _facePromptDialogShown = true;
+    final status = (profile['status'] ?? 'NOT_ENROLLED').toString();
+    final rejectionReason = (profile['profile'] is Map ? profile['profile']['rejectionReason'] : null)?.toString();
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        child: Padding(
+          padding: const EdgeInsets.all(22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFF7ED),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: const Color(0xFFFED7AA)),
+                ),
+                child: const Text(
+                  'MANDATORY COMPLIANCE · FACE ID REQUIRED',
+                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFFEA580C)),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                status == 'REJECTED' ? 'Re-Register Your Kiosk Face ID' : 'Mandatory Kiosk Face ID Registration',
+                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: Color(0xFF0F172A)),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                status == 'REJECTED' && rejectionReason != null && rejectionReason.isNotEmpty
+                    ? rejectionReason
+                    : 'All BEMS Group staff are required to enroll their Face ID. Please take 15 seconds to register your face now so the Office Reception Kiosk camera can clock you in and out automatically.',
+                style: const TextStyle(fontSize: 13, color: Color(0xFF475569), height: 1.45),
+              ),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () {
+                    Navigator.of(ctx).pop();
+                    _openFaceEnrollmentPage();
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFEA580C),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: const Text('Enroll My Face ID Now →', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+                ),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('Remind Me Later', style: TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.w700, fontSize: 12)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _refreshUnreadMessages({bool showModalIfNew = false}) async {
@@ -6279,10 +6374,7 @@ class _StaffMainScreenState extends State<StaffMainScreen> {
                 title: const Text('Office Kiosk Face ID', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
                 subtitle: const Text('Enroll or update your Face ID for reception kiosk attendance', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
                 trailing: const Icon(Icons.chevron_right_rounded, color: Color(0xFF94A3B8)),
-                onTap: () => launchUrl(
-                  Uri.parse('https://bemserp.work/attendance/face-enroll?autostart=1'),
-                  mode: LaunchMode.externalApplication,
-                ),
+                onTap: () => _openFaceEnrollmentPage(),
               ),
               const Divider(color: Color(0xFFF1F5F9)),
               ListTile(

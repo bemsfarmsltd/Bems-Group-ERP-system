@@ -2189,4 +2189,25 @@ class StaffApiService {
     }
     throw Exception(data['error']?.toString() ?? 'Could not save encrypted credential.');
   }
+
+  /// Check whether the signed-in staff member needs to enroll their Reception Kiosk Face ID.
+  static Future<Map<String, dynamic>?> fetchFaceProfileStatus({
+    String? token,
+    String? employeeId,
+  }) async {
+    try {
+      final res = await _executeWithFailover(
+        (host) => http.get(
+          Uri.parse('$host/api/attendance/face/profile'),
+          headers: _headers(token: token, employeeId: employeeId),
+        ),
+        timeout: const Duration(seconds: 10),
+      );
+      if (res.statusCode == 200) {
+        final data = jsonDecode(res.body);
+        if (data is Map<String, dynamic>) return data;
+      }
+    } catch (_) {}
+    return null;
+  }
 }
