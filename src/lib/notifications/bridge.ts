@@ -543,6 +543,7 @@ export async function notifyApprovalRequired(params: {
           }).catch((err) => console.error(`Failed to create in-app alert for ${exec.id}:`, err));
         }
         if (!cfg.email) continue;
+        if (!['GMD', 'SUPER_ADMIN', 'SYSTEM_ADMIN'].includes(String(exec.role || '').toUpperCase())) continue;
         if (emailSentCount > 0) {
           await new Promise((r) => setTimeout(r, 600));
         }
