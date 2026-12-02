@@ -1,3 +1,4 @@
+import { computeProratedGrossMinor } from '@/lib/payroll-proration';
 import { isStaffAccount } from '@/lib/portal-access';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -235,6 +236,7 @@ export async function applyCanonicalCompensationChange(
       legalName: true,
       status: true,
       role: true,
+      resumptionDate: true,
       assignments: {
         where: { status: 'ACTIVE' },
         orderBy: [{ isPrimary: 'desc' }, { startsOn: 'desc' }],
@@ -448,26 +450,34 @@ export async function applyCanonicalCompensationChange(
       );
       affectedPeriodsSet.add(`${monthName} ${p.year}`);
 
+      const prorated = computeProratedGrossMinor(
+        newGrossMinor,
+        employee.resumptionDate,
+        p.year,
+        p.month
+      );
+      const itemGrossMinor = prorated.grossMinor;
+
       const newNet =
-        newGrossMinor > it.employeeDeductionsMinor
-          ? newGrossMinor - it.employeeDeductionsMinor
+        itemGrossMinor > it.employeeDeductionsMinor
+          ? itemGrossMinor - it.employeeDeductionsMinor
           : BigInt(0);
 
       await tx.payrollItem.update({
         where: { id: it.id },
         data: {
-          grossMinor: newGrossMinor,
+          grossMinor: itemGrossMinor,
           netMinor: newNet,
         },
       });
 
       await tx.payrollItemAllocation.deleteMany({ where: { itemId: it.id } });
-      if (newGrossMinor > BigInt(0)) {
+      if (itemGrossMinor > BigInt(0)) {
         await tx.payrollItemAllocation.create({
           data: {
             itemId: it.id,
             subsidiaryId: payrollSubsidiaryId,
-            allocableCostMinor: newGrossMinor,
+            allocableCostMinor: itemGrossMinor,
             percentage: 100,
           },
         });

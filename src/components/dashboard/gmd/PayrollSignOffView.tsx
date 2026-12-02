@@ -55,6 +55,9 @@ interface PayrollItem {
   primarySubsidiary?: string;
   isOfflineStaff?: boolean;
   isNewStaff?: boolean;
+  isProrated?: boolean;
+  prorationLabel?: string | null;
+  fullGrossFormatted?: string | null;
   salaryDeltaMinor?: number;
   salaryDeltaFormatted?: string | null;
   salaryChangeReason?: string | null;
@@ -1391,6 +1394,14 @@ export function PayrollSignOffView({
                       {item.isNewStaff && (
                         <span style={{ fontSize: '8.5px', fontWeight: 700, padding: '1px 5px', borderRadius: 4, background: '#dbeafe', color: '#1d4ed8', border: '1px solid #bfdbfe' }}>
                           🆕 New Staff
+                        </span>
+                      )}
+                      {item.isProrated && item.prorationLabel && (
+                        <span
+                          title={item.fullGrossFormatted ? `Prorated from full salary ${item.fullGrossFormatted}` : 'Prorated by resumption date'}
+                          style={{ fontSize: '8.5px', fontWeight: 700, padding: '1px 5px', borderRadius: 4, background: '#fff7ed', color: '#c2410c', border: '1px solid #fed7aa' }}
+                        >
+                          📅 {item.prorationLabel}
                         </span>
                       )}
                       {item.isOfflineStaff && (

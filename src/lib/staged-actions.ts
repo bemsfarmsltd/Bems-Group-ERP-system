@@ -1,3 +1,4 @@
+import { computeProratedGrossMinor } from './payroll-proration';
 import { assertGroupIdentityUpdate } from '@/lib/organization-identity';
 import {walletRequestFunding} from '@/lib/wallet/accountability';
 import {createFundedEnvelopeTx} from '@/lib/wallet/core';
@@ -3665,7 +3666,14 @@ export async function executeBusinessCommand(tx: Prisma.TransactionClient, input
         for (const staff of eligibleStaff) {
           const agreement = staff.employmentAgreements[0];
           const comp = agreement.compensations[0];
-          const grossMinor = comp.grossMinor;
+          const proration = computeProratedGrossMinor(
+            comp.grossMinor,
+            staff.resumptionDate,
+            year,
+            month
+          );
+          const grossMinor = proration.grossMinor;
+          if (grossMinor <= BigInt(0)) continue;
           const attendanceStats = attendanceDeductionsByEmployee.get(staff.id);
           const adjustmentStats = adjustmentDeductionsByEmployee.get(staff.id);
           const combined = computeCombinedItemDeductionMinor(

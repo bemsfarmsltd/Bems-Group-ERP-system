@@ -1,3 +1,4 @@
+import { computeProratedGrossMinor } from '@/lib/payroll-proration';
 import { executeDashboardCommand } from '@/lib/staged-actions';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
@@ -153,6 +154,7 @@ export async function GET(req: NextRequest) {
                     avatarUrl: true,
                     isOfflineStaff: true,
                     createdAt: true,
+                    resumptionDate: true,
                     bankName: true,
                     accountNumber: true,
                     accountName: true,
@@ -278,36 +280,56 @@ export async function GET(req: NextRequest) {
 
     const isAutoPaidPeriod = period.year === 2026 && (period.month === 11 || period.month === 10);
 
-    // Sync live combined deductions (attendance + approved goal/SLA adjustments) onto open SUBMITTED batch items
+    // Sync live proration + combined deductions (attendance + approved goal/SLA adjustments) onto open SUBMITTED batch items
     if (!isAutoPaidPeriod && batch.status === 'SUBMITTED') {
+      let syncedTotalGross = BigInt(0);
       let syncedTotalNet = BigInt(0);
       let anyItemSynced = false;
       for (const item of batch.items) {
+        const fullCompGross = item.employee.employmentAgreements?.[0]?.compensations?.[0]?.grossMinor ?? item.grossMinor;
+        const proration = computeProratedGrossMinor(
+          fullCompGross,
+          item.employee.resumptionDate,
+          period.year,
+          period.month
+        );
+        const targetGross = proration.grossMinor;
+        syncedTotalGross += targetGross;
+
         const attStats = attendanceDeductionByEmployee.get(item.employee.id);
         const adjStats = adjustmentDeductionByEmployee.get(item.employee.id);
         const combined = computeCombinedItemDeductionMinor(
-          item.grossMinor,
+          targetGross,
           attStats?.totalPercent || 0,
           adjStats?.totalMinor || 0
         );
         const targetDed = BigInt(combined.totalDeductionMinor);
         const targetNet = BigInt(combined.netMinor);
         syncedTotalNet += targetNet;
-        if (item.employeeDeductionsMinor !== targetDed || item.netMinor !== targetNet) {
+        if (item.grossMinor !== targetGross || item.employeeDeductionsMinor !== targetDed || item.netMinor !== targetNet) {
           anyItemSynced = true;
           await prisma.payrollItem.update({
             where: { id: item.id },
-            data: { employeeDeductionsMinor: targetDed, netMinor: targetNet },
+            data: { grossMinor: targetGross, employeeDeductionsMinor: targetDed, netMinor: targetNet },
           }).catch(() => {});
+          if (item.grossMinor !== targetGross && item.allocations.length === 1) {
+            await prisma.payrollItemAllocation.update({
+              where: { id: item.allocations[0].id },
+              data: { allocableCostMinor: targetGross },
+            }).catch(() => {});
+            item.allocations[0].allocableCostMinor = targetGross;
+          }
+          item.grossMinor = targetGross;
           item.employeeDeductionsMinor = targetDed;
           item.netMinor = targetNet;
         }
       }
-      if (anyItemSynced || batch.totalNetMinor !== syncedTotalNet) {
+      if (anyItemSynced || batch.totalGrossMinor !== syncedTotalGross || batch.totalNetMinor !== syncedTotalNet) {
         await prisma.payrollBatch.update({
           where: { id: batch.id },
-          data: { totalNetMinor: syncedTotalNet },
+          data: { totalGrossMinor: syncedTotalGross, totalNetMinor: syncedTotalNet },
         }).catch(() => {});
+        batch.totalGrossMinor = syncedTotalGross;
         batch.totalNetMinor = syncedTotalNet;
       }
     }
@@ -393,6 +415,17 @@ export async function GET(req: NextRequest) {
       const prevComp = comps[1];
       const salaryDeltaMinor = latestComp && prevComp ? Number(latestComp.grossMinor) - Number(prevComp.grossMinor) : 0;
       const isNewStaff = new Date(item.employee.createdAt) >= new Date(period.startsOn.getTime() - 15 * 24 * 60 * 60 * 1000);
+      const proration = computeProratedGrossMinor(
+        latestComp?.grossMinor ?? item.grossMinor,
+        item.employee.resumptionDate,
+        period.year,
+        period.month
+      );
+      const isProrated = !isAutoPaidPeriod && proration.isProrated;
+      const prorationLabel = isProrated && item.employee.resumptionDate
+        ? `${proration.workedDays}/${proration.totalDays}d · Resumed ${new Date(item.employee.resumptionDate).toISOString().slice(0, 10)}`
+        : null;
+      const fullGrossFormatted = isProrated ? formatNaira(proration.fullGrossMinor) : null;
 
       const resolvedItemStatus = isAutoPaidPeriod || batch.status === 'PAID' ? 'PAID' : item.status;
       const resolvedPaymentStatus =
@@ -414,6 +447,9 @@ export async function GET(req: NextRequest) {
         avatarUrl: item.employee.avatarUrl || null,
         isOfflineStaff: Boolean(item.employee.isOfflineStaff),
         isNewStaff,
+        isProrated,
+        prorationLabel,
+        fullGrossFormatted,
         salaryDeltaMinor,
         salaryDeltaFormatted: salaryDeltaMinor !== 0 ? `${salaryDeltaMinor > 0 ? '+' : ''}${formatNaira(salaryDeltaMinor)}` : null,
         salaryChangeReason: latestComp?.changeReason || null,
