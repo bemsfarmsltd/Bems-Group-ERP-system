@@ -217,6 +217,9 @@ export async function POST(request: Request) {
       await notifyApprovalRequired({
         requestNumber: newRequest.requestNumber,
         title: titleStr,
+        description: descStr,
+        category,
+        seniorStaffName: resolvedSeniorStaffName,
         amountMinor: Number(amountMinor),
         approverRole: initialApproverRole,
         requesterName: actor.legalName,

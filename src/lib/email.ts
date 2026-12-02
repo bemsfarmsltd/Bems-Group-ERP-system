@@ -630,7 +630,10 @@ export async function sendGmdRequisitionAlert(params: {
   requestNumber: string;
   requesterName: string;
   subsidiaryName: string;
+  title?: string;
+  description?: string | null;
   category: string;
+  seniorStaffName?: string | null;
   amountMinor: number;
   justification: string;
   approverRole: string;
@@ -662,9 +665,21 @@ export async function sendGmdRequisitionAlert(params: {
           <td style="padding: 8px 0; color: #0f172a; font-weight: 600; text-align: right;">${params.subsidiaryName}</td>
         </tr>
         <tr>
+          <td style="padding: 8px 0; color: #64748b; font-weight: 500;">Request Name:</td>
+          <td style="padding: 8px 0; color: #0f172a; font-weight: 700; text-align: right;">${params.title || params.category}</td>
+        </tr>
+        <tr>
           <td style="padding: 8px 0; color: #64748b; font-weight: 500;">Category:</td>
           <td style="padding: 8px 0; color: #0f172a; font-weight: 600; text-align: right;">${params.category}</td>
         </tr>
+        ${params.description ? `<tr>
+          <td style="padding: 8px 0; color: #64748b; font-weight: 500; vertical-align: top;">Description:</td>
+          <td style="padding: 8px 0; color: #334155; text-align: right; max-width: 280px;">${params.description}</td>
+        </tr>` : ''}
+        ${params.seniorStaffName ? `<tr>
+          <td style="padding: 8px 0; color: #64748b; font-weight: 500;">Senior Staff Aware:</td>
+          <td style="padding: 8px 0; color: #0f172a; font-weight: 600; text-align: right;">${params.seniorStaffName}</td>
+        </tr>` : ''}
         <tr>
           <td style="padding: 8px 0; color: #64748b; font-weight: 500;">Target Approval Gate:</td>
           <td style="padding: 8px 0; color: #0f172a; font-weight: 600; text-align: right;">${params.approverRole}</td>

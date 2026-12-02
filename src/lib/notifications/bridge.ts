@@ -479,6 +479,9 @@ export async function dispatchNotificationBridge(payload: NotificationPayload): 
 export async function notifyApprovalRequired(params: {
   requestNumber: string;
   title: string;
+  description?: string | null;
+  category?: string;
+  seniorStaffName?: string | null;
   amountMinor: number;
   approverRole: string;
   requesterName: string;
@@ -554,7 +557,10 @@ export async function notifyApprovalRequired(params: {
           requestNumber: params.requestNumber,
           requesterName: params.requesterName,
           subsidiaryName: params.subsidiaryName || "BEMS Group",
-          category: params.title,
+          title: params.title,
+          description: params.description || null,
+          category: params.category || "Expenditure Request",
+          seniorStaffName: params.seniorStaffName || null,
           amountMinor: params.amountMinor,
           justification: params.justification || "Official expenditure request awaiting review.",
           approverRole: params.approverRole,
