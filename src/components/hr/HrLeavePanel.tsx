@@ -647,7 +647,7 @@ export default function HrLeavePanel({
                         key={lv.id}
                         onClick={() => {
                           setSelectedLeave(lv);
-                          setReviewNoteInput(lv.reviewNote || '');
+                          setReviewNoteInput('');
                         }}
                         className="hover:bg-slate-50/70 cursor-pointer"
                       >
@@ -690,7 +690,7 @@ export default function HrLeavePanel({
                               type="button"
                               onClick={() => {
                                 setSelectedLeave(lv);
-                                setReviewNoteInput(lv.reviewNote || '');
+                                setReviewNoteInput('');
                               }}
                               className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                             >
@@ -982,16 +982,16 @@ export default function HrLeavePanel({
         );
         return (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+            className="fixed inset-0 z-[999] flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4"
             onClick={() => setSelectedLeave(null)}
           >
             <div
-              className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto"
+              className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white shadow-2xl flex flex-col max-h-[86vh] overflow-hidden"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+              <div className="flex items-start justify-between gap-3 border-b border-slate-200 bg-slate-50/70 px-6 py-4 shrink-0">
                 <div>
-                  <div className="text-xs font-bold uppercase tracking-wider" style={{ color: activeBrandColor }}>
+                  <div className="text-[11px] font-extrabold uppercase tracking-wider" style={{ color: activeBrandColor }}>
                     Leave Request Dossier
                   </div>
                   <h3 className="text-lg font-bold text-slate-900 mt-0.5">{selectedLeave.employeeName}</h3>
@@ -999,10 +999,15 @@ export default function HrLeavePanel({
                     {selectedLeave.employeeNumber} · {selectedLeave.jobTitle || 'Staff'} · {selectedLeave.department} ({selectedLeave.subsidiary})
                   </p>
                 </div>
-                <button onClick={() => setSelectedLeave(null)} className="text-slate-400 hover:text-slate-600">
-                  <X className="h-5 w-5" />
+                <button
+                  onClick={() => setSelectedLeave(null)}
+                  className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-50"
+                >
+                  <X className="h-4 w-4" />
                 </button>
               </div>
+
+              <div className="overflow-y-auto px-6 py-5 space-y-4">
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
@@ -1108,17 +1113,25 @@ export default function HrLeavePanel({
                   </div>
 
                   {selectedLeave.status === 'APPROVED' && (
-                    <div className="space-y-3 pt-2 border-t border-slate-100">
+                    <div className="rounded-xl border border-rose-200/80 bg-rose-50/40 p-4 space-y-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-bold text-slate-900">Manage Approved Leave</div>
+                          <p className="text-[11px] text-slate-600 mt-0.5">
+                            Ending early or revoking clears auto-synced <span className="font-semibold">ON_LEAVE</span> attendance records for unused days and restores the staff member&apos;s leave balance.
+                          </p>
+                        </div>
+                      </div>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          Reason for Ending / Revoking Leave (Optional)
+                        <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-600 mb-1">
+                          Reason / Note (Optional)
                         </label>
                         <textarea
                           rows={2}
                           value={reviewNoteInput}
                           onChange={(e) => setReviewNoteInput(e.target.value)}
                           placeholder="e.g. Staff resumed early, test leave cancelled, or dates rescheduled..."
-                          className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900"
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-orange-500 focus:outline-none"
                         />
                       </div>
                       <div className="flex flex-wrap justify-end gap-2">
@@ -1127,7 +1140,7 @@ export default function HrLeavePanel({
                             type="button"
                             disabled={busyId === selectedLeave.id}
                             onClick={() => void handleEndLeave(selectedLeave.id, 'END_EARLY', reviewNoteInput)}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
                           >
                             End Leave Today
                           </button>
@@ -1136,7 +1149,7 @@ export default function HrLeavePanel({
                           type="button"
                           disabled={busyId === selectedLeave.id}
                           onClick={() => void handleEndLeave(selectedLeave.id, 'REVOKE', reviewNoteInput)}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50 shadow-xs"
                         >
                           <XCircle className="h-3.5 w-3.5" /> Revoke / Cancel Leave
                         </button>
@@ -1145,6 +1158,7 @@ export default function HrLeavePanel({
                   )}
                 </div>
               )}
+              </div>
             </div>
           </div>
         );
