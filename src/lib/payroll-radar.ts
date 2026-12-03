@@ -65,7 +65,14 @@ export async function evaluatePaydayRadar(): Promise<PaydayRadarStatus> {
 
   const latestBatch = period?.batches[0] || null;
   const batchStatus = latestBatch?.status || null;
-  const isRadarActive = daysRemaining >= 0 && daysRemaining <= 7 && batchStatus !== 'PAID' && batchStatus !== 'WALLET_CREDITED';
+  const isSettledBatch = Boolean(batchStatus && ['PAID', 'WALLET_CREDITED', 'DISBURSED'].includes(batchStatus));
+  const hasExecutedRelease = !isSettledBatch && latestBatch
+    ? Boolean(await prisma.walletReleaseProposal.findFirst({
+        where: { sourceType: 'PAYROLL_BATCH', sourceId: latestBatch.id, status: 'EXECUTED' },
+        select: { id: true },
+      }))
+    : false;
+  const isRadarActive = daysRemaining >= 0 && daysRemaining <= 7 && !isSettledBatch && !hasExecutedRelease;
 
   let notifiedToday = false;
 

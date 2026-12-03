@@ -1,10 +1,12 @@
 import { prisma } from '@/lib/prisma';
 import { sendEmail } from '@/lib/email';
 import { getLagosTime, isWeeklyOffDay } from '@/lib/attendance/token';
+import { formatPayrollPeriodLabel } from '@/lib/payroll-proration';
 
 const SETTING_KEY = 'PAYDAY_REMINDER_LAST_SENT_DATE';
 const PAYDAY_DAY = 3;
 const WINDOW_DAYS = 7;
+const SETTLED_BATCH_STATUSES = new Set(['PAID', 'WALLET_CREDITED', 'DISBURSED']);
 
 function escapeHtml(value: string): string {
   return value
@@ -31,14 +33,14 @@ export function resolvePaydayWindow(lagosDate: string) {
   const todayUtc = Date.UTC(y, m - 1, d);
   const paydayUtc = Date.UTC(payYear, payMonth - 1, PAYDAY_DAY);
   const daysRemaining = Math.round((paydayUtc - todayUtc) / 86_400_000);
-  const periodName = `${new Intl.DateTimeFormat('en', { month: 'long', timeZone: 'UTC' }).format(new Date(paydayUtc))} ${payYear}`;
+  const periodName = formatPayrollPeriodLabel(payYear, payMonth);
   const paydayLabel = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(paydayUtc));
   return { payYear, payMonth, daysRemaining, periodName, paydayLabel, inWindow: daysRemaining >= 0 && daysRemaining <= WINDOW_DAYS };
 }
 
 /**
  * Daily 7-day payday reminder (email + in-app) to the GMD and Super Admin.
- * Runs from 7 days before the 3rd through payday, stops once the batch is PAID,
+ * Runs from 7 days before the 3rd through payday, stops once the batch is PAID, WALLET_CREDITED, or DISBURSED,
  * and is idempotent per Lagos calendar day (persisted in WorkspaceSetting).
  */
 export async function sendPaydayReminder({ force = false }: { force?: boolean } = {}) {
@@ -59,7 +61,18 @@ export async function sendPaydayReminder({ force = false }: { force?: boolean } 
     include: { batches: { orderBy: [{ version: 'desc' }, { createdAt: 'desc' }], take: 1, include: { items: { select: { employeeId: true, grossMinor: true } } } } },
   });
   const batch = period?.batches[0] || null;
-  if (batch?.status === 'PAID') return { ok: true, skipped: true, reason: `${win.periodName} batch already PAID.` };
+  if (batch && SETTLED_BATCH_STATUSES.has(batch.status)) {
+    return { ok: true, skipped: true, reason: `${win.periodName} batch already settled (${batch.status}).` };
+  }
+  if (batch) {
+    const executedProposal = await prisma.walletReleaseProposal.findFirst({
+      where: { sourceType: 'PAYROLL_BATCH', sourceId: batch.id, status: 'EXECUTED' },
+      select: { id: true },
+    });
+    if (executedProposal) {
+      return { ok: true, skipped: true, reason: `${win.periodName} payroll wallet release already executed.` };
+    }
+  }
 
   // Same deduction basis as Hybrid Payroll: previous month's attendance, 2%/5% of MONTHLY gross, capped at 100%,
   // excluding approved excuses and weekly off-days.
@@ -146,7 +159,7 @@ export async function sendPaydayReminder({ force = false }: { force?: boolean } 
           <div style="margin:20px 0 4px;">
             <a href="${link}" style="display:inline-block;background:#ea580c;color:#ffffff;font-weight:700;font-size:13px;padding:10px 18px;border-radius:10px;text-decoration:none;">Open Hybrid Payroll →</a>
           </div>
-          <p style="margin:16px 0 0;font-size:12px;color:#64748b;">You will receive this reminder daily at 8:00 AM until payday or until the batch is marked Paid.</p>
+          <p style="margin:16px 0 0;font-size:12px;color:#64748b;">You will receive this reminder daily at 8:00 AM until payday or until payroll is credited to staff wallets or marked Paid.</p>
         </div>
       </div>
     </div>`;

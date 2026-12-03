@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { sendEmail, getExecutiveRecipients } from "@/lib/email";
 import { dispatchNotificationBridge, resolveGmdNotificationTarget } from "@/lib/notifications/bridge";
+import { formatPayrollPeriodLabel } from "@/lib/payroll-proration";
 
 const DIGEST_SETTING_KEY = "MORNING_DIGEST_LAST_SENT_DATE";
 
@@ -226,7 +227,7 @@ export async function buildAndSendGmdMorningDigest(options?: { force?: boolean }
   } else {
     if (pendingPayrollBatches.length > 0) {
       for (const b of pendingPayrollBatches.slice(0, 2)) {
-        const periodLabel = b.period ? `${b.period.month}/${b.period.year}` : b.status;
+        const periodLabel = b.period ? formatPayrollPeriodLabel(b.period.year, b.period.month) : b.status;
         lines.push(
           `  – Payroll Batch (${periodLabel}): *${formatNaira(b.totalNetMinor)}* awaiting sign-off`
         );
