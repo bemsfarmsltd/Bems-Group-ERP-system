@@ -1076,3 +1076,77 @@ export async function sendSalaryWalletCreditedEmail(params: {
   });
 }
 
+export async function sendSalaryWithdrawalReminderEmail(params: {
+  to: string;
+  recipientName: string;
+  employeeNumber: string;
+  periodName: string;
+  netMinor: number;
+  withdrawnMinor: number;
+  unwithdrawnMinor: number;
+  triggeredByName: string;
+}) {
+  const staffAppUrl = `${APP_URL}/staff-app`;
+  const walletUrl = `${APP_URL}/wallet`;
+  const netFormatted = `₦${(params.netMinor / 100).toLocaleString('en-NG', { minimumFractionDigits: 2 })}`;
+  const withdrawnFormatted = `₦${(params.withdrawnMinor / 100).toLocaleString('en-NG', { minimumFractionDigits: 2 })}`;
+  const unwithdrawnFormatted = `₦${(params.unwithdrawnMinor / 100).toLocaleString('en-NG', { minimumFractionDigits: 2 })}`;
+  const isPartial = params.withdrawnMinor > 0;
+  const subject = `🔔 Reminder: Withdraw your ${params.periodName} Salary (${unwithdrawnFormatted} ready in BEMS Wallet)`;
+
+  const content = `
+    <h2 style="margin: 0 0 12px; font-size: 19px; font-weight: 800; color: #0f172a;">
+      Your ${params.periodName} Salary Is Ready for Withdrawal
+    </h2>
+    <p style="margin: 0 0 16px; color: #475569; font-size: 14px; line-height: 1.5;">
+      Hello <strong>${params.recipientName}</strong>, this is a friendly reminder from <strong>BEMS Group Finance</strong> (${params.triggeredByName}) that your approved <strong>${params.periodName}</strong> salary ${isPartial ? 'still has an unwithdrawn balance' : 'is sitting'} in your <strong>BEMS Wallet</strong> ready for instant bank withdrawal.
+    </p>
+
+    <div style="background: #fff7ed; border: 1px solid #fed7aa; border-left: 4px solid #ea580c; border-radius: 8px; padding: 18px; margin: 20px 0;">
+      <table style="width: 100%; border-collapse: collapse; font-size: 13.5px;">
+        <tr>
+          <td style="padding: 6px 0; color: #64748b; width: 170px;">Payroll Period:</td>
+          <td style="padding: 6px 0; color: #0f172a; font-weight: 700;">${params.periodName}</td>
+        </tr>
+        <tr>
+          <td style="padding: 6px 0; color: #64748b;">Staff Wallet ID:</td>
+          <td style="padding: 6px 0; color: #0f172a; font-weight: 700; font-family: monospace;">WLT-${params.employeeNumber}</td>
+        </tr>
+        <tr>
+          <td style="padding: 6px 0; color: #64748b;">Net Salary Credited:</td>
+          <td style="padding: 6px 0; color: #0f172a; font-weight: 700;">${netFormatted}</td>
+        </tr>
+        ${isPartial ? `<tr>
+          <td style="padding: 6px 0; color: #64748b;">Already Withdrawn:</td>
+          <td style="padding: 6px 0; color: #059669; font-weight: 700;">${withdrawnFormatted}</td>
+        </tr>` : ''}
+        <tr>
+          <td style="padding: 8px 0 4px; color: #9a3412; font-weight: 800;">Available to Withdraw:</td>
+          <td style="padding: 8px 0 4px; color: #ea580c; font-weight: 900; font-size: 16px;">${unwithdrawnFormatted}</td>
+        </tr>
+      </table>
+    </div>
+
+    <p style="margin: 16px 0 0; color: #475569; font-size: 13px; line-height: 1.5;">
+      Open the <strong>BEMS Staff App</strong> (<a href="${staffAppUrl}" style="color: #ea580c; font-weight: 700;">${staffAppUrl}</a>) or the web wallet (<a href="${walletUrl}" style="color: #ea580c; font-weight: 700;">${walletUrl}</a>), select the <strong>Salary</strong> channel, and withdraw to your verified personal bank account at <strong>₦0.00 fee</strong> (company covers Monnify transfer charges).
+    </p>
+  `;
+
+  return sendEmail({
+    to: params.to,
+    subject,
+    eventType: 'SALARY_WITHDRAWAL_REMINDER',
+    text: `Reminder: ${unwithdrawnFormatted} from your ${params.periodName} salary is ready to withdraw in your BEMS Wallet (WLT-${params.employeeNumber}). Open ${staffAppUrl} or ${walletUrl}, select the Salary channel, and withdraw to your bank at ₦0.00 transfer fee.`,
+    html: wrapEmailTemplate({
+      title: `Withdraw Your ${params.periodName} Salary`,
+      preheader: `${unwithdrawnFormatted} from your ${params.periodName} salary is ready in your BEMS Wallet`,
+      badge: 'SALARY WITHDRAWAL REMINDER',
+      content,
+      callToAction: {
+        label: 'Open BEMS Staff App & Withdraw →',
+        url: staffAppUrl,
+      },
+    }),
+  });
+}
+

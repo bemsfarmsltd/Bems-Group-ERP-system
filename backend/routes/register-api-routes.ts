@@ -4,6 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import { mountNextRoute, type NextRouteModule } from '../next-route-adapter';
 
 import * as financeAccountingRoute from "../api/finance/accounting/route";
+import * as financeReportStudioSalaryNotifyRoute from "../api/finance/report-studio/salary-notify/route";
 import * as financeReportStudioRoute from "../api/finance/report-studio/route";
 import * as recurringAutopayRoute from "../api/requests/[requestNumber]/recurring-autopay/route";
 import * as requestPayoutHoldRoute from "../api/requests/[requestNumber]/payout-hold/route";
@@ -503,6 +504,7 @@ export function registerAllNextApiRoutes(app: FastifyInstance): void {
   mountNextRoute(app, "/api/wallet/envelopes", route_202 as unknown as NextRouteModule);
   mountNextRoute(app, "/api/wallet/funding/refresh", route_203 as unknown as NextRouteModule);
   mountNextRoute(app, "/api/finance/accounting", financeAccountingRoute as unknown as NextRouteModule);
+  mountNextRoute(app, "/api/finance/report-studio/salary-notify", financeReportStudioSalaryNotifyRoute as unknown as NextRouteModule);
   mountNextRoute(app, "/api/finance/report-studio", financeReportStudioRoute as unknown as NextRouteModule);
   mountNextRoute(app, "/api/requests/[requestNumber]/recurring-autopay", recurringAutopayRoute as unknown as NextRouteModule);
   mountNextRoute(app, "/api/requests/[requestNumber]/payout-hold", requestPayoutHoldRoute as unknown as NextRouteModule);

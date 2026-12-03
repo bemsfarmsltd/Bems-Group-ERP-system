@@ -4,10 +4,30 @@ import { getAllowedSubsidiariesForModule, hasCategoryAccess } from '@/lib/admin-
 import { resolveAuthorizedOrganizationScope } from '@/lib/organizations';
 import { prisma } from '@/lib/prisma';
 import { invalid } from '@/lib/finance/ledger';
+import { formatPayrollPeriodLabel } from '@/lib/payroll-proration';
+import { parseOfflinePayrollIdempotencyKey } from '@/lib/wallet/transfer-authorization';
+import {
+  classifySalaryWithdrawalState,
+  summarizeSalaryReportRows,
+  type SalaryReportRow,
+  type SalaryWithdrawalStatus,
+} from '@/lib/finance/salary-report';
 
 export const dynamic = 'force-dynamic';
 
-type ReportView = 'ENTITIES' | 'STAFF' | 'ACCOUNTS' | 'PAYMENT_TYPES' | 'CATEGORIES' | 'RECURRING';
+type ReportView = 'ENTITIES' | 'STAFF' | 'ACCOUNTS' | 'PAYMENT_TYPES' | 'CATEGORIES' | 'RECURRING' | 'SALARY';
+
+const SALARY_STATUS_SORT_ORDER: Record<SalaryWithdrawalStatus, number> = {
+  DIRECT_FAILED: 0,
+  NOT_WITHDRAWN: 1,
+  PARTIALLY_WITHDRAWN: 2,
+  IN_TRANSIT: 3,
+  DIRECT_PENDING: 4,
+  AWAITING_RELEASE: 5,
+  WITHDRAWN: 6,
+  DIRECT_SETTLED: 7,
+  PAID_LEGACY: 8,
+};
 
 function resolvePeriodRange(periodParam: string | null, fromParam: string | null, toParam: string | null) {
   const now = new Date();
@@ -182,7 +202,7 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const scope = url.searchParams.get('scope');
     const rawView = (url.searchParams.get('view') || 'ENTITIES').toUpperCase();
-    const view: ReportView = (['ENTITIES', 'STAFF', 'ACCOUNTS', 'PAYMENT_TYPES', 'CATEGORIES', 'RECURRING'].includes(rawView)
+    const view: ReportView = (['ENTITIES', 'STAFF', 'ACCOUNTS', 'PAYMENT_TYPES', 'CATEGORIES', 'RECURRING', 'SALARY'].includes(rawView)
       ? rawView
       : 'ENTITIES') as ReportView;
 
@@ -208,6 +228,413 @@ export async function GET(request: Request) {
 
     const orgIds = organizations.map((o) => o.id);
     const orgMap = new Map(organizations.map((o) => [o.id, o]));
+
+    if (view === 'SALARY') {
+      const requestedPayrollPeriodId = (url.searchParams.get('payrollPeriodId') || '').trim();
+      const orgIdSet = new Set(orgIds);
+
+      const allBatches = await prisma.payrollBatch.findMany({
+        where: {
+          status: { not: 'CANCELED' },
+          items: { some: {} },
+        },
+        select: {
+          id: true,
+          periodId: true,
+          version: true,
+          status: true,
+          approvedAt: true,
+          createdAt: true,
+          period: {
+            select: { id: true, year: true, month: true },
+          },
+        },
+        orderBy: [
+          { period: { year: 'desc' } },
+          { period: { month: 'desc' } },
+          { version: 'desc' },
+        ],
+      });
+
+      // Keep the latest active batch version per payroll period
+      const latestBatchByPeriod = new Map<string, (typeof allBatches)[number]>();
+      for (const b of allBatches) {
+        if (!latestBatchByPeriod.has(b.periodId)) {
+          latestBatchByPeriod.set(b.periodId, b);
+        }
+      }
+
+      const dedupedBatches = Array.from(latestBatchByPeriod.values());
+      const availablePayrollPeriods = dedupedBatches.map((b) => ({
+        id: b.period.id,
+        year: b.period.year,
+        month: b.period.month,
+        label: formatPayrollPeriodLabel(b.period.year, b.period.month),
+        batchStatus: b.status,
+      }));
+
+      let selectedBatches = dedupedBatches;
+      let selectedPayrollPeriodId = 'ALL';
+
+      if (requestedPayrollPeriodId && requestedPayrollPeriodId !== 'ALL') {
+        selectedBatches = dedupedBatches.filter((b) => b.period.id === requestedPayrollPeriodId);
+        selectedPayrollPeriodId = requestedPayrollPeriodId;
+      } else if (period.key !== 'ALL_TIME') {
+        const matchedByRange = dedupedBatches.filter((b) => {
+          const anchor = b.approvedAt ?? new Date(Date.UTC(b.period.year, b.period.month - 1, 3, 12, 0, 0));
+          return (
+            (anchor >= period.start && anchor <= period.end) ||
+            (b.createdAt >= period.start && b.createdAt <= period.end)
+          );
+        });
+        if (matchedByRange.length > 0) {
+          selectedBatches = matchedByRange;
+          if (matchedByRange.length === 1) selectedPayrollPeriodId = matchedByRange[0].period.id;
+        } else if (period.key === 'THIS_MONTH' && dedupedBatches.length > 0) {
+          // Default to latest active/credited payroll period when opening This Month before payday
+          selectedBatches = [dedupedBatches[0]];
+          selectedPayrollPeriodId = dedupedBatches[0].period.id;
+        } else {
+          selectedBatches = [];
+        }
+      }
+
+      const selectedBatchIds = selectedBatches.map((b) => b.id);
+      const payrollItems = selectedBatchIds.length
+        ? await prisma.payrollItem.findMany({
+            where: { batchId: { in: selectedBatchIds } },
+            include: {
+              batch: {
+                select: {
+                  id: true,
+                  status: true,
+                  periodId: true,
+                  period: { select: { id: true, year: true, month: true } },
+                },
+              },
+              employee: {
+                select: {
+                  id: true,
+                  legalName: true,
+                  employeeNumber: true,
+                  workEmail: true,
+                  status: true,
+                  isOfflineStaff: true,
+                  assignments: {
+                    where: { status: 'ACTIVE' },
+                    orderBy: [{ isPrimary: 'desc' }, { startsOn: 'desc' }],
+                    take: 1,
+                    select: { subsidiaryId: true },
+                  },
+                },
+              },
+              allocations: {
+                select: { subsidiaryId: true },
+                take: 1,
+              },
+              disbursement: {
+                select: { id: true, paidAt: true, status: true },
+              },
+            },
+          })
+        : [];
+
+      const scopedItems = payrollItems.filter((item) => {
+        const subId = item.allocations[0]?.subsidiaryId || item.employee.assignments[0]?.subsidiaryId;
+        return Boolean(subId && orgIdSet.has(subId));
+      });
+
+      const scopedItemIds = scopedItems.map((i) => i.id);
+      const scopedEmpIds = [...new Set(scopedItems.map((i) => i.employeeId))];
+
+      const [creditLotRows, offlineWithdrawalRows, reminderRows] = scopedItemIds.length
+        ? await Promise.all([
+            prisma.$queryRaw<
+              Array<{
+                id: string;
+                payrollItemId: string;
+                organizationId: string;
+                amountMinor: bigint;
+                availableMinor: bigint;
+                heldMinor: bigint;
+                settledMinor: bigint;
+                createdAt: Date;
+              }>
+            >`
+              SELECT "id", "payrollItemId", "organizationId", "amountMinor", "availableMinor", "heldMinor", "settledMinor", "createdAt"
+              FROM "WalletCreditLot"
+              WHERE "category" = 'SALARY'
+                AND "payrollItemId" = ANY(${scopedItemIds}::text[])
+            `.catch(() => []),
+            prisma.$queryRaw<
+              Array<{
+                id: string;
+                employeeId: string;
+                reference: string;
+                status: string;
+                amountMinor: bigint;
+                feeMinor: bigint;
+                bankCode: string;
+                accountNumber: string;
+                accountName: string;
+                lastError: string | null;
+                idempotencyKey: string;
+                updatedAt: Date;
+              }>
+            >`
+              SELECT "id", "employeeId", "reference", "status", "amountMinor", "feeMinor", "bankCode", "accountNumber", "accountName", "lastError", "idempotencyKey", "updatedAt"
+              FROM "WalletWithdrawal"
+              WHERE "employeeId" = ANY(${scopedEmpIds}::text[])
+                AND "idempotencyKey" LIKE 'payroll:%'
+              ORDER BY "updatedAt" DESC
+            `.catch(() => []),
+            prisma.systemNotification
+              .findMany({
+                where: {
+                  employeeId: { in: scopedEmpIds },
+                  kind: 'SALARY_WITHDRAWAL_REMINDER',
+                },
+                select: { employeeId: true, createdAt: true, metadata: true },
+                orderBy: { createdAt: 'desc' },
+              })
+              .catch(() => []),
+          ])
+        : [[], [], []];
+
+      const lotIds = creditLotRows.map((l) => l.id);
+      const allocationRows = lotIds.length
+        ? await prisma.$queryRaw<
+            Array<{
+              creditLotId: string;
+              withdrawalId: string;
+              allocatedMinor: bigint;
+              reference: string;
+              status: string;
+              feeMinor: bigint;
+              bankCode: string;
+              accountNumber: string;
+              accountName: string;
+              lastError: string | null;
+              updatedAt: Date;
+            }>
+          >`
+            SELECT
+              a."creditLotId",
+              a."withdrawalId",
+              a."amountMinor" AS "allocatedMinor",
+              w."reference",
+              w."status",
+              w."feeMinor",
+              w."bankCode",
+              w."accountNumber",
+              w."accountName",
+              w."lastError",
+              w."updatedAt"
+            FROM "WalletWithdrawalAllocation" a
+            JOIN "WalletWithdrawal" w ON w."id" = a."withdrawalId"
+            WHERE a."creditLotId" = ANY(${lotIds}::text[])
+            ORDER BY w."updatedAt" DESC
+          `.catch(() => [])
+        : [];
+
+      const lotByPayrollItemId = new Map(creditLotRows.map((l) => [l.payrollItemId, l]));
+      const transfersByLotId = new Map<string, typeof allocationRows>();
+      for (const a of allocationRows) {
+        const list = transfersByLotId.get(a.creditLotId) || [];
+        list.push(a);
+        transfersByLotId.set(a.creditLotId, list);
+      }
+
+      const offlineTransfersByItemId = new Map<string, typeof offlineWithdrawalRows>();
+      for (const w of offlineWithdrawalRows) {
+        const parsed = parseOfflinePayrollIdempotencyKey(w.idempotencyKey);
+        if (!parsed) continue;
+        const list = offlineTransfersByItemId.get(parsed.payrollItemId) || [];
+        list.push(w);
+        offlineTransfersByItemId.set(parsed.payrollItemId, list);
+      }
+
+      const lastNotifiedByItemId = new Map<string, Date>();
+      const lastNotifiedByEmpId = new Map<string, Date>();
+      for (const r of reminderRows) {
+        const meta = (r.metadata && typeof r.metadata === 'object' ? r.metadata : null) as Record<string, any> | null;
+        if (meta?.payrollItemId && !lastNotifiedByItemId.has(String(meta.payrollItemId))) {
+          lastNotifiedByItemId.set(String(meta.payrollItemId), r.createdAt);
+        }
+        if (!lastNotifiedByEmpId.has(r.employeeId)) {
+          lastNotifiedByEmpId.set(r.employeeId, r.createdAt);
+        }
+      }
+
+      const now = new Date();
+      const salaryRows: SalaryReportRow[] = scopedItems.map((item) => {
+        const lot = lotByPayrollItemId.get(item.id) || null;
+        const subId = lot?.organizationId || item.allocations[0]?.subsidiaryId || item.employee.assignments[0]?.subsidiaryId || orgIds[0];
+        const org = orgMap.get(subId);
+
+        const linkedTransfers = item.employee.isOfflineStaff
+          ? (offlineTransfersByItemId.get(item.id) || []).map((w) => ({
+              id: w.id,
+              reference: w.reference,
+              status: w.status,
+              amountMinor: BigInt(w.amountMinor),
+              feeMinor: BigInt(w.feeMinor || 0),
+              bankCode: w.bankCode,
+              accountNumber: w.accountNumber,
+              accountName: w.accountName,
+              lastError: w.lastError,
+              updatedAt: w.updatedAt,
+            }))
+          : lot
+            ? (transfersByLotId.get(lot.id) || []).map((a) => ({
+                id: a.withdrawalId,
+                reference: a.reference,
+                status: a.status,
+                amountMinor: BigInt(a.allocatedMinor),
+                feeMinor: BigInt(a.feeMinor || 0),
+                bankCode: a.bankCode,
+                accountNumber: a.accountNumber,
+                accountName: a.accountName,
+                lastError: a.lastError,
+                updatedAt: a.updatedAt,
+              }))
+            : [];
+
+        const empFallbackReminder = lastNotifiedByEmpId.get(item.employeeId);
+        const lastNotifiedAt =
+          lastNotifiedByItemId.get(item.id) ||
+          (empFallbackReminder && lot && empFallbackReminder >= lot.createdAt ? empFallbackReminder : null);
+
+        const classified = classifySalaryWithdrawalState({
+          isOfflineStaff: Boolean(item.employee.isOfflineStaff),
+          payrollItemStatus: item.status,
+          batchStatus: item.batch.status,
+          netMinor: BigInt(item.netMinor),
+          hasManualDisbursement: Boolean(item.disbursement),
+          manualDisbursementPaidAt: item.disbursement?.paidAt ?? null,
+          workEmail: item.employee.workEmail,
+          employeeActive: ['ACTIVE', 'ON_LEAVE'].includes(item.employee.status),
+          creditLot: lot
+            ? {
+                amountMinor: BigInt(lot.amountMinor),
+                availableMinor: BigInt(lot.availableMinor),
+                heldMinor: BigInt(lot.heldMinor),
+                settledMinor: BigInt(lot.settledMinor),
+                createdAt: lot.createdAt,
+              }
+            : null,
+          transfers: linkedTransfers,
+          lastNotifiedAt,
+          now,
+        });
+
+        const denom = classified.creditedMinor > BigInt(0) ? classified.creditedMinor : BigInt(item.netMinor);
+        const settlementPct =
+          denom > BigInt(0) ? Math.min(100, Math.round((Number(classified.withdrawnMinor) / Number(denom)) * 100)) : 0;
+
+        return {
+          payrollItemId: item.id,
+          batchId: item.batch.id,
+          periodId: item.batch.period.id,
+          periodLabel: formatPayrollPeriodLabel(item.batch.period.year, item.batch.period.month),
+          paydayYear: item.batch.period.year,
+          paydayMonth: item.batch.period.month,
+          employeeId: item.employee.id,
+          employeeName: item.employee.legalName,
+          employeeNumber: item.employee.employeeNumber,
+          workEmail: item.employee.workEmail,
+          subsidiaryId: subId,
+          subsidiaryName: org?.legalName || 'BEMS Group',
+          subsidiaryCode: org?.code || 'BEMS',
+          isOfflineStaff: Boolean(item.employee.isOfflineStaff),
+          payrollItemStatus: item.status,
+          withdrawalStatus: classified.withdrawalStatus,
+          grossMinor: BigInt(item.grossMinor).toString(),
+          deductionsMinor: BigInt(item.employeeDeductionsMinor).toString(),
+          netMinor: BigInt(item.netMinor).toString(),
+          creditedMinor: classified.creditedMinor.toString(),
+          withdrawnMinor: classified.withdrawnMinor.toString(),
+          inTransitMinor: classified.inTransitMinor.toString(),
+          unwithdrawnMinor: classified.unwithdrawnMinor.toString(),
+          chargesMinor: classified.chargesMinor.toString(),
+          settlementPct,
+          creditedAt: classified.creditedAt,
+          withdrawnAt: classified.withdrawnAt,
+          lastNotifiedAt: classified.lastNotifiedAt,
+          notifyCooldownActive: classified.notifyCooldownActive,
+          canNotify: classified.canNotify,
+          transfers: linkedTransfers.map((t) => ({
+            id: t.id,
+            reference: t.reference,
+            status: t.status,
+            amountMinor: t.amountMinor.toString(),
+            feeMinor: t.feeMinor.toString(),
+            bankCode: t.bankCode,
+            accountNumber: t.accountNumber,
+            accountName: t.accountName,
+            lastError: t.lastError,
+            updatedAt: t.updatedAt instanceof Date ? t.updatedAt.toISOString() : String(t.updatedAt),
+          })),
+        };
+      });
+
+      salaryRows.sort((a, b) => {
+        const orderDiff = SALARY_STATUS_SORT_ORDER[a.withdrawalStatus] - SALARY_STATUS_SORT_ORDER[b.withdrawalStatus];
+        if (orderDiff !== 0) return orderDiff;
+        if (a.withdrawnAt && b.withdrawnAt && a.withdrawnAt !== b.withdrawnAt) {
+          return b.withdrawnAt.localeCompare(a.withdrawnAt);
+        }
+        return a.employeeName.localeCompare(b.employeeName);
+      });
+
+      const salarySummary = summarizeSalaryReportRows(salaryRows);
+      const scopeSlug = requested.isGroup ? 'ALL-SCOPES' : organizations[0].code;
+      const statementRef = `BEMS-REP-${period.key}-SALARY-${scopeSlug}`;
+
+      return walletJson({
+        view: 'SALARY',
+        statementRef,
+        period: {
+          key: period.key,
+          label: period.label,
+          from: period.fromIso,
+          to: period.toIso,
+        },
+        selectedPayrollPeriodId,
+        availablePayrollPeriods,
+        salarySummary,
+        salaryRows,
+        kpis: {
+          approvedGrossMinor: salarySummary.creditedMinor,
+          chargesMinor: salarySummary.chargesMinor,
+          netSettledMinor: salarySummary.withdrawnMinor,
+          pendingMinor: (BigInt(salarySummary.unwithdrawnMinor) + BigInt(salarySummary.inTransitMinor)).toString(),
+          walletCreditedMinor: salarySummary.unwithdrawnMinor,
+          awaitingReleaseMinor: salarySummary.inTransitMinor,
+          totalRequestedMinor: salarySummary.totalNetMinor,
+          settledTxCount: salarySummary.withdrawnStaffCount,
+          totalTxCount: salarySummary.totalStaffCount,
+          settlementPct: salarySummary.withdrawalPct,
+          accountabilityClosedCount: salarySummary.withdrawnStaffCount,
+          accountabilityTotalCount: salarySummary.totalStaffCount,
+          accountabilityRatePct: salarySummary.withdrawalPct,
+        },
+        rows: [],
+        totals: {
+          settledTxCount: salarySummary.withdrawnStaffCount,
+          totalTxCount: salarySummary.totalStaffCount,
+          approvedGrossMinor: salarySummary.creditedMinor,
+          chargesMinor: salarySummary.chargesMinor,
+          netDisbursableMinor: salarySummary.totalNetMinor,
+          settledMinor: salarySummary.withdrawnMinor,
+          pendingMinor: (BigInt(salarySummary.unwithdrawnMinor) + BigInt(salarySummary.inTransitMinor)).toString(),
+          walletCreditedMinor: salarySummary.unwithdrawnMinor,
+          awaitingReleaseMinor: salarySummary.inTransitMinor,
+          totalRequestedMinor: salarySummary.totalNetMinor,
+          settlementPct: salarySummary.withdrawalPct,
+        },
+      });
+    }
 
     const [requests, disbursements, walletWithdrawals, companyAccounts] = await Promise.all([
       prisma.expenditureRequest.findMany({

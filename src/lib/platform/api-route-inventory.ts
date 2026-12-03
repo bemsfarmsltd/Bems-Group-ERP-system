@@ -1358,6 +1358,7 @@ export const PART_III_API_ROUTE_INVENTORY: ApiRouteInventoryEntry[] = [
   { group: 'wallet', apiPath: '/api/wallet/reconcile', relativeFilePath: 'src/app/api/wallet/reconcile/route.ts', declaredMethods: ["POST"], classification: 'MUTATION' },
   { group: 'wallet', apiPath: '/api/wallet/vendors/[id]/verify-bank', relativeFilePath: 'src/app/api/wallet/vendors/[id]/verify-bank/route.ts', declaredMethods: ["POST"], classification: 'MUTATION' },
   { group: 'wallet', apiPath: '/api/wallet/payroll-items/[id]/retry-offline', relativeFilePath: 'src/app/api/wallet/payroll-items/[id]/retry-offline/route.ts', declaredMethods: ["POST"], classification: 'MUTATION' },
+  { group: 'reports', apiPath: '/api/finance/report-studio/salary-notify', relativeFilePath: 'src/app/api/finance/report-studio/salary-notify/route.ts', declaredMethods: ["POST"], classification: 'MUTATION' },
   { group: 'wallet', apiPath: '/api/wallet/withdrawal-plan', relativeFilePath: 'src/app/api/wallet/withdrawal-plan/route.ts', declaredMethods: ["POST"], classification: 'MUTATION' },
 
   // Announcements & Staff Dispute Inquiries
