@@ -3,6 +3,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import { prisma } from '@/lib/prisma';
 import { resolveProjectContext, logProjectAudit } from '@/lib/projectRouteHelper';
+import { enforceCustomAdminProjectAction } from '@/lib/projects/project-permissions';
 
 const MAX_FILE_BYTES = 15 * 1024 * 1024; // 15 MB
 
@@ -11,6 +12,10 @@ export async function POST(req: Request) {
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
     const { actor, defaultOrgId } = ctx;
+    const uploadBlock = enforceCustomAdminProjectAction(actor, 'handover_vault', 'upload_attachments', 'Upload Documents & Media Photos');
+    if (uploadBlock) return uploadBlock;
+    const block = enforceCustomAdminProjectAction(actor, 'handover_vault', 'upload_attachments', 'Upload Documents & Media Photos');
+    if (block) return block;
 
     const formData = await req.formData();
     const projectId = String(formData.get('projectId') || '');
@@ -82,6 +87,10 @@ export async function DELETE(req: Request) {
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
     const { actor, isExecutive } = ctx;
+    const delBlock = enforceCustomAdminProjectAction(actor, 'handover_vault', 'delete_vault_attachments', 'Delete Vault Entries & Attachments');
+    if (delBlock) return delBlock;
+    const block = enforceCustomAdminProjectAction(actor, 'handover_vault', 'delete_vault_attachments', 'Delete Vault Entries & Attachments');
+    if (block) return block;
 
     const { searchParams } = new URL(req.url);
     const id = String(searchParams.get('id') || '');

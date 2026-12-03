@@ -33,6 +33,10 @@ interface ProjectsDirectoryViewProps {
   onOpenNewProject: (parentProjectId?: string) => void;
   onSeedStarter?: () => Promise<void>;
   seeding?: boolean;
+  canCreateProject?: boolean;
+  canCreateSubProject?: boolean;
+  canCreateIssue?: boolean;
+  canEditProject?: boolean;
 }
 
 const TASK_STATUS_STYLE: Record<string, string> = {
@@ -75,6 +79,10 @@ export default function ProjectsDirectoryView({
   onOpenNewProject,
   onSeedStarter,
   seeding,
+  canCreateProject = true,
+  canCreateSubProject = true,
+  canCreateIssue = true,
+  canEditProject = true,
 }: ProjectsDirectoryViewProps) {
   const [view, setView] = useState<'cards' | 'tree' | 'table'>('cards');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
@@ -203,7 +211,7 @@ export default function ProjectsDirectoryView({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                {onOpenNewIssue && (
+                {onOpenNewIssue && canCreateIssue && (
                   <button
                     type="button"
                     onClick={() => onOpenNewIssue(p.id)}
@@ -212,7 +220,7 @@ export default function ProjectsDirectoryView({
                     <Plus className="h-3 w-3" /> Task
                   </button>
                 )}
-                {depth < 99 && (
+                {depth < 99 && canCreateSubProject && (
                   <button
                     type="button"
                     onClick={() => onOpenNewProject(p.id)}
@@ -357,13 +365,15 @@ export default function ProjectsDirectoryView({
               <ListIcon className="h-3.5 w-3.5" /> Table
             </button>
           </div>
-          <button
-            type="button"
-            onClick={() => onOpenNewProject(currentParentId || undefined)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-orange-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-orange-700"
-          >
-            <Plus className="h-3.5 w-3.5" /> {activeParent ? 'Add Sub-Project' : 'New Project'}
-          </button>
+          {(activeParent ? canCreateSubProject : canCreateProject) && (
+            <button
+              type="button"
+              onClick={() => onOpenNewProject(currentParentId || undefined)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-orange-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-orange-700"
+            >
+              <Plus className="h-3.5 w-3.5" /> {activeParent ? 'Add Sub-Project' : 'New Project'}
+            </button>
+          )}
         </div>
       </div>
 
@@ -440,13 +450,15 @@ export default function ProjectsDirectoryView({
                 {seeding ? 'Loading Starter Workspace...' : 'Load BEMS Starter Workspace'}
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => onOpenNewProject()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-700"
-            >
-              <Plus className="h-3.5 w-3.5" /> Create Main Project
-            </button>
+            {canCreateProject && (
+              <button
+                type="button"
+                onClick={() => onOpenNewProject()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-700"
+              >
+                <Plus className="h-3.5 w-3.5" /> Create Main Project
+              </button>
+            )}
           </div>
         </div>
       ) : view === 'tree' ? (
@@ -515,13 +527,15 @@ export default function ProjectsDirectoryView({
             <p className="text-xs text-slate-500 max-w-md mx-auto">
               Add sub-projects here to build the next layer of your tree (up to 100 sub-projects at this level).
             </p>
-            <button
-              type="button"
-              onClick={() => onOpenNewProject(activeParent?.id)}
-              className="mt-1 inline-flex items-center gap-1.5 rounded-lg bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-700"
-            >
-              <Plus className="h-3.5 w-3.5" /> Add Sub-Project under {activeParent?.title}
-            </button>
+            {canCreateSubProject && (
+              <button
+                type="button"
+                onClick={() => onOpenNewProject(activeParent?.id)}
+                className="mt-1 inline-flex items-center gap-1.5 rounded-lg bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-700"
+              >
+                <Plus className="h-3.5 w-3.5" /> Add Sub-Project under {activeParent?.title}
+              </button>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
@@ -549,8 +563,9 @@ export default function ProjectsDirectoryView({
                       </div>
                       <select
                         value={p.healthStatus}
+                        disabled={!canEditProject}
                         onChange={(e) => onPatchProject(p.id, { healthStatus: e.target.value })}
-                        className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${hStyle}`}
+                        className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold disabled:opacity-75 ${hStyle}`}
                       >
                         <option value="ON_TRACK">On track</option>
                         <option value="AT_RISK">At risk</option>
@@ -598,13 +613,15 @@ export default function ProjectsDirectoryView({
                             <ChevronRight className="h-3 w-3" />
                           </button>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => onOpenNewProject(p.id)}
-                          className="inline-flex items-center gap-0.5 rounded-full border border-dashed border-slate-300 px-2 py-0.5 text-[10px] font-bold text-slate-600 hover:border-orange-400 hover:text-orange-600"
-                        >
-                          <Plus className="h-2.5 w-2.5" /> Sub-project
-                        </button>
+                        {canCreateSubProject && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenNewProject(p.id)}
+                            className="inline-flex items-center gap-0.5 rounded-full border border-dashed border-slate-300 px-2 py-0.5 text-[10px] font-bold text-slate-600 hover:border-orange-400 hover:text-orange-600"
+                          >
+                            <Plus className="h-2.5 w-2.5" /> Sub-project
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -701,8 +718,9 @@ export default function ProjectsDirectoryView({
                   <td className="py-2.5 px-4">
                     <select
                       value={p.healthStatus}
+                      disabled={!canEditProject}
                       onChange={(e) => onPatchProject(p.id, { healthStatus: e.target.value })}
-                      className="rounded border border-slate-200 bg-white px-2 py-1 text-xs font-semibold"
+                      className="rounded border border-slate-200 bg-white px-2 py-1 text-xs font-semibold disabled:opacity-70"
                     >
                       <option value="ON_TRACK">On track</option>
                       <option value="AT_RISK">At risk</option>
@@ -718,8 +736,9 @@ export default function ProjectsDirectoryView({
                     <input
                       type="date"
                       value={p.targetDate || ''}
+                      disabled={!canEditProject}
                       onChange={(e) => onPatchProject(p.id, { targetDate: e.target.value || null })}
-                      className="rounded border border-slate-200 bg-white px-2 py-1 text-xs"
+                      className="rounded border border-slate-200 bg-white px-2 py-1 text-xs disabled:opacity-70"
                     />
                   </td>
                   <td className="py-2.5 px-4">

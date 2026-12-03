@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { resolveProjectContext } from '@/lib/projectRouteHelper';
+import { enforceCustomAdminProjectAction } from '@/lib/projects/project-permissions';
 import { invalidateProjectsWorkspaceCache } from '../route';
 
 function parseMeta(raw?: string | null): Record<string, any> {
@@ -42,6 +43,8 @@ export async function GET(req: Request) {
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
     const { actor, isExecutive } = ctx;
+    const readBlock = enforceCustomAdminProjectAction(actor, 'project_chat', 'view_chat', 'Read Project, Sub-Project & DM Chats');
+    if (readBlock) return readBlock;
 
     const { searchParams } = new URL(req.url);
     const projectId = String(searchParams.get('projectId') || '');
@@ -343,6 +346,25 @@ export async function POST(req: Request) {
 
     const body = await req.json();
     const action = String(body.action || 'SEND_MESSAGE');
+
+    const chatPermissionMap: Record<string, [string, string]> = {
+      CREATE_CHANNEL: ['create_dept_channel', 'Create Department / Project Channels'],
+      OPEN_OR_CREATE_DM: ['open_dm_issue_loop', 'Open DMs & Issue Discussion Loops'],
+      OPEN_OR_CREATE_ISSUE_LOOP: ['open_dm_issue_loop', 'Open DMs & Issue Discussion Loops'],
+      SAVE_CHANNEL_CANVAS: ['edit_channel_canvas', 'Edit Channel Canvas'],
+      TOGGLE_HUDDLE: ['toggle_huddle', 'Start / End Channel Huddles'],
+      EXECUTE_SLASH_COMMAND: ['run_slash_commands', 'Run /slash Commands & Vote in Polls'],
+      VOTE_POLL: ['run_slash_commands', 'Run /slash Commands & Vote in Polls'],
+      SEND_MESSAGE: ['post_message', 'Post & Edit Messages / Reactions'],
+      EDIT_MESSAGE: ['post_message', 'Post & Edit Messages / Reactions'],
+      TOGGLE_REACTION: ['post_message', 'Post & Edit Messages / Reactions'],
+      TOGGLE_PIN: ['pin_message', 'Pin Announcements / Messages'],
+    };
+    const requiredChatPerm = chatPermissionMap[action];
+    if (requiredChatPerm) {
+      const chatBlock = enforceCustomAdminProjectAction(actor, 'project_chat', requiredChatPerm[0], requiredChatPerm[1]);
+      if (chatBlock) return chatBlock;
+    }
 
     if (action === 'CREATE_CHANNEL') {
       const projectId = String(body.projectId || '');
@@ -920,6 +942,8 @@ export async function DELETE(req: Request) {
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
     const { actor, isExecutive } = ctx;
+    const delBlock = enforceCustomAdminProjectAction(actor, 'project_chat', 'post_message', 'Post & Edit Messages / Reactions');
+    if (delBlock) return delBlock;
 
     const { searchParams } = new URL(req.url);
     const messageId = String(searchParams.get('messageId') || '');

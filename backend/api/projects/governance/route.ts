@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { resolveProjectContext, logProjectAudit, serializeBigInt } from '@/lib/projectRouteHelper';
+import { enforceCustomAdminProjectAction } from '@/lib/projects/project-permissions';
 
 export async function POST(req: Request) {
   try {
@@ -12,6 +13,8 @@ export async function POST(req: Request) {
     const action = String(body.action || '');
 
     if (action === 'CREATE_RISK') {
+      const block = enforceCustomAdminProjectAction(actor, 'raid_governance', 'manage_risks_loops', 'Create / Update Project Risks');
+      if (block) return block;
       const projectId = String(body.projectId || '');
       const title = String(body.title || '').trim();
       const description = String(body.description || '').trim();
@@ -41,6 +44,8 @@ export async function POST(req: Request) {
     }
 
     if (action === 'DECIDE_APPROVAL') {
+      const block = enforceCustomAdminProjectAction(actor, 'approvals', 'approve_deliverables', 'Approve / Reject Deliverables & Stage Gates');
+      if (block) return block;
       const approvalId = String(body.approvalId || '');
       const decision = String(body.decision || ''); // APPROVED | REJECTED | REVISION_REQUESTED
       const decisionNote = body.decisionNote ? String(body.decisionNote).trim() : null;
@@ -99,6 +104,8 @@ export async function POST(req: Request) {
     }
 
     if (action === 'RESOLVE_RISK') {
+      const block = enforceCustomAdminProjectAction(actor, 'raid_governance', 'manage_risks_loops', 'Create / Update Project Risks');
+      if (block) return block;
       const id = String(body.id || '');
       const status = String(body.status || 'RESOLVED');
       const risk = await prisma.projectRisk.update({
@@ -124,6 +131,8 @@ export async function PATCH(req: Request) {
     const action = String(body.action || 'UPDATE_GOAL');
 
     if (action === 'UPDATE_GOAL') {
+      const block = enforceCustomAdminProjectAction(ctx.actor, 'portfolios', 'create_edit_okr', 'Create / Update Goals & OKRs');
+      if (block) return block;
       const id = String(body.id || '');
       if (!id) return NextResponse.json({ error: 'Goal id is required.' }, { status: 400 });
       const rawStatus = body.status ? String(body.status).toUpperCase() : undefined;
@@ -145,6 +154,8 @@ export async function PATCH(req: Request) {
     }
 
     if (action === 'UPDATE_PORTFOLIO') {
+      const block = enforceCustomAdminProjectAction(ctx.actor, 'portfolios', 'create_edit_portfolio', 'Create / Edit Portfolios');
+      if (block) return block;
       const id = String(body.id || '');
       if (!id) return NextResponse.json({ error: 'Portfolio id is required.' }, { status: 400 });
       const rawStatus = body.status ? String(body.status).toUpperCase() : undefined;
@@ -158,6 +169,8 @@ export async function PATCH(req: Request) {
     }
 
     if (action === 'LINK_PROJECT_GOAL') {
+      const block = enforceCustomAdminProjectAction(ctx.actor, 'portfolios', 'create_edit_okr', 'Create / Update Goals & OKRs');
+      if (block) return block;
       const projectId = String(body.projectId || '');
       if (!projectId) return NextResponse.json({ error: 'projectId is required.' }, { status: 400 });
       const project = await prisma.project.update({

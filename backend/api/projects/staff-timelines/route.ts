@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { resolveProjectContext, logProjectAudit, serializeBigInt } from '@/lib/projectRouteHelper';
+import { enforceCustomAdminProjectAction, hasProjectAction } from '@/lib/projects/project-permissions';
 import { invalidateProjectsWorkspaceCache } from '../route';
 
 function computeSlaStatus(targetDate?: string | null, completedAt?: Date | null): string {
@@ -28,6 +29,13 @@ export async function POST(req: Request) {
     const employeeId = String(body.employeeId || '');
     if (!projectId || !employeeId) {
       return NextResponse.json({ error: 'projectId and employeeId are required.' }, { status: 400 });
+    }
+
+    const assignBlock = enforceCustomAdminProjectAction(actor, 'staff_timelines', 'assign_staff_deadline', 'Assign Staff & Set Deadlines');
+    if (assignBlock) return assignBlock;
+    if (body.projectRole === 'TEAM_LEAD') {
+      const leadBlock = enforceCustomAdminProjectAction(actor, 'projects', 'assign_team_lead', 'Assign Project Team Lead');
+      if (leadBlock) return leadBlock;
     }
 
     const project = await prisma.project.findUnique({ where: { id: projectId }, select: { teamLeadId: true } });
@@ -101,8 +109,10 @@ export async function PATCH(req: Request) {
     const action = String(body.action || 'UPDATE');
 
     if (action === 'UPDATE_PROJECT_SLA_POLICY') {
-      if (!isExecutive) {
-        return NextResponse.json({ error: 'Only GMD or Super Admin can configure SLA penalty policy.' }, { status: 403 });
+      const slaBlock = enforceCustomAdminProjectAction(actor, 'staff_timelines', 'manage_sla_policy', 'Configure Project SLA Policy');
+      if (slaBlock) return slaBlock;
+      if (!isExecutive && !hasProjectAction(actor, 'staff_timelines', 'manage_sla_policy')) {
+        return NextResponse.json({ error: 'Only GMD, Super Admin, or authorized Custom Admins can configure SLA penalty policy.' }, { status: 403 });
       }
       const projectId = String(body.projectId || '');
       if (!projectId) return NextResponse.json({ error: 'projectId is required.' }, { status: 400 });
@@ -118,8 +128,10 @@ export async function PATCH(req: Request) {
     }
 
     if (action === 'APPLY_TASK_SLA_PENALTY') {
-      if (!isExecutive) {
-        return NextResponse.json({ error: 'Only GMD or Super Admin can apply SLA salary penalties.' }, { status: 403 });
+      const penBlock = enforceCustomAdminProjectAction(actor, 'staff_timelines', 'flag_payroll_penalty', 'Apply Task SLA / Payroll Deduction Penalty');
+      if (penBlock) return penBlock;
+      if (!isExecutive && !hasProjectAction(actor, 'staff_timelines', 'flag_payroll_penalty')) {
+        return NextResponse.json({ error: 'Only GMD, Super Admin, or authorized Custom Admins can apply SLA salary penalties.' }, { status: 403 });
       }
       const workItemId = String(body.workItemId || '');
       if (!workItemId) return NextResponse.json({ error: 'workItemId is required.' }, { status: 400 });
@@ -262,8 +274,10 @@ export async function PATCH(req: Request) {
     }
 
     if (action === 'REVIEW_TASK_EXCUSE') {
-      if (!isExecutive) {
-        return NextResponse.json({ error: 'Only GMD or Super Admin can approve or waive task excuses.' }, { status: 403 });
+      const excuseBlock = enforceCustomAdminProjectAction(actor, 'staff_timelines', 'review_delay_excuse', 'Approve / Reject Delay Excuses');
+      if (excuseBlock) return excuseBlock;
+      if (!isExecutive && !hasProjectAction(actor, 'staff_timelines', 'review_delay_excuse')) {
+        return NextResponse.json({ error: 'Only GMD, Super Admin, or authorized Custom Admins can approve or waive task excuses.' }, { status: 403 });
       }
       const workItemId = String(body.workItemId || '');
       const decision = String(body.decision || '').toUpperCase(); // WAIVE | REJECT
@@ -341,6 +355,8 @@ export async function PATCH(req: Request) {
     if (!existing) return NextResponse.json({ error: 'Staff assignment not found.' }, { status: 404 });
 
     if (action === 'MARK_COMPLETED') {
+      const markBlock = enforceCustomAdminProjectAction(actor, 'staff_timelines', 'mark_deliverable_complete', 'Mark Deliverables Completed');
+      if (markBlock) return markBlock;
       if (!isExecutive && existing.employeeId !== actor.id && existing.project.teamLeadId !== actor.id) {
         return NextResponse.json({ error: 'Forbidden.' }, { status: 403 });
       }
@@ -354,9 +370,11 @@ export async function PATCH(req: Request) {
     }
 
     if (action === 'FLAG_DEDUCTION') {
-      if (!isExecutive) {
+      const flagBlock = enforceCustomAdminProjectAction(actor, 'staff_timelines', 'flag_payroll_penalty', 'Apply Task SLA / Payroll Deduction Penalty');
+      if (flagBlock) return flagBlock;
+      if (!isExecutive && !hasProjectAction(actor, 'staff_timelines', 'flag_payroll_penalty')) {
         return NextResponse.json(
-          { error: 'Only GMD or Super Admin can flag payroll deductions for missed project timelines.' },
+          { error: 'Only GMD, Super Admin, or authorized Custom Admins can flag payroll deductions for missed project timelines.' },
           { status: 403 }
         );
       }
@@ -409,6 +427,9 @@ export async function PATCH(req: Request) {
       return NextResponse.json(serializeBigInt({ success: true, member: updated }));
     }
 
+    const updateBlock = enforceCustomAdminProjectAction(actor, 'staff_timelines', 'assign_staff_deadline', 'Assign Staff & Set Deadlines');
+    if (updateBlock) return updateBlock;
+
     const nextTarget =
       body.targetCompletionDate !== undefined
         ? body.targetCompletionDate
@@ -446,6 +467,9 @@ export async function DELETE(req: Request) {
   try {
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
+    const { actor } = ctx;
+    const delBlock = enforceCustomAdminProjectAction(actor, 'staff_timelines', 'remove_staff_timeline', 'Remove Staff Timeline Assignments');
+    if (delBlock) return delBlock;
     const { searchParams } = new URL(req.url);
     const memberId = String(searchParams.get('memberId') || '');
     if (!memberId) return NextResponse.json({ error: 'memberId is required.' }, { status: 400 });

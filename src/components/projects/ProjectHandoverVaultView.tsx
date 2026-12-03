@@ -25,6 +25,9 @@ interface ProjectHandoverVaultViewProps {
   projects: any[];
   actor: { id: string; legalName: string; role: string };
   isExecutive: boolean;
+  canRevealCredentials?: boolean;
+  canVerifyHandover?: boolean;
+  canPushSubscription?: boolean;
   onRefresh: () => Promise<void>;
 }
 
@@ -62,6 +65,9 @@ export default function ProjectHandoverVaultView({
   projects,
   actor,
   isExecutive,
+  canRevealCredentials,
+  canVerifyHandover,
+  canPushSubscription,
   onRefresh,
 }: ProjectHandoverVaultViewProps) {
   const [selectedProjectId, setSelectedProjectId] = useState<string>('ALL');
@@ -143,7 +149,9 @@ export default function ProjectHandoverVaultView({
     return rows;
   }, [scopedProjects]);
 
-  const canVerifyOrReveal = isExecutive;
+  const canVerifyOrReveal = canVerifyHandover ?? isExecutive;
+  const canRevealSecret = canRevealCredentials ?? isExecutive;
+  const canPushSub = canPushSubscription ?? isExecutive;
 
   const handleAddTech = () => {
     const val = techInput.trim();
@@ -780,7 +788,7 @@ export default function ProjectHandoverVaultView({
                         </td>
                         <td className="py-3 px-3 font-mono font-bold text-slate-800">{c.username}</td>
                         <td className="py-3 px-3">
-                          {canVerifyOrReveal ? (
+                          {canRevealSecret ? (
                             <div className="space-y-1">
                               <button
                                 type="button"
@@ -797,7 +805,7 @@ export default function ProjectHandoverVaultView({
                               )}
                             </div>
                           ) : (
-                            <span className="text-[11px] font-semibold text-slate-400">•••••••• (Admin Only)</span>
+                            <span className="text-[11px] font-semibold text-slate-400">•••••••• (Permission Required)</span>
                           )}
                         </td>
                         <td className="py-3 px-3">
@@ -813,7 +821,7 @@ export default function ProjectHandoverVaultView({
                                 <span className="inline-block rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-black text-emerald-700">
                                   ✓ Finance: {meta.financeReqNumber}
                                 </span>
-                              ) : (
+                              ) : canPushSub ? (
                                 <button
                                   type="button"
                                   disabled={busy}
@@ -822,9 +830,9 @@ export default function ProjectHandoverVaultView({
                                 >
                                   <DollarSign className="h-3 w-3" /> Push to Finance
                                 </button>
-                              )}
+                              ) : null}
                             </div>
-                          ) : (
+                          ) : canPushSub ? (
                             <button
                               type="button"
                               disabled={busy}
@@ -833,6 +841,8 @@ export default function ProjectHandoverVaultView({
                             >
                               <DollarSign className="h-3 w-3 text-orange-600" /> + Link Finance Sub
                             </button>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">—</span>
                           )}
                         </td>
                         <td className="py-3 px-3">

@@ -9,6 +9,11 @@ import {
 } from '@/lib/projectRouteHelper';
 import { decryptCredentialSecret, encryptCredentialSecret } from '@/lib/credentialVault';
 import { getDistributedCache, setDistributedCache, invalidateDistributedCache } from '@/lib/server-cache';
+import {
+  canActorDeleteProject,
+  enforceCustomAdminProjectPatch,
+  enforceCustomAdminProjectPost,
+} from '@/lib/projects/project-permissions';
 
 function parseGitHubOwnerRepo(repoUrl?: string | null): { owner: string; repo: string } | null {
   if (!repoUrl) return null;
@@ -625,6 +630,9 @@ export async function POST(req: Request) {
 
     const body = await req.json();
     const action = String(body.action || '');
+
+    const postPermBlock = enforceCustomAdminProjectPost(actor, action, body);
+    if (postPermBlock) return postPermBlock;
 
     if (action === 'CREATE_PROJECT') {
       const title = String(body.title || '').trim();
@@ -3312,6 +3320,9 @@ export async function PATCH(req: Request) {
     const id = String(body.id || '');
     if (!id) return NextResponse.json({ error: 'Project id is required.' }, { status: 400 });
 
+    const patchPermBlock = enforceCustomAdminProjectPatch(actor, body);
+    if (patchPermBlock) return patchPermBlock;
+
     const existing = await prisma.project.findUnique({ where: { id } });
     if (!existing) return NextResponse.json({ error: 'Project not found.' }, { status: 404 });
 
@@ -3393,19 +3404,25 @@ export async function DELETE(req: Request) {
   try {
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
-    const { actor, isExecutive } = ctx;
+    const { actor, allowedSubIds } = ctx;
 
-    if (!isExecutive) {
-      return NextResponse.json({ error: 'Only executives can delete projects.' }, { status: 403 });
+    if (!canActorDeleteProject(actor)) {
+      return NextResponse.json(
+        { error: 'Permission denied: you do not have the "Delete Projects & Sub-Projects" permission.' },
+        { status: 403 }
+      );
     }
 
     const { searchParams } = new URL(req.url);
     const id = String(searchParams.get('id') || '');
     if (!id) return NextResponse.json({ error: 'Project id is required.' }, { status: 400 });
 
-    const existing = await prisma.project.findUnique({ where: { id } });
+    const existing = await prisma.project.findFirst({
+      where: { id, organizationId: { in: allowedSubIds } },
+    });
     if (!existing) return NextResponse.json({ error: 'Project not found.' }, { status: 404 });
 
+    invalidateProjectsWorkspaceCache();
     await prisma.project.delete({ where: { id } });
 
     await logProjectAudit({

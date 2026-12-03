@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { resolveProjectContext } from '@/lib/projectRouteHelper';
+import { enforceCustomAdminProjectAction } from '@/lib/projects/project-permissions';
 
 export async function GET(req: Request) {
   try {
@@ -24,6 +25,8 @@ export async function POST(req: Request) {
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
     const { actor, defaultOrgId } = ctx;
+    const block = enforceCustomAdminProjectAction(actor, 'templates', 'manage_views_templates', 'Create / Delete Project Templates');
+    if (block) return block;
 
     const body = await req.json();
     const name = String(body.name || '').trim();
@@ -57,6 +60,8 @@ export async function DELETE(req: Request) {
   try {
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
+    const block = enforceCustomAdminProjectAction(ctx.actor, 'templates', 'manage_views_templates', 'Create / Delete Project Templates');
+    if (block) return block;
     const { searchParams } = new URL(req.url);
     const id = String(searchParams.get('id') || '');
     if (!id) return NextResponse.json({ error: 'id is required.' }, { status: 400 });

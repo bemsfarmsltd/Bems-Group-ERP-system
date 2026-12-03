@@ -2,6 +2,7 @@ import { hasEmployeePermission } from '@/lib/auth';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { resolveProjectContext, logProjectAudit } from '@/lib/projectRouteHelper';
+import { canActorDeleteWorkItem, enforceCustomAdminProjectAction } from '@/lib/projects/project-permissions';
 import { invalidateProjectsWorkspaceCache } from '../route';
 
 async function hasPath(startId: string, targetId: string): Promise<boolean> {
@@ -36,13 +37,33 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'This action requires the Projects workspace.' }, { status: 403 });
     }
     if (!staffPortal && actor.role === 'CUSTOM_ADMIN') {
-      const allowed = action === 'ADD_COMMENT'
-        ? hasEmployeePermission(actor, 'projects', 'project_chat', 'post_message')
-        : action === 'TOGGLE_SUBSCRIPTION'
-        ? hasEmployeePermission(actor, 'projects', 'issues', 'view_board')
-        : hasEmployeePermission(actor, 'projects', 'issues', 'create_edit_issue');
-      if (!allowed || (body.status !== undefined && !hasEmployeePermission(actor, 'projects', 'issues', 'move_stage'))) {
-        return NextResponse.json({ error: 'This project action is outside your assigned permissions.' }, { status: 403 });
+      if (action === 'ADD_COMMENT') {
+        const block = enforceCustomAdminProjectAction(actor, 'project_chat', 'post_message', 'Post & Edit Messages');
+        if (block) return block;
+      } else if (action === 'TOGGLE_SUBSCRIPTION') {
+        const block = enforceCustomAdminProjectAction(actor, 'issues', 'view_board', 'View Backlog & Boards');
+        if (block) return block;
+      } else if (action === 'ADD_DEPENDENCY') {
+        const block = enforceCustomAdminProjectAction(actor, 'issues', 'manage_dependencies', 'Add / Remove Issue Dependencies');
+        if (block) return block;
+      } else if (action === 'LOG_TIME') {
+        const block = enforceCustomAdminProjectAction(actor, 'workload', 'log_time_entry', 'Log Time Entries');
+        if (block) return block;
+      } else {
+        const createBlock = enforceCustomAdminProjectAction(actor, 'issues', 'create_edit_issue', 'Create / Edit Issues');
+        if (createBlock) return createBlock;
+        if (body.status !== undefined && action === 'UPDATE_WORK_ITEM') {
+          const moveBlock = enforceCustomAdminProjectAction(actor, 'issues', 'move_stage', 'Move Issues Across Stages');
+          if (moveBlock) return moveBlock;
+        }
+        if (body.assigneeId !== undefined && action === 'UPDATE_WORK_ITEM') {
+          const canRebalanceOrEdit =
+            hasEmployeePermission(actor, 'projects', 'issues', 'create_edit_issue') ||
+            hasEmployeePermission(actor, 'projects', 'workload', 'rebalance_workload');
+          if (!canRebalanceOrEdit) {
+            return NextResponse.json({ error: 'Permission denied: cannot reassign work item.' }, { status: 403 });
+          }
+        }
       }
     }
 
@@ -354,10 +375,42 @@ export async function PATCH(req: Request) {
 
     const body = await req.json();
 
-    if (!staffPortal && actor.role === 'CUSTOM_ADMIN' &&
-      (!hasEmployeePermission(actor, 'projects', 'issues', 'create_edit_issue') ||
-      (body.status !== undefined && !hasEmployeePermission(actor, 'projects', 'issues', 'move_stage')))) {
-      return NextResponse.json({ error: 'This project action is outside your assigned permissions.' }, { status: 403 });
+    if (!staffPortal && actor.role === 'CUSTOM_ADMIN') {
+      const patchKeys = Object.keys(body).filter((k) => !['id', 'bulkIds', 'isTriage'].includes(k));
+      if (Array.isArray(body.bulkIds) && body.bulkIds.length > 0) {
+        const bulkBlock = enforceCustomAdminProjectAction(actor, 'issues', 'bulk_update_issues', 'Bulk Update Issues');
+        if (bulkBlock) return bulkBlock;
+      } else if (patchKeys.length === 1 && patchKeys[0] === 'assigneeId') {
+        const canReassign =
+          hasEmployeePermission(actor, 'projects', 'workload', 'rebalance_workload') ||
+          hasEmployeePermission(actor, 'projects', 'issues', 'create_edit_issue');
+        if (!canReassign) {
+          return NextResponse.json(
+            { error: 'Permission denied: requires "Drag-to-Rebalance Team Workload" or "Create / Edit Issues".' },
+            { status: 403 }
+          );
+        }
+      } else if (patchKeys.every((k) => ['status', 'sprintId'].includes(k)) && body.status !== undefined) {
+        const isDismissing = ['ARCHIVED', 'CANCELLED', 'REJECTED'].includes(String(body.status).toUpperCase());
+        const canStageOrTriage =
+          hasEmployeePermission(actor, 'projects', 'issues', 'move_stage') ||
+          (isDismissing
+            ? hasEmployeePermission(actor, 'projects', 'inbox', 'triage_dismiss_issue')
+            : hasEmployeePermission(actor, 'projects', 'inbox', 'triage_accept_issue'));
+        if (!canStageOrTriage) {
+          return NextResponse.json(
+            { error: 'Permission denied: requires "Move Issues Across Stages" or Intake Triage permission.' },
+            { status: 403 }
+          );
+        }
+      } else {
+        const editBlock = enforceCustomAdminProjectAction(actor, 'issues', 'create_edit_issue', 'Create / Edit Issues & Subtasks');
+        if (editBlock) return editBlock;
+        if (body.status !== undefined) {
+          const moveBlock = enforceCustomAdminProjectAction(actor, 'issues', 'move_stage', 'Move Issues Across Stages');
+          if (moveBlock) return moveBlock;
+        }
+      }
     }
 
     if (!isExecutive && body.status === 'ACCEPTED' && body.assigneeId === actor.id) {
@@ -570,9 +623,12 @@ export async function DELETE(req: Request) {
     invalidateProjectsWorkspaceCache();
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
-    const { isExecutive, allowedSubIds } = ctx;
-    if (!isExecutive) {
-      return NextResponse.json({ error: 'Only GMD or Super Admin can delete issues.' }, { status: 403 });
+    const { actor, allowedSubIds } = ctx;
+    if (!canActorDeleteWorkItem(actor)) {
+      return NextResponse.json(
+        { error: 'Permission denied: you do not have the "Delete Work Items & Issues" permission.' },
+        { status: 403 }
+      );
     }
 
     const { searchParams } = new URL(req.url);

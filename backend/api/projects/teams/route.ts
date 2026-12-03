@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { resolveProjectContext } from '@/lib/projectRouteHelper';
+import { enforceCustomAdminProjectAction } from '@/lib/projects/project-permissions';
 import { invalidateProjectsWorkspaceCache } from '../route';
 
 export async function GET(req: Request) {
@@ -41,6 +42,8 @@ export async function POST(req: Request) {
     const action = String(body.action || '');
 
     if (action === 'CREATE_TEAM') {
+      const block = enforceCustomAdminProjectAction(actor, 'teams', 'create_edit_team', 'Create / Edit Teams');
+      if (block) return block;
       const name = String(body.name || '').trim();
       const key = String(body.key || '')
         .trim()
@@ -83,6 +86,8 @@ export async function POST(req: Request) {
     }
 
     if (action === 'ADD_TEAM_MEMBER') {
+      const block = enforceCustomAdminProjectAction(actor, 'teams', 'manage_team_members', 'Add / Remove Team Members');
+      if (block) return block;
       const teamId = String(body.teamId || '');
       const employeeId = String(body.employeeId || '');
       if (!teamId || !employeeId) {
@@ -97,6 +102,8 @@ export async function POST(req: Request) {
     }
 
     if (action === 'REMOVE_TEAM_MEMBER') {
+      const block = enforceCustomAdminProjectAction(actor, 'teams', 'manage_team_members', 'Add / Remove Team Members');
+      if (block) return block;
       const memberId = String(body.memberId || '');
       if (!memberId) return NextResponse.json({ error: 'memberId is required.' }, { status: 400 });
       await prisma.projectTeamMember.delete({ where: { id: memberId } });
@@ -104,6 +111,8 @@ export async function POST(req: Request) {
     }
 
     if (action === 'ASSIGN_TEAM_PROJECT') {
+      const block = enforceCustomAdminProjectAction(actor, 'teams', 'create_edit_team', 'Create / Edit Teams');
+      if (block) return block;
       const teamId = body.teamId ? String(body.teamId) : null;
       const projectId = String(body.projectId || '');
       if (!projectId) return NextResponse.json({ error: 'projectId is required.' }, { status: 400 });
@@ -115,6 +124,8 @@ export async function POST(req: Request) {
     }
 
     if (action === 'CREATE_LABEL') {
+      const block = enforceCustomAdminProjectAction(actor, 'settings', 'manage_project_settings', 'Edit Workspace Labels, SLAs & Settings');
+      if (block) return block;
       const name = String(body.name || '').trim();
       const organizationId = String(body.organizationId || defaultOrgId);
       if (!name) return NextResponse.json({ error: 'Label name is required.' }, { status: 400 });
@@ -132,6 +143,8 @@ export async function POST(req: Request) {
     }
 
     if (action === 'CREATE_SLA_RULE') {
+      const block = enforceCustomAdminProjectAction(actor, 'settings', 'manage_project_settings', 'Edit Workspace Labels, SLAs & Settings');
+      if (block) return block;
       const name = String(body.name || '').trim();
       const organizationId = String(body.organizationId || defaultOrgId);
       if (!name) return NextResponse.json({ error: 'SLA rule name is required.' }, { status: 400 });
@@ -150,6 +163,8 @@ export async function POST(req: Request) {
     }
 
     if (action === 'CARRY_OVER_CYCLE') {
+      const block = enforceCustomAdminProjectAction(actor, 'issues', 'manage_sprints_milestones', 'Create / Edit / Complete Sprints & Milestones');
+      if (block) return block;
       const fromSprintId = String(body.fromSprintId || '');
       const toSprintId = String(body.toSprintId || '');
       if (!fromSprintId || !toSprintId) {
@@ -190,6 +205,8 @@ export async function PATCH(req: Request) {
   try {
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
+    const block = enforceCustomAdminProjectAction(ctx.actor, 'teams', 'create_edit_team', 'Create / Edit Teams');
+    if (block) return block;
 
     const body = await req.json();
     const id = String(body.id || '');
@@ -234,6 +251,14 @@ export async function DELETE(req: Request) {
     const kind = String(searchParams.get('kind') || 'label');
     const id = String(searchParams.get('id') || '');
     if (!id) return NextResponse.json({ error: 'id is required.' }, { status: 400 });
+
+    if (kind === 'label' || kind === 'sla') {
+      const block = enforceCustomAdminProjectAction(ctx.actor, 'settings', 'manage_project_settings', 'Edit Workspace Labels, SLAs & Settings');
+      if (block) return block;
+    } else if (kind === 'team') {
+      const block = enforceCustomAdminProjectAction(ctx.actor, 'teams', 'delete_team', 'Delete Teams');
+      if (block) return block;
+    }
 
     if (kind === 'label') {
       await prisma.projectLabel.delete({ where: { id } });

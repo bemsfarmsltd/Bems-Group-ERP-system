@@ -21,6 +21,7 @@ import {
   ShieldAlert,
   Clock,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
 import { AssigneeAvatarChip } from './pmUiPrimitives';
 import ProjectMethodologyWorkspace, { getMethodologyTabs } from './ProjectMethodologyViews';
@@ -29,6 +30,8 @@ import {
   getProjectRollupStats,
   isCompletedWorkItemStatus,
 } from '@/lib/projects/project-tree';
+import { hasProjectAction, hasProjectCategory } from '@/lib/projects/project-permissions';
+import type { CustomAdminPermissionsMap } from '@/lib/admin-permissions';
 import ProductDocsStudio from './methodology/ProductDocsStudio';
 import ProductionAndIntegrationsHub from './methodology/ProductionAndIntegrationsHub';
 import ProjectResourceTimesheetHub from './methodology/ProjectResourceTimesheetHub';
@@ -53,10 +56,13 @@ interface ProjectHubViewProps {
   onPatchWorkItem: (id: string, patch: Record<string, any>) => Promise<void>;
   onOpenNewIssue?: (projectId: string, defaults?: { status?: string; sprintId?: string; milestoneId?: string; dueDate?: string }) => void;
   onAdvanceStatus?: (projectId: string, status: string) => Promise<void>;
+  onDeleteProject?: (projectId: string) => Promise<void>;
   onRefresh: () => Promise<void>;
   staffMode?: boolean;
   canDelete?: boolean;
   actorId?: string;
+  actorRole?: string;
+  actorPermissions?: CustomAdminPermissionsMap | null;
 }
 
 const fmtNgn = (n: number) =>
@@ -89,14 +95,39 @@ export default function ProjectHubView({
   onPatchWorkItem,
   onOpenNewIssue,
   onAdvanceStatus,
+  onDeleteProject,
   onRefresh,
   staffMode = false,
   canDelete = false,
   actorId,
+  actorRole,
+  actorPermissions,
 }: ProjectHubViewProps) {
   const isProjectLead =
     !staffMode || (Boolean(actorId) && project?.teamLeadId === actorId);
   const isRegularStaff = staffMode && !isProjectLead;
+  const permActor = useMemo(
+    () => ({ role: actorRole || (staffMode ? 'STAFF' : 'GMD'), customAdminPermissions: actorPermissions || null }),
+    [actorRole, actorPermissions, staffMode]
+  );
+  const canAct = (category: string, action: string) =>
+    staffMode ? isProjectLead : hasProjectAction(permActor, category, action);
+  const canCat = (category: string) =>
+    staffMode ? true : hasProjectCategory(permActor, category);
+
+  const canSwitchMethodology = !isRegularStaff && (staffMode ? isProjectLead : canAct('projects', 'switch_methodology'));
+  const canChangeStatus = Boolean(onAdvanceStatus) && (staffMode ? isProjectLead : canAct('projects', 'change_project_status'));
+  const canSaveTemplate = !staffMode && canAct('templates', 'save_project_template');
+  const canCreateIssue = Boolean(onOpenNewIssue) && (staffMode ? true : canAct('issues', 'create_edit_issue'));
+  const canRaiseFund = !staffMode && canAct('projects', 'raise_project_fund_request');
+  const canCreateSubProject = staffMode ? isProjectLead : canAct('projects', 'create_subproject');
+  const canDeleteProjectBtn = !staffMode && Boolean(onDeleteProject) && canAct('projects', 'delete_project');
+  const canLinkKpi = !staffMode && canAct('projects', 'link_project_kpi');
+  const canManageBoard = staffMode
+    ? isProjectLead
+    : canAct('issues', 'create_edit_issue') || canAct('issues', 'move_stage');
+  const canDeleteIssueBtn = !staffMode && (canDelete || canAct('issues', 'delete_issue'));
+  const [deletingProject, setDeletingProject] = useState(false);
   const [tab, setTabState] = useState<string>(() => {
     if (typeof window !== 'undefined') {
       return new URLSearchParams(window.location.search).get('view') || 'primary';
@@ -581,7 +612,7 @@ export default function ProjectHubView({
                 <h2 className="text-xl font-extrabold tracking-tight text-slate-900">{project.title}</h2>
 
                 {/* Snug Custom Methodology Pill Dropdown */}
-                {isRegularStaff ? (
+                {!canSwitchMethodology ? (
                   <span
                     className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
                       METHODOLOGY_BADGE[methodKey] || METHODOLOGY_BADGE.SCRUM
@@ -625,7 +656,7 @@ export default function ProjectHubView({
                 )}
 
                 {/* Snug Custom Status Pill Dropdown */}
-                {onAdvanceStatus ? (
+                {canChangeStatus && onAdvanceStatus ? (
                   <div className="relative">
                     <button
                       type="button"
@@ -695,7 +726,7 @@ export default function ProjectHubView({
                   <ExternalLink className="h-3 w-3 text-slate-400" />
                 </a>
               )}
-              {!staffMode && (
+              {canSaveTemplate && (
                 <button
                   type="button"
                   disabled={savingTemplate}
@@ -707,7 +738,7 @@ export default function ProjectHubView({
                   <span>{savingTemplate ? 'Saving Template...' : 'Save as Template'}</span>
                 </button>
               )}
-              {onOpenNewIssue && (
+              {canCreateIssue && onOpenNewIssue && (
                 <button
                   type="button"
                   onClick={() => onOpenNewIssue(project.id)}
@@ -716,13 +747,33 @@ export default function ProjectHubView({
                   <Plus className="h-3.5 w-3.5" /> New Issue
                 </button>
               )}
-              {!staffMode && (
+              {canRaiseFund && (
                 <button
                   type="button"
                   onClick={() => setShowFundModal(true)}
                   className="inline-flex items-center gap-1.5 h-8 rounded-lg bg-orange-600 px-3.5 text-xs font-semibold text-white shadow-2xs hover:bg-orange-700 transition"
                 >
                   <Plus className="h-3.5 w-3.5" /> Raise Fund Request
+                </button>
+              )}
+              {canDeleteProjectBtn && onDeleteProject && (
+                <button
+                  type="button"
+                  disabled={deletingProject}
+                  onClick={async () => {
+                    if (!window.confirm(`Permanently delete project "${project.title}" (${project.projectCode})?`)) return;
+                    setDeletingProject(true);
+                    try {
+                      await onDeleteProject(project.id);
+                    } finally {
+                      setDeletingProject(false);
+                    }
+                  }}
+                  title="Delete Project"
+                  className="inline-flex items-center gap-1 h-8 rounded-lg border border-red-200 bg-red-50 px-2.5 text-xs font-semibold text-red-700 hover:bg-red-100 transition disabled:opacity-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>{deletingProject ? 'Deleting...' : 'Delete'}</span>
                 </button>
               )}
             </div>
@@ -833,8 +884,8 @@ export default function ProjectHubView({
             projFinance={projFinance}
             depEdges={depEdges}
             subView={tab}
-            canManage={isProjectLead}
-            canDelete={!staffMode && canDelete}
+            canManage={canManageBoard}
+            canDelete={canDeleteIssueBtn}
             actorId={actorId}
             onSelectWorkItem={onSelectWorkItem}
             onPatchWorkItem={onPatchWorkItem}
@@ -935,7 +986,7 @@ export default function ProjectHubView({
                   Cards
                 </button>
               </div>
-              {currentDepth < 99 && subProjects.length < 100 && (
+              {currentDepth < 99 && subProjects.length < 100 && canCreateSubProject && (
                 <button
                   type="button"
                   onClick={() => setShowSubProjectModal(true)}
@@ -954,7 +1005,7 @@ export default function ProjectHubView({
               <p className="text-xs text-slate-500 max-w-md mx-auto">
                 Break <strong>{project.title}</strong> into dedicated sub-projects (e.g. Staff App, GMD App, Backend API) — each with its own Sub-Project Lead, methodology, and GitHub repo.
               </p>
-              {currentDepth < 99 && (
+              {currentDepth < 99 && canCreateSubProject && (
                 <button
                   type="button"
                   onClick={() => setShowSubProjectModal(true)}
@@ -1159,8 +1210,9 @@ export default function ProjectHubView({
             </div>
             <select
               value={project.kpiDefinitionId || ''}
+              disabled={!canLinkKpi}
               onChange={(e) => linkKpi(e.target.value)}
-              className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800"
+              className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 disabled:opacity-60"
             >
               <option value="">No KPI linked</option>
               {kpis.map((k) => (
@@ -1221,13 +1273,17 @@ export default function ProjectHubView({
             {
               group: 'Product & Systems',
               items: [
-                {
-                  id: 'docs_product',
-                  label: 'Charter, Discovery & PRDs',
-                  count: (project.documents || []).length + (project.members || []).length,
-                  icon: BookOpen,
-                },
-                ...(!isRegularStaff
+                ...(staffMode || canCat('product_docs')
+                  ? [
+                      {
+                        id: 'docs_product',
+                        label: 'Charter, Discovery & PRDs',
+                        count: (project.documents || []).length + (project.members || []).length,
+                        icon: BookOpen,
+                      },
+                    ]
+                  : []),
+                ...(!isRegularStaff && canCat('integrations_qa')
                   ? [
                       {
                         id: 'production_ops',
@@ -1238,6 +1294,10 @@ export default function ProjectHubView({
                           (project.staffHandovers || []).length,
                         icon: Rocket,
                       },
+                    ]
+                  : []),
+                ...(!isRegularStaff && canCat('raid_governance')
+                  ? [
                       {
                         id: 'raid_governance',
                         label: 'RAID, Changes & Status',
@@ -1254,20 +1314,36 @@ export default function ProjectHubView({
             {
               group: staffMode ? 'Team & Scope' : 'Team, Scope & Finance',
               items: [
-                {
-                  id: 'resources_time',
-                  label: isRegularStaff ? 'My Time & Chat' : 'Capacity, Time & Chat',
-                  count: (timeEntries || []).filter((t: any) => t.projectId === project.id || t.project?.id === project.id).length,
-                  icon: Clock,
-                },
-                { id: 'subprojects', label: 'Sub-Projects', count: descendantProjectCount, icon: FolderTree },
-                ...(!staffMode ? [{ id: 'finance', label: 'Finance & Burn', count: projExpenditures.length, icon: DollarSign }] : []),
-                ...(!isRegularStaff ? [{ id: 'staff', label: 'Staff & Leave', count: (project.members || []).length, icon: Users }] : []),
-                ...(!staffMode ? [{ id: 'kpi', label: 'Strategic KPIs', icon: Award }] : []),
-                ...(!isRegularStaff ? [{ id: 'dependencies', label: 'Dependencies', count: depEdges.length, icon: GitBranch }] : []),
+                ...(staffMode || canCat('workload') || canCat('project_chat')
+                  ? [
+                      {
+                        id: 'resources_time',
+                        label: isRegularStaff ? 'My Time & Chat' : 'Capacity, Time & Chat',
+                        count: (timeEntries || []).filter((t: any) => t.projectId === project.id || t.project?.id === project.id).length,
+                        icon: Clock,
+                      },
+                    ]
+                  : []),
+                ...(staffMode || canCat('projects')
+                  ? [{ id: 'subprojects', label: 'Sub-Projects', count: descendantProjectCount, icon: FolderTree }]
+                  : []),
+                ...(!staffMode && canAct('reports', 'view_reports_finance')
+                  ? [{ id: 'finance', label: 'Finance & Burn', count: projExpenditures.length, icon: DollarSign }]
+                  : []),
+                ...(!isRegularStaff && (canCat('projects') || canCat('teams') || canCat('staff_timelines'))
+                  ? [{ id: 'staff', label: 'Staff & Leave', count: (project.members || []).length, icon: Users }]
+                  : []),
+                ...(!staffMode && (canLinkKpi || canCat('portfolios'))
+                  ? [{ id: 'kpi', label: 'Strategic KPIs', icon: Award }]
+                  : []),
+                ...(!isRegularStaff && canCat('issues')
+                  ? [{ id: 'dependencies', label: 'Dependencies', count: depEdges.length, icon: GitBranch }]
+                  : []),
               ],
             },
-          ].map((sec) => (
+          ]
+            .filter((sec) => sec.items.length > 0)
+            .map((sec) => (
             <div key={sec.group} className="space-y-1">
               <div className="px-2.5 pt-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
                 {sec.group}

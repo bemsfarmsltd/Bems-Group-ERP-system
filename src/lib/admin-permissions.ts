@@ -149,7 +149,7 @@ export const ADMIN_PERMISSION_CATALOG: PermissionModuleDef[] = [
   {
     key: 'projects',
     label: 'Project Management',
-    description: 'Programs, sub-projects, staff timelines, Teams chat, credentials vault, and boards.',
+    description: 'Full granular control over all 17 Project Management sections, hub modules, boards, vault, integrations, and governance.',
     categories: [
       {
         key: 'overview',
@@ -160,11 +160,13 @@ export const ADMIN_PERMISSION_CATALOG: PermissionModuleDef[] = [
         ],
       },
       {
-        key: 'my_work',
-        label: 'My Issues / Views / Templates',
+        key: 'templates',
+        label: 'Templates & Blueprints',
         actions: [
-          { key: 'view_issues', label: 'View Assigned & Saved Views' },
-          { key: 'manage_views_templates', label: 'Create / Edit Views & Templates' },
+          { key: 'view_templates', label: 'View Templates Gallery' },
+          { key: 'save_project_template', label: 'Save Project as System Template' },
+          { key: 'clone_project_template', label: 'Launch / Clone Project from Template' },
+          { key: 'manage_views_templates', label: 'Create / Delete Project Templates' },
         ],
       },
       {
@@ -172,6 +174,7 @@ export const ADMIN_PERMISSION_CATALOG: PermissionModuleDef[] = [
         label: 'Portfolios & Goals',
         actions: [
           { key: 'view_portfolios', label: 'View Portfolios & OKRs' },
+          { key: 'create_edit_portfolio', label: 'Create / Edit Portfolios' },
           { key: 'create_edit_okr', label: 'Create / Update Goals & OKRs' },
         ],
       },
@@ -179,11 +182,17 @@ export const ADMIN_PERMISSION_CATALOG: PermissionModuleDef[] = [
         key: 'projects',
         label: 'Projects & Sub-Projects',
         actions: [
-          { key: 'view_projects', label: 'View Projects Directory' },
+          { key: 'view_projects', label: 'View Projects Directory & Tree' },
           { key: 'create_edit_project', label: 'Create / Edit Projects' },
           { key: 'create_subproject', label: 'Create Sub-Projects' },
+          { key: 'delete_project', label: 'Delete Projects & Sub-Projects' },
+          { key: 'change_project_status', label: 'Change Project Status (Active / Hold / Done)' },
+          { key: 'switch_methodology', label: 'Switch Methodology (Scrum / Kanban / Agile / Waterfall / Hybrid)' },
           { key: 'assign_team_lead', label: 'Assign Project Team Lead' },
+          { key: 'manage_charter_raci', label: 'Edit Project Charter & RACI Members' },
           { key: 'link_github_repo', label: 'Link GitHub Repository & Branch' },
+          { key: 'raise_project_fund_request', label: 'Raise Project Fund Request' },
+          { key: 'link_project_kpi', label: 'Link Strategic HR KPI' },
         ],
       },
       {
@@ -191,7 +200,9 @@ export const ADMIN_PERMISSION_CATALOG: PermissionModuleDef[] = [
         label: 'Teams & Scopes',
         actions: [
           { key: 'view_teams', label: 'View Teams & Scopes' },
+          { key: 'create_edit_team', label: 'Create / Edit Teams' },
           { key: 'manage_team_members', label: 'Add / Remove Team Members' },
+          { key: 'delete_team', label: 'Delete Teams' },
         ],
       },
       {
@@ -200,7 +211,11 @@ export const ADMIN_PERMISSION_CATALOG: PermissionModuleDef[] = [
         actions: [
           { key: 'view_timelines', label: 'View Staff Completion Timelines' },
           { key: 'assign_staff_deadline', label: 'Assign Staff & Set Deadlines' },
-          { key: 'flag_payroll_penalty', label: 'Flag SLA Miss for Payroll Penalty' },
+          { key: 'manage_sla_policy', label: 'Configure Project SLA Policy' },
+          { key: 'mark_deliverable_complete', label: 'Mark Deliverables Completed' },
+          { key: 'review_delay_excuse', label: 'Approve / Reject Delay Excuses' },
+          { key: 'flag_payroll_penalty', label: 'Apply Task SLA / Payroll Deduction Penalty' },
+          { key: 'remove_staff_timeline', label: 'Remove Staff Timeline Assignments' },
         ],
       },
       {
@@ -208,49 +223,118 @@ export const ADMIN_PERMISSION_CATALOG: PermissionModuleDef[] = [
         label: 'Docs, Vault & Media',
         actions: [
           { key: 'view_docs_media', label: 'View Handover Docs & Media Gallery' },
-          { key: 'upload_attachments', label: 'Upload Documents & Images' },
+          { key: 'upload_attachments', label: 'Upload Documents & Media Photos' },
           { key: 'view_reveal_credentials', label: 'Reveal Encrypted Vault Credentials' },
-          { key: 'add_edit_credentials', label: 'Add / Rotate Credentials' },
+          { key: 'add_edit_credentials', label: 'Add / Rotate Vault Credentials' },
           { key: 'manage_handover', label: 'Verify / Complete Staff Handover' },
+          { key: 'push_subscription_finance', label: 'Push Subscriptions to Finance Recurring' },
+          { key: 'delete_vault_attachments', label: 'Delete Vault Entries & Attachments' },
+        ],
+      },
+      {
+        key: 'inbox',
+        label: 'Intake & Triage',
+        actions: [
+          { key: 'view_inbox', label: 'View Intake & Triage Queue' },
+          { key: 'triage_accept_issue', label: 'Accept & Convert Intake to Issues' },
+          { key: 'triage_dismiss_issue', label: 'Decline / Dismiss Intake Requests' },
         ],
       },
       {
         key: 'project_chat',
-        label: 'Project Chat (Teams)',
+        label: 'Project Chat (Slack)',
         actions: [
-          { key: 'view_chat', label: 'Read Project & Department Chats' },
-          { key: 'post_message', label: 'Post Messages & Replies' },
-          { key: 'create_dept_channel', label: 'Create Department Chat Groups' },
+          { key: 'view_chat', label: 'Read Project, Sub-Project & DM Chats' },
+          { key: 'post_message', label: 'Post & Edit Messages / Reactions' },
+          { key: 'open_dm_issue_loop', label: 'Open DMs & Issue Discussion Loops' },
+          { key: 'create_dept_channel', label: 'Create Department / Project Channels' },
           { key: 'pin_message', label: 'Pin Announcements / Messages' },
+          { key: 'edit_channel_canvas', label: 'Edit Channel Canvas' },
+          { key: 'toggle_huddle', label: 'Start / End Channel Huddles' },
+          { key: 'run_slash_commands', label: 'Run /slash Commands & Vote in Polls' },
         ],
       },
       {
-        key: 'issues',
-        label: 'Backlog, Sprints, Board & Roadmap',
+        key: 'workload',
+        label: 'Workload & Timesheets',
         actions: [
-          { key: 'view_board', label: 'View Backlog, Board & Roadmap' },
-          { key: 'create_edit_issue', label: 'Create / Edit Issues & Blueprints' },
-          { key: 'move_stage', label: 'Move Issues Across Stages' },
-          { key: 'manage_sprints_milestones', label: 'Manage Sprints & Milestones' },
+          { key: 'view_workload', label: 'View Team Workload & Capacity' },
+          { key: 'rebalance_workload', label: 'Drag-to-Rebalance Team Workload' },
+          { key: 'log_time_entry', label: 'Log Time Entries' },
+          { key: 'approve_timesheets', label: 'Approve / Reject Staff Timesheets' },
         ],
       },
       {
         key: 'approvals',
-        label: 'Workload, Approvals, Releases & Risks',
+        label: 'Approvals & Reviews',
         actions: [
-          { key: 'rebalance_workload', label: 'Rebalance Team Workload' },
-          { key: 'approve_deliverables', label: 'Approve / Reject Deliverables' },
-          { key: 'manage_releases_qa', label: 'Manage Releases & QA Matrix' },
-          { key: 'manage_risks_loops', label: 'Manage Risks & Column Triggers' },
+          { key: 'view_approvals', label: 'View Approvals & Reviews Queue' },
+          { key: 'approve_deliverables', label: 'Approve / Reject Deliverables & Stage Gates' },
         ],
       },
       {
         key: 'reports',
-        label: 'Ecosystem, Reports & Settings',
+        label: 'Reports & Finance Burn',
         actions: [
-          { key: 'view_reports_finance', label: 'View Project Burn & Analytics' },
-          { key: 'export_data', label: 'Export Project Reports' },
-          { key: 'manage_project_settings', label: 'Edit Project Workspace Settings' },
+          { key: 'view_reports_finance', label: 'View Analytics, Burn & Linked Finance' },
+          { key: 'export_data', label: 'Export Project Reports & Data' },
+        ],
+      },
+      {
+        key: 'settings',
+        label: 'Settings, Workflows & Automations',
+        actions: [
+          { key: 'view_settings', label: 'View Workspace Settings' },
+          { key: 'manage_workflows', label: 'Customize Board Columns & WIP Limits' },
+          { key: 'manage_automation_loops', label: 'Create / Run / Delete Automation Loops & Rules' },
+          { key: 'manage_saved_views', label: 'Create / Delete Saved Views' },
+          { key: 'manage_project_settings', label: 'Edit Workspace Labels, SLAs & Settings' },
+        ],
+      },
+      {
+        key: 'issues',
+        label: 'Issues, Backlog, Sprints & Boards',
+        actions: [
+          { key: 'view_board', label: 'View Backlog, Boards, Calendar & Roadmaps' },
+          { key: 'create_edit_issue', label: 'Create / Edit Issues & Subtasks' },
+          { key: 'delete_issue', label: 'Delete Work Items & Issues' },
+          { key: 'move_stage', label: 'Move Issues Across Stages' },
+          { key: 'bulk_update_issues', label: 'Bulk Update Issues' },
+          { key: 'manage_dependencies', label: 'Add / Remove Issue Dependencies & Blockers' },
+          { key: 'manage_sprints_milestones', label: 'Create / Edit / Complete Sprints & Milestones' },
+        ],
+      },
+      {
+        key: 'product_docs',
+        label: 'Hub · Charter, Discovery & PRDs',
+        actions: [
+          { key: 'view_product_docs', label: 'View Charter, Discovery & PRDs' },
+          { key: 'manage_product_docs', label: 'Create / Edit / Delete PRDs & Specs' },
+          { key: 'generate_backlog_prd', label: 'Auto-Generate Backlog from PRD' },
+          { key: 'log_decisions', label: 'Log Architecture & Product Decisions' },
+        ],
+      },
+      {
+        key: 'integrations_qa',
+        label: 'Hub · Integrations, Live Ops, Releases & QA',
+        actions: [
+          { key: 'view_integrations_qa', label: 'View Integrations, Releases & QA Matrix' },
+          { key: 'manage_releases_qa', label: 'Manage Releases, QA Test Cases & Raise Bugs' },
+          { key: 'connect_git_repos', label: 'Connect & Sync GitHub / GitLab Repositories' },
+          { key: 'manage_git_prs_branches', label: 'Create Branches, PRs, Merge PRs & Tags' },
+          { key: 'trigger_ci_deploys', label: 'Trigger CI/CD Workflows, Vercel Redeploys & Webhooks' },
+          { key: 'manage_external_connectors', label: 'Connect Figma, Slack & Sentry (Sync Bugs & Alerts)' },
+        ],
+      },
+      {
+        key: 'raid_governance',
+        label: 'Hub · RAID Governance, Changes & Status',
+        actions: [
+          { key: 'view_raid_governance', label: 'View Risks, Change Requests & Status Updates' },
+          { key: 'manage_risks_loops', label: 'Create / Update Project Risks' },
+          { key: 'create_change_request', label: 'Create Change Requests' },
+          { key: 'decide_change_request', label: 'Approve / Reject Change Requests' },
+          { key: 'publish_status_update', label: 'Publish Executive Status Updates' },
         ],
       },
     ],
@@ -546,7 +630,16 @@ export function hasCategoryAccess(
   }
   const grant = permissions?.[moduleKey];
   if (!grant?.enabled) return false;
-  return Boolean(grant.categories?.[categoryKey]?.enabled);
+  if (grant.categories?.[categoryKey]?.enabled) return true;
+  if (moduleKey === 'projects') {
+    const cats = grant.categories || {};
+    if (categoryKey === 'templates' && cats.my_work?.enabled) return true;
+    if (categoryKey === 'workload' && cats.approvals?.enabled && cats.approvals.actions?.includes('rebalance_workload')) return true;
+    if (categoryKey === 'settings' && cats.reports?.enabled && cats.reports.actions?.includes('manage_project_settings')) return true;
+    if (categoryKey === 'integrations_qa' && cats.approvals?.enabled && cats.approvals.actions?.includes('manage_releases_qa')) return true;
+    if (categoryKey === 'raid_governance' && cats.approvals?.enabled && cats.approvals.actions?.includes('manage_risks_loops')) return true;
+  }
+  return false;
 }
 
 export function hasActionPermission(
@@ -565,7 +658,19 @@ export function hasActionPermission(
     return true;
   }
   const actions = permissions?.[moduleKey]?.categories?.[categoryKey]?.actions || [];
-  return actions.includes(actionKey);
+  if (actions.includes(actionKey)) return true;
+  if (moduleKey === 'projects') {
+    const cats = permissions?.projects?.categories || {};
+    if (categoryKey === 'templates' && cats.my_work?.enabled) {
+      if (actionKey === 'view_templates' && cats.my_work.actions?.includes('view_issues')) return true;
+      if (['save_project_template', 'clone_project_template', 'manage_views_templates'].includes(actionKey) && cats.my_work.actions?.includes('manage_views_templates')) return true;
+    }
+    if (categoryKey === 'workload' && actionKey === 'rebalance_workload' && cats.approvals?.enabled && cats.approvals.actions?.includes('rebalance_workload')) return true;
+    if (categoryKey === 'integrations_qa' && actionKey === 'manage_releases_qa' && cats.approvals?.enabled && cats.approvals.actions?.includes('manage_releases_qa')) return true;
+    if (categoryKey === 'raid_governance' && actionKey === 'manage_risks_loops' && cats.approvals?.enabled && cats.approvals.actions?.includes('manage_risks_loops')) return true;
+    if (categoryKey === 'settings' && actionKey === 'manage_project_settings' && cats.reports?.enabled && cats.reports.actions?.includes('manage_project_settings')) return true;
+  }
+  return false;
 }
 
 export function getAllowedSubsidiariesForModule(

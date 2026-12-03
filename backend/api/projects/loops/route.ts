@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { resolveProjectContext } from '@/lib/projectRouteHelper';
+import { enforceCustomAdminProjectAction } from '@/lib/projects/project-permissions';
 
 export async function GET(req: Request) {
   try {
@@ -24,7 +25,9 @@ export async function POST(req: Request) {
   try {
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
-    const { defaultOrgId } = ctx;
+    const { actor, defaultOrgId } = ctx;
+    const block = enforceCustomAdminProjectAction(actor, 'settings', 'manage_automation_loops', 'Create / Run / Delete Automation Loops & Rules');
+    if (block) return block;
 
     const body = await req.json();
     const action = String(body.action || 'CREATE_LOOP');
@@ -127,6 +130,8 @@ export async function PATCH(req: Request) {
   try {
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
+    const block = enforceCustomAdminProjectAction(ctx.actor, 'settings', 'manage_automation_loops', 'Create / Run / Delete Automation Loops & Rules');
+    if (block) return block;
 
     const body = await req.json();
     const id = String(body.id || '');
@@ -147,6 +152,8 @@ export async function DELETE(req: Request) {
   try {
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
+    const block = enforceCustomAdminProjectAction(ctx.actor, 'settings', 'manage_automation_loops', 'Create / Run / Delete Automation Loops & Rules');
+    if (block) return block;
 
     const { searchParams } = new URL(req.url);
     const id = String(searchParams.get('id') || '');

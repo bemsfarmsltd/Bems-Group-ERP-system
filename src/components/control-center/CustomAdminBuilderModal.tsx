@@ -8,7 +8,7 @@ import {
   isReadOnlyActionKey,
   type ModulePermissionGrant,
 } from '@/lib/admin-permissions';
-import { Building2, CheckSquare, Layers, ShieldCheck, Square, X } from 'lucide-react';
+import { Building2, CheckSquare, Layers, Search, ShieldCheck, Square, X } from 'lucide-react';
 
 interface SubsidiaryOption {
   id: string;
@@ -42,6 +42,7 @@ export function CustomAdminBuilderModal({
     initialProfile?.permissions || {}
   );
   const [activeModule, setActiveModule] = useState<AdminModuleKey>('finance');
+  const [permissionSearch, setPermissionSearch] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -154,6 +155,21 @@ export function CustomAdminBuilderModal({
               ? existing.actions
               : allActions
             : [],
+        },
+      },
+    });
+  };
+
+  const setCategoryActions = (modKey: AdminModuleKey, catKey: string, actions: string[]) => {
+    const cur = getModuleGrant(modKey);
+    updateModuleGrant(modKey, {
+      ...cur,
+      enabled: true,
+      categories: {
+        ...cur.categories,
+        [catKey]: {
+          enabled: actions.length > 0,
+          actions,
         },
       },
     });
@@ -294,10 +310,23 @@ export function CustomAdminBuilderModal({
               const g = getModuleGrant(mod.key);
               const isSelected = activeModule === mod.key;
               const enabledCats = Object.values(g.categories).filter((c) => c.enabled).length;
+              const enabledActions = Object.values(g.categories).reduce(
+                (sum, c) => sum + (c.enabled ? c.actions.length : 0),
+                0
+              );
+              const subLabel =
+                g.subsidiaryScope === 'ALL'
+                  ? 'All Subsidiaries'
+                  : g.subsidiaryScope === 'ONBOARDED'
+                  ? 'Onboarding Subsidiary'
+                  : `${g.subsidiaryIds.length} Subsidiar${g.subsidiaryIds.length === 1 ? 'y' : 'ies'}`;
               return (
                 <div
                   key={mod.key}
-                  onClick={() => setActiveModule(mod.key)}
+                  onClick={() => {
+                    setActiveModule(mod.key);
+                    setPermissionSearch('');
+                  }}
                   className={`cursor-pointer rounded-2xl border p-3 transition flex items-start justify-between gap-2 ${
                     isSelected
                       ? 'border-orange-400 bg-white shadow-sm'
@@ -307,7 +336,7 @@ export function CustomAdminBuilderModal({
                   <div className="min-w-0">
                     <div className="text-xs font-extrabold text-slate-900">{mod.label}</div>
                     <div className="text-[11px] text-slate-500 mt-0.5">
-                      {g.enabled ? `${enabledCats} categories · ${g.subsidiaryScope === 'ALL' ? 'All Subsidiaries' : `${g.subsidiaryIds.length} Subsidiaries`}` : 'Disabled'}
+                      {g.enabled ? `${enabledCats}/${mod.categories.length} sections · ${enabledActions} actions · ${subLabel}` : 'Disabled'}
                     </div>
                   </div>
                   <button
@@ -461,15 +490,40 @@ export function CustomAdminBuilderModal({
 
             {/* Levels 3 & 4: Left-Bar Categories & In-Page Action Toggles */}
             <div className="space-y-3">
-              <div className="flex items-center gap-2 text-xs font-extrabold text-slate-900">
-                <Layers className="h-4 w-4 text-orange-600" />
-                3. Left-Bar Categories &amp; 4. Permitted In-Page Actions
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-extrabold text-slate-900">
+                  <Layers className="h-4 w-4 text-orange-600" />
+                  3. Categories &amp; 4. Permitted Actions ({currentModDef.categories.length} sections)
+                </div>
+                <div className="relative w-full sm:w-64">
+                  <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={permissionSearch}
+                    onChange={(e) => setPermissionSearch(e.target.value)}
+                    placeholder="Filter sections or actions..."
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-[11.5px] text-slate-800 focus:border-orange-400 focus:bg-white focus:outline-none"
+                  />
+                </div>
               </div>
 
               <div className="space-y-2.5">
-                {currentModDef.categories.map((cat) => {
+                {currentModDef.categories
+                  .filter((cat) => {
+                    const q = permissionSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      cat.label.toLowerCase().includes(q) ||
+                      cat.key.toLowerCase().includes(q) ||
+                      cat.actions.some(
+                        (a) => a.label.toLowerCase().includes(q) || a.key.toLowerCase().includes(q)
+                      )
+                    );
+                  })
+                  .map((cat) => {
                   const catState = grant.categories[cat.key] || { enabled: false, actions: [] };
                   const allActionKeys = cat.actions.map((a) => a.key);
+                  const readOnlyKeys = cat.actions.filter((a) => isReadOnlyActionKey(a.key)).map((a) => a.key);
                   return (
                     <div
                       key={cat.key}
@@ -479,7 +533,7 @@ export function CustomAdminBuilderModal({
                           : 'border-slate-200 bg-white'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <button
                           type="button"
                           onClick={() => toggleCategory(currentModDef.key, cat.key, allActionKeys)}
@@ -492,9 +546,36 @@ export function CustomAdminBuilderModal({
                           )}
                           <span>{cat.label}</span>
                         </button>
-                        <span className="text-[11px] font-semibold text-slate-500">
-                          {catState.actions.length} / {cat.actions.length} actions
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setCategoryActions(currentModDef.key, cat.key, allActionKeys)}
+                            className="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-600 hover:border-orange-300 hover:text-orange-700"
+                          >
+                            All
+                          </button>
+                          {readOnlyKeys.length > 0 && readOnlyKeys.length < allActionKeys.length && (
+                            <button
+                              type="button"
+                              onClick={() => setCategoryActions(currentModDef.key, cat.key, readOnlyKeys)}
+                              className="rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 hover:bg-emerald-100"
+                            >
+                              View Only
+                            </button>
+                          )}
+                          {catState.enabled && (
+                            <button
+                              type="button"
+                              onClick={() => setCategoryActions(currentModDef.key, cat.key, [])}
+                              className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-500 hover:text-rose-600"
+                            >
+                              Clear
+                            </button>
+                          )}
+                          <span className="ml-1 text-[11px] font-semibold text-slate-500">
+                            {catState.actions.length} / {cat.actions.length}
+                          </span>
+                        </div>
                       </div>
 
                       <div className="mt-2.5 flex flex-wrap gap-1.5 pl-6">

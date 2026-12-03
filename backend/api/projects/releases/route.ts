@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { resolveProjectContext } from '@/lib/projectRouteHelper';
+import { enforceCustomAdminProjectAction } from '@/lib/projects/project-permissions';
 
 export async function GET(req: Request) {
   try {
@@ -37,6 +38,10 @@ export async function POST(req: Request) {
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
     const { actor } = ctx;
+    const relBlock = enforceCustomAdminProjectAction(actor, 'integrations_qa', 'manage_releases_qa', 'Manage Releases, QA Test Cases & Raise Bugs');
+    if (relBlock) return relBlock;
+    const block = enforceCustomAdminProjectAction(actor, 'integrations_qa', 'manage_releases_qa', 'Manage Releases, QA Test Cases & Raise Bugs');
+    if (block) return block;
 
     const body = await req.json();
     const action = String(body.action || '');
@@ -97,6 +102,10 @@ export async function PATCH(req: Request) {
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
     const { actor } = ctx;
+    const relBlock = enforceCustomAdminProjectAction(actor, 'integrations_qa', 'manage_releases_qa', 'Manage Releases, QA Test Cases & Raise Bugs');
+    if (relBlock) return relBlock;
+    const block = enforceCustomAdminProjectAction(actor, 'integrations_qa', 'manage_releases_qa', 'Manage Releases, QA Test Cases & Raise Bugs');
+    if (block) return block;
 
     const body = await req.json();
     const kind = String(body.kind || 'release');
@@ -136,6 +145,10 @@ export async function DELETE(req: Request) {
   try {
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
+    const delBlock = enforceCustomAdminProjectAction(ctx.actor, 'integrations_qa', 'manage_releases_qa', 'Manage Releases, QA Test Cases & Raise Bugs');
+    if (delBlock) return delBlock;
+    const block = enforceCustomAdminProjectAction(ctx.actor, 'integrations_qa', 'manage_releases_qa', 'Manage Releases, QA Test Cases & Raise Bugs');
+    if (block) return block;
 
     const { searchParams } = new URL(req.url);
     const kind = String(searchParams.get('kind') || 'release');

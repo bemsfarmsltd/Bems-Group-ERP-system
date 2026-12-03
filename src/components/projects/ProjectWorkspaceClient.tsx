@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { hasCategoryAccess } from '@/lib/admin-permissions';
+import { hasProjectAction, hasProjectCategory } from '@/lib/projects/project-permissions';
 import {
   FolderKanban,
   Plus,
@@ -425,6 +426,36 @@ export default function ProjectWorkspaceClient() {
     businessName: activeBusinessName,
     moduleDomain: 'projects',
   });
+
+  // Ensure Custom Admins who don't have "overview" granted land directly on their first permitted section
+  useEffect(() => {
+    if (!data?.actor || actorRoleUpper !== 'CUSTOM_ADMIN') return;
+    const isPermitted = hasCategoryAccess(
+      actorRoleUpper,
+      data.actor.customAdminPermissions,
+      'projects',
+      ['backlog', 'sprints', 'roadmaps'].includes(activeSection) ? 'issues' : activeSection
+    );
+    if (!isPermitted) {
+      const firstAllowed = ALL_NAV_ITEMS.find((item) =>
+        hasCategoryAccess(actorRoleUpper, data.actor.customAdminPermissions, 'projects', item.id)
+      );
+      if (firstAllowed) {
+        setActiveSectionState(firstAllowed.id);
+      }
+    }
+  }, [data?.actor, actorRoleUpper, activeSection]);
+
+  // If a Custom Admin does not have access to the currently selected sidebar section (e.g. Overview),
+  // automatically redirect them to their first permitted Project Management section.
+  useEffect(() => {
+    if (actorRoleUpper !== 'CUSTOM_ADMIN' || !data?.actor) return;
+    if (hasProjectCategory(data.actor, activeSection)) return;
+    const firstAllowed = ALL_NAV_ITEMS.find((item) => hasProjectCategory(data.actor, item.id));
+    if (firstAllowed && firstAllowed.id !== activeSection) {
+      setActiveSectionState(firstAllowed.id);
+    }
+  }, [actorRoleUpper, data?.actor, activeSection]);
 
   const postAction = async (url: string, payload: Record<string, unknown>, successMessage: string) => {
     setSubmitting(true);
@@ -857,17 +888,19 @@ export default function ProjectWorkspaceClient() {
             })}
           </nav>
 
-          <button
-            type="button"
-            className="help-button"
-            onClick={() => setActiveSection('settings')}
-          >
-            <span>⚙</span>
-            <div>
-              <strong>Workflows &amp; Rules</strong>
-              <small>{actorRoleUpper}</small>
-            </div>
-          </button>
+          {hasProjectCategory(data?.actor, 'settings') && (
+            <button
+              type="button"
+              className="help-button"
+              onClick={() => setActiveSection('settings')}
+            >
+              <span>⚙</span>
+              <div>
+                <strong>Workflows &amp; Rules</strong>
+                <small>{actorRoleUpper}</small>
+              </div>
+            </button>
+          )}
         </aside>
 
         {/* Main Workspace */}
@@ -1083,25 +1116,27 @@ export default function ProjectWorkspaceClient() {
               >
                 All Systems
               </Link>
-              <button
-                type="button"
-                onClick={handleExportCsv}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px',
-                  padding: '7px 12px',
-                  borderRadius: '8px',
-                  border: '1px solid #e2e8f0',
-                  background: '#ffffff',
-                  color: '#334155',
-                  fontSize: '12px',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                }}
-              >
-                <Download size={13} /> Export
-              </button>
+              {hasProjectAction(data?.actor, 'reports', 'export_data') && (
+                <button
+                  type="button"
+                  onClick={handleExportCsv}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    padding: '7px 12px',
+                    borderRadius: '8px',
+                    border: '1px solid #e2e8f0',
+                    background: '#ffffff',
+                    color: '#334155',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Download size={13} /> Export
+                </button>
+              )}
               <button
                 type="button"
                 onClick={loadWorkspace}
@@ -1122,22 +1157,24 @@ export default function ProjectWorkspaceClient() {
               >
                 <RefreshCw size={13} />
               </button>
-              <button
-                type="button"
-                onClick={() => setShowCreateProjectModal(true)}
-                style={{
-                  padding: '7px 14px',
-                  borderRadius: '8px',
-                  border: 'none',
-                  background: activeBrandColor,
-                  color: '#ffffff',
-                  fontSize: '12px',
-                  fontWeight: 750,
-                  cursor: 'pointer',
-                }}
-              >
-                + New Project
-              </button>
+              {hasProjectAction(data?.actor, 'projects', 'create_edit_project') && (
+                <button
+                  type="button"
+                  onClick={() => setShowCreateProjectModal(true)}
+                  style={{
+                    padding: '7px 14px',
+                    borderRadius: '8px',
+                    border: 'none',
+                    background: activeBrandColor,
+                    color: '#ffffff',
+                    fontSize: '12px',
+                    fontWeight: 750,
+                    cursor: 'pointer',
+                  }}
+                >
+                  + New Project
+                </button>
+              )}
             </div>
           </header>
 
@@ -1237,62 +1274,88 @@ export default function ProjectWorkspaceClient() {
                   savedViews={data?.savedViews || []}
                   automationRules={data?.automationRules || []}
                   ecosystem={ecosystemData}
-                  canDelete={Boolean(data?.actor?.role && ['GMD', 'SUPER_ADMIN', 'SYSTEM_ADMIN'].includes(String(data.actor.role).toUpperCase()))}
+                  actorId={data?.actor?.id}
+                  actorRole={actorRoleUpper}
+                  actorPermissions={data?.actor?.customAdminPermissions || null}
+                  canDelete={hasProjectAction(data?.actor, 'issues', 'delete_issue')}
                   onClose={() => openProjectHubByObj(null)}
                   onOpenProjectHub={(proj) => openProjectHubByObj(proj)}
                   onSelectWorkItem={(item) => setSelectedWorkItem(item)}
                   onPatchWorkItem={patchWorkItem}
-                  onOpenNewIssue={(projectId, defaults) => {
-                    setTaskForm((prev) => ({
-                      ...prev,
-                      projectId,
-                      status: defaults?.status || prev.status,
-                      sprintId: defaults?.sprintId ?? prev.sprintId,
-                    }));
-                    setQuickCreateDefaults({ status: defaults?.status, dueDate: defaults?.dueDate });
-                    setShowCreateTaskModal(true);
-                  }}
-                  onAdvanceStatus={async (projectId, status) => {
-                    await postAction(
-                      '/api/projects',
-                      { action: 'ADVANCE_PROJECT_STATUS', projectId, status },
-                      `Project moved to ${status}`
-                    );
-                  }}
+                  onOpenNewIssue={
+                    hasProjectAction(data?.actor, 'issues', 'create_edit_issue')
+                      ? (projectId, defaults) => {
+                          setTaskForm((prev) => ({
+                            ...prev,
+                            projectId,
+                            status: defaults?.status || prev.status,
+                            sprintId: defaults?.sprintId ?? prev.sprintId,
+                          }));
+                          setQuickCreateDefaults({ status: defaults?.status, dueDate: defaults?.dueDate });
+                          setShowCreateTaskModal(true);
+                        }
+                      : undefined
+                  }
+                  onAdvanceStatus={
+                    hasProjectAction(data?.actor, 'projects', 'change_project_status')
+                      ? async (projectId, status) => {
+                          await postAction(
+                            '/api/projects',
+                            { action: 'ADVANCE_PROJECT_STATUS', projectId, status },
+                            `Project moved to ${status}`
+                          );
+                        }
+                      : undefined
+                  }
+                  onDeleteProject={
+                    hasProjectAction(data?.actor, 'projects', 'delete_project')
+                      ? async (projectId) => {
+                          const res = await fetch(`/api/projects?id=${encodeURIComponent(projectId)}`, {
+                            method: 'DELETE',
+                          });
+                          if (res.ok) {
+                            openProjectHubByObj(null);
+                            await loadWorkspace(true);
+                          }
+                        }
+                      : undefined
+                  }
                   onRefresh={() => loadWorkspace(true)}
                 />
               ) : activeSection === 'overview' ? (
                 <div className="space-y-4">
                   {/* Customizable Overview Widget Pinning Bar */}
-                  <div className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-sm flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                      Pinned Overview Widgets:
-                    </span>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {[
-                        ['subprojects', 'Sub-Projects Rollup'],
-                        ['sla_alerts', 'Staff SLA Alerts'],
-                        ['handover_compliance', 'Handover & Vault'],
-                      ].map(([key, label]) => {
-                        const active = pinnedWidgets.includes(key);
-                        return (
-                          <button
-                            key={key}
-                            type="button"
-                            onClick={() => togglePinnedWidget(key)}
-                            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition ${
-                              active
-                                ? 'border-orange-300 bg-orange-50 text-orange-800'
-                                : 'border-slate-200 bg-slate-50 text-slate-500 hover:text-slate-800'
-                            }`}
-                          >
-                            {active ? '📌 ' : '+ '}
-                            {label}
-                          </button>
-                        );
-                      })}
+                  {hasProjectAction(data?.actor, 'overview', 'pin_widgets') && (
+                    <div className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-sm flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                        Pinned Overview Widgets:
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {[
+                          ['subprojects', 'Sub-Projects Rollup'],
+                          ['sla_alerts', 'Staff SLA Alerts'],
+                          ['handover_compliance', 'Handover & Vault'],
+                        ].map(([key, label]) => {
+                          const active = pinnedWidgets.includes(key);
+                          return (
+                            <button
+                              key={key}
+                              type="button"
+                              onClick={() => togglePinnedWidget(key)}
+                              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition ${
+                                active
+                                  ? 'border-orange-300 bg-orange-50 text-orange-800'
+                                  : 'border-slate-200 bg-slate-50 text-slate-500 hover:text-slate-800'
+                              }`}
+                            >
+                              {active ? '📌 ' : '+ '}
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
+                  )}
                   {pinnedWidgets.length > 0 && (
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                       {pinnedWidgets.includes('subprojects') && (
@@ -1414,20 +1477,37 @@ export default function ProjectWorkspaceClient() {
                   }}
                   onSeedStarter={seedStarterWorkspace}
                   seeding={seeding}
+                  canCreateProject={hasProjectAction(data?.actor, 'projects', 'create_edit_project')}
+                  canCreateSubProject={hasProjectAction(data?.actor, 'projects', 'create_subproject')}
+                  canCreateIssue={hasProjectAction(data?.actor, 'issues', 'create_edit_issue')}
+                  canEditProject={hasProjectAction(data?.actor, 'projects', 'create_edit_project')}
                 />
               ) : activeSection === 'staff_timelines' ? (
                 <ProjectStaffTimelinesView
                   projects={filteredProjects}
                   workItems={workItems}
                   staffOptions={staffOptions}
-                  isExecutive={Boolean(data?.actor?.role && ['GMD', 'SUPER_ADMIN', 'SYSTEM_ADMIN'].includes(String(data.actor.role).toUpperCase()))}
+                  isExecutive={
+                    hasProjectAction(data?.actor, 'staff_timelines', 'assign_staff_deadline') ||
+                    hasProjectAction(data?.actor, 'staff_timelines', 'flag_payroll_penalty') ||
+                    hasProjectAction(data?.actor, 'staff_timelines', 'review_delay_excuse') ||
+                    hasProjectAction(data?.actor, 'staff_timelines', 'manage_sla_policy')
+                  }
                   onRefresh={loadWorkspace}
                 />
               ) : activeSection === 'handover_vault' ? (
                 <ProjectHandoverVaultView
                   projects={filteredProjects}
                   actor={data?.actor || { id: '', legalName: userName, role: 'STAFF' }}
-                  isExecutive={Boolean(data?.actor?.role && ['GMD', 'SUPER_ADMIN', 'SYSTEM_ADMIN'].includes(String(data.actor.role).toUpperCase()))}
+                  isExecutive={
+                    hasProjectAction(data?.actor, 'handover_vault', 'manage_handover') ||
+                    hasProjectAction(data?.actor, 'handover_vault', 'view_reveal_credentials') ||
+                    hasProjectAction(data?.actor, 'handover_vault', 'add_edit_credentials') ||
+                    hasProjectAction(data?.actor, 'handover_vault', 'push_subscription_finance')
+                  }
+                  canRevealCredentials={hasProjectAction(data?.actor, 'handover_vault', 'view_reveal_credentials')}
+                  canVerifyHandover={hasProjectAction(data?.actor, 'handover_vault', 'manage_handover')}
+                  canPushSubscription={hasProjectAction(data?.actor, 'handover_vault', 'push_subscription_finance')}
                   onRefresh={loadWorkspace}
                 />
               ) : activeSection === 'project_chat' ? (
@@ -1436,7 +1516,10 @@ export default function ProjectWorkspaceClient() {
                   departments={departments}
                   workItems={filteredWorkItems}
                   actor={data?.actor || { id: '', legalName: userName, role: 'GMD' }}
-                  isExecutive={Boolean(data?.actor?.role && ['GMD', 'SUPER_ADMIN', 'SYSTEM_ADMIN'].includes(String(data.actor.role).toUpperCase()))}
+                  isExecutive={
+                    hasProjectAction(data?.actor, 'project_chat', 'create_dept_channel') ||
+                    hasProjectAction(data?.actor, 'project_chat', 'pin_message')
+                  }
                   onRefreshWorkspace={loadWorkspace}
                 />
               ) : activeSection === 'inbox' ? (

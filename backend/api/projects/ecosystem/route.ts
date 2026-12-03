@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { resolveProjectContext, serializeBigInt, logProjectAudit } from '@/lib/projectRouteHelper';
+import { enforceCustomAdminProjectAction, hasProjectAction } from '@/lib/projects/project-permissions';
+import { enforceCustomAdminProjectAction } from '@/lib/projects/project-permissions';
 
 export async function GET(req: Request) {
   try {
@@ -256,11 +258,14 @@ export async function GET(req: Request) {
       })
       .sort((a, b) => b.completedPoints - a.completedPoints);
 
+    const canViewFinance =
+      ctx.actor.role !== 'CUSTOM_ADMIN' || hasProjectAction(ctx.actor, 'reports', 'view_reports_finance');
+
     return NextResponse.json(
       serializeBigInt({
         success: true,
-        projectFinance,
-        expenditures,
+        projectFinance: canViewFinance ? projectFinance : [],
+        expenditures: canViewFinance ? expenditures : [],
         leaves,
         attendanceToday: Object.fromEntries(attendanceMap),
         staffScorecards,
@@ -287,6 +292,10 @@ export async function POST(req: Request) {
     const action = String(body.action || '');
 
     if (action === 'RAISE_PROJECT_EXPENDITURE') {
+      const expBlock = enforceCustomAdminProjectAction(actor, 'projects', 'raise_project_fund_request', 'Raise Project Fund Request');
+      if (expBlock) return expBlock;
+      const block = enforceCustomAdminProjectAction(actor, 'projects', 'raise_project_fund_request', 'Raise Project Fund Request');
+      if (block) return block;
       const projectId = String(body.projectId || '');
       const title = String(body.title || '').trim();
       const amountNgn = Number(body.amountNgn || 0);
@@ -356,6 +365,10 @@ export async function POST(req: Request) {
     }
 
     if (action === 'LINK_PROJECT_KPI') {
+      const kpiBlock = enforceCustomAdminProjectAction(actor, 'projects', 'link_project_kpi', 'Link Strategic HR KPI');
+      if (kpiBlock) return kpiBlock;
+      const block = enforceCustomAdminProjectAction(actor, 'projects', 'link_project_kpi', 'Link Strategic HR KPI');
+      if (block) return block;
       const projectId = String(body.projectId || '');
       const kpiDefinitionId = body.kpiDefinitionId ? String(body.kpiDefinitionId) : null;
       if (!projectId) return NextResponse.json({ error: 'projectId is required.' }, { status: 400 });

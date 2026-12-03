@@ -6,6 +6,10 @@ import {
   decryptCredentialSecret,
   canRevealProjectCredential,
 } from '@/lib/credentialVault';
+import {
+  canActorRevealVaultCredentials,
+  enforceCustomAdminProjectAction,
+} from '@/lib/projects/project-permissions';
 import { invalidateProjectsWorkspaceCache } from '../route';
 
 export async function POST(req: Request) {
@@ -21,6 +25,8 @@ export async function POST(req: Request) {
     if (!projectId) return NextResponse.json({ error: 'projectId is required.' }, { status: 400 });
 
     if (action === 'VERIFY_HANDOVER') {
+      const verifyBlock = enforceCustomAdminProjectAction(actor, 'handover_vault', 'manage_handover', 'Verify / Complete Staff Handover');
+      if (verifyBlock) return verifyBlock;
       const handoverId = String(body.handoverId || '');
       if (!handoverId) return NextResponse.json({ error: 'handoverId is required.' }, { status: 400 });
       const project = await prisma.project.findUnique({ where: { id: projectId }, select: { teamLeadId: true } });
@@ -36,6 +42,9 @@ export async function POST(req: Request) {
       });
       return NextResponse.json({ success: true, handover });
     }
+
+    const submitHandoverBlock = enforceCustomAdminProjectAction(actor, 'handover_vault', 'manage_handover', 'Verify / Complete Staff Handover');
+    if (submitHandoverBlock) return submitHandoverBlock;
 
     const employeeId = body.employeeId && isExecutive ? String(body.employeeId) : actor.id;
     const technologiesUsedJson = Array.isArray(body.technologies)
@@ -95,6 +104,12 @@ export async function PUT(req: Request) {
     const { actor, defaultOrgId } = ctx;
 
     const body = await req.json();
+    const credBlock = enforceCustomAdminProjectAction(actor, 'handover_vault', 'add_edit_credentials', 'Add / Rotate Vault Credentials');
+    if (credBlock) return credBlock;
+    if (body.connectToFinance && Number(body.costNgn || 0) > 0) {
+      const pushBlock = enforceCustomAdminProjectAction(actor, 'handover_vault', 'push_subscription_finance', 'Push Subscriptions to Finance Recurring');
+      if (pushBlock) return pushBlock;
+    }
     const projectId = String(body.projectId || '');
     const toolName = String(body.toolName || '').trim();
     const username = String(body.username || 'system-account').trim();
@@ -213,6 +228,8 @@ export async function PATCH(req: Request) {
     if (!entry) return NextResponse.json({ error: 'Credential entry not found.' }, { status: 404 });
 
     if (action === 'PUSH_SUBSCRIPTION_TO_FINANCE') {
+      const pushBlock = enforceCustomAdminProjectAction(actor, 'handover_vault', 'push_subscription_finance', 'Push Subscriptions to Finance Recurring');
+      if (pushBlock) return pushBlock;
       let parsed: any = {};
       try {
         parsed = entry.notes ? JSON.parse(entry.notes) : {};
@@ -252,15 +269,19 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ success: true, requestNumber });
     }
 
-    const allowed = canRevealProjectCredential({
-      role: actor.role,
-      actorId: actor.id,
-      entryEmployeeId: entry.employeeId,
-      projectTeamLeadId: entry.project.teamLeadId,
-    });
+    const revealBlock = enforceCustomAdminProjectAction(actor, 'handover_vault', 'view_reveal_credentials', 'Reveal Encrypted Vault Credentials');
+    if (revealBlock) return revealBlock;
+
+    const allowed =
+      canRevealProjectCredential({
+        role: actor.role,
+        actorId: actor.id,
+        entryEmployeeId: entry.employeeId,
+        projectTeamLeadId: entry.project.teamLeadId,
+      }) || canActorRevealVaultCredentials(actor);
     if (!allowed) {
       return NextResponse.json(
-        { error: 'Forbidden: only GMD, Super Admin, the Project Team Lead, or the submitter can reveal this credential.' },
+        { error: 'Forbidden: only GMD, Super Admin, or Custom Admins with "Reveal Encrypted Vault Credentials" can reveal this secret.' },
         { status: 403 }
       );
     }
@@ -296,6 +317,8 @@ export async function DELETE(req: Request) {
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
     const { actor, isExecutive, defaultOrgId } = ctx;
+    const delBlock = enforceCustomAdminProjectAction(actor, 'handover_vault', 'delete_vault_attachments', 'Delete Vault Entries & Attachments');
+    if (delBlock) return delBlock;
 
     const { searchParams } = new URL(req.url);
     const credentialId = String(searchParams.get('credentialId') || '');
