@@ -4,7 +4,7 @@ import { WalletError, fundingState, journal, requireCommitments, requireWallet, 
 import { isGlobalPayoutPaused } from './payout-control';
 import { queryMonnifyTransfer, submitMonnifyTransfer, TransferEvidence, TransferIntent, MonnifySubmissionRejected } from './provider';
 import { recordWalletIssue } from './withdrawals';
-import { hasAuthorizedTransfer } from './transfer-authorization';
+import { hasAuthorizedTransfer, parseOfflinePayrollIdempotencyKey } from './transfer-authorization';
 export type WalletTransferProvider={submit:(intent:TransferIntent)=>Promise<unknown>;query:(reference:string)=>Promise<TransferEvidence>};
 const realProvider:WalletTransferProvider={submit:submitMonnifyTransfer,query:queryMonnifyTransfer};
 export async function processWalletTransfer(provider:WalletTransferProvider=realProvider, targetWithdrawalId?: string) {
@@ -129,8 +129,8 @@ export async function applyWalletEvidence(id:string,leaseToken:string,e:Transfer
         await journal(tx,w.employeeId,status==='SUCCEEDED'?'WITHDRAWAL_SETTLED':status==='REVERSED'?'WITHDRAWAL_REVERSED':'WITHDRAWAL_RELEASED',id+':'+status,w.status==='SUCCEEDED'?'VENDOR_BANK_SETTLED:'+id:'VENDOR_HELD:'+id,to,w.amountMinor);
         await tx.expenditureRequest.update({where:{id:w.requestId},data:{paymentStatus:'MONNIFY_'+status}});
         if(status==='SUCCEEDED'){const r=await tx.expenditureRequest.findUniqueOrThrow({where:{id:w.requestId}});await tx.accountabilityCase.upsert({where:{requestId:r.id},update:{status:'OPEN',verifiedAt:null},create:{requestId:r.id,ownerUserId:r.requestedById,requiredDeliverables:r.deliverable,dueAt:await accountabilityDeadline(r.subsidiaryId,false,new Date(),tx)}});await tx.expenditureRequest.update({where:{id:r.id},data:{accountabilityStatus:'PENDING'}});}
-      }else if(String(w.idempotencyKey||'').startsWith('payroll:')){
-      const payrollItemId=String(w.idempotencyKey).slice('payroll:'.length);
+      }else if(parseOfflinePayrollIdempotencyKey(w.idempotencyKey)){
+      const payrollItemId=parseOfflinePayrollIdempotencyKey(w.idempotencyKey)!.payrollItemId;
       let to='BANK_SETTLED:'+id;
       if(status!=='SUCCEEDED'){
         const[item]=w.proposalId

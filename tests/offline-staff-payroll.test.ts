@@ -7,13 +7,27 @@ const mockState = vi.hoisted(() => ({
   verifyWalletPassword: vi.fn(),
   verifyTargetEmployeeAccess: vi.fn(),
   prismaEmployeeFindUnique: vi.fn(),
+  prismaQueryRaw: vi.fn(),
+  prismaPayrollItemFindUnique: vi.fn(),
+  checkApprovalPin: vi.fn(),
+  processSpecificWalletWithdrawal: vi.fn(),
 }));
 
 vi.mock('@/lib/prisma', () => ({
   prisma: {
     employee: { findUnique: mockState.prismaEmployeeFindUnique },
+    payrollItem: { findUnique: mockState.prismaPayrollItemFindUnique },
+    $queryRaw: mockState.prismaQueryRaw,
     $transaction: vi.fn(async (fn: any) => fn(mockState.tx)),
   },
+}));
+
+vi.mock('@/lib/wallet/approval-security', () => ({
+  checkApprovalPin: mockState.checkApprovalPin,
+}));
+
+vi.mock('@/lib/wallet/worker', () => ({
+  processSpecificWalletWithdrawal: mockState.processSpecificWalletWithdrawal,
 }));
 
 vi.mock('@/lib/wallet/provider', () => ({
@@ -82,8 +96,9 @@ vi.mock('@/lib/wallet/core', async () => {
 
 import { saveVerifiedOfflineStaffBank } from '@/lib/wallet/offline-staff-bank';
 import { stageWalletRelease, approveWalletRelease } from '@/lib/wallet/releases';
-import { hasAuthorizedTransfer } from '@/lib/wallet/transfer-authorization';
-import { hash } from '@/lib/wallet/core';
+import { hasAuthorizedTransfer, parseOfflinePayrollIdempotencyKey } from '@/lib/wallet/transfer-authorization';
+import { retryOfflinePayrollTransfer } from '@/lib/wallet/offline-payroll-retry';
+import { hash, journal } from '@/lib/wallet/core';
 
 const adminActor: any = {
   id: 'admin-1',
@@ -104,6 +119,9 @@ const gmdActor: any = {
 describe('Offline Staff Direct-to-Bank Payroll Flow', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockState.canApproveFunds = true;
+    mockState.checkApprovalPin.mockResolvedValue('pin-hash-ok');
+    mockState.processSpecificWalletWithdrawal.mockResolvedValue({ processed: true, status: 'SUCCEEDED' });
     process.env.BEMS_WALLET_TRANSFERS_ENABLED = 'true';
     process.env.BEMS_WALLET_MAX_TRANSFER_FEE_MINOR = '4500';
   });
@@ -496,5 +514,222 @@ describe('Offline Staff Direct-to-Bank Payroll Flow', () => {
 
     expect(await hasAuthorizedTransfer(tx, validTransfer)).toBe(true);
     expect(await hasAuthorizedTransfer(tx, { ...validTransfer, amountMinor: BigInt(9_000_000) })).toBe(false);
+  });
+
+  it('parses original and retry offline payroll idempotency keys and blocks competing active transfers', async () => {
+    expect(parseOfflinePayrollIdempotencyKey('payroll:item-wisdom')).toEqual({
+      payrollItemId: 'item-wisdom',
+      retryAttempt: 1,
+    });
+    expect(parseOfflinePayrollIdempotencyKey('payroll:item-wisdom:retry:2')).toEqual({
+      payrollItemId: 'item-wisdom',
+      retryAttempt: 2,
+    });
+    expect(parseOfflinePayrollIdempotencyKey('payroll:item-wisdom:retry:1')).toBeNull();
+    expect(parseOfflinePayrollIdempotencyKey('payroll:item-wisdom:retry:0')).toBeNull();
+    expect(parseOfflinePayrollIdempotencyKey('mobile-123')).toBeNull();
+
+    const offlineBank = {
+      bankAccountId: 'bank-wisdom-1',
+      accountNumber: '0022956427',
+      bankCode: '044',
+      accountName: 'CHJRISTOPHER WISDOM OKONA',
+      isOfflineDirectPay: true,
+    };
+    const amountMinor = BigInt(6_000_000);
+    const retryTransfer = {
+      id: 'w-2',
+      employeeId: 'wisdom-1',
+      targetType: 'STAFF',
+      proposalId: 'prop-1',
+      requestId: null,
+      vendorId: null,
+      bankAccountId: 'bank-wisdom-1',
+      idempotencyKey: 'payroll:item-wisdom:retry:2',
+      amountMinor,
+      bankCode: '044',
+      accountNumber: '0022956427',
+      accountName: 'CHJRISTOPHER WISDOM OKONA',
+      intentHash: hash({ id: 'prop-1', bank: offlineBank, amount: amountMinor }),
+    };
+
+    const okTx = {
+      $queryRaw: vi.fn(async () => [
+        { bankSnapshot: JSON.stringify(offlineBank), bankVerified: true, hasCompetingTransfer: false },
+      ]),
+    } as any;
+    expect(await hasAuthorizedTransfer(okTx, retryTransfer)).toBe(true);
+
+    const competingTx = {
+      $queryRaw: vi.fn(async () => [
+        { bankSnapshot: JSON.stringify(offlineBank), bankVerified: true, hasCompetingTransfer: true },
+      ]),
+    } as any;
+    expect(await hasAuthorizedTransfer(competingTx, retryTransfer)).toBe(false);
+  });
+
+  it('rejects non-GMD roles and active competing transfers in retryOfflinePayrollTransfer', async () => {
+    mockState.canApproveFunds = false;
+    await expect(
+      retryOfflinePayrollTransfer(adminActor, 'item-wisdom', { pin: '12345678' }, 'sess-hash')
+    ).rejects.toMatchObject({ code: 'GMD_REQUIRED' });
+
+    mockState.canApproveFunds = true;
+    mockState.tx = {
+      $executeRaw: vi.fn(async () => 1),
+      $queryRaw: vi.fn(async (strings: TemplateStringsArray) => {
+        const sql = strings.join('?');
+        if (sql.includes('FROM "PayrollItem"')) return [{ id: 'item-wisdom' }];
+        if (sql.includes('FROM "WalletWithdrawal"')) {
+          return [{ id: 'w-1', status: 'PENDING', reference: 'BEMS-S-1', idempotencyKey: 'payroll:item-wisdom' }];
+        }
+        return [];
+      }),
+      payrollItem: {
+        findUnique: vi.fn(async () => ({
+          id: 'item-wisdom',
+          employeeId: 'wisdom-1',
+          currency: 'NGN',
+          netMinor: BigInt(6_000_000),
+          status: 'MONNIFY_FAILED',
+          disbursement: null,
+          employee: {
+            id: 'wisdom-1',
+            legalName: 'Wisdom Christopher',
+            employeeNumber: 'BEMS-GRO-2026-1352',
+            role: 'STAFF',
+            status: 'ACTIVE',
+            approvalStatus: 'APPROVED',
+            isOfflineStaff: true,
+          },
+          batch: { id: 'batch-1', status: 'WALLET_CREDITED', period: { year: 2026, month: 12 } },
+        })),
+      },
+    };
+
+    await expect(
+      retryOfflinePayrollTransfer(gmdActor, 'item-wisdom', { pin: '12345678' }, 'sess-hash')
+    ).rejects.toMatchObject({ code: 'OFFLINE_TRANSFER_ALREADY_ACTIVE' });
+  });
+
+  it('queues a fresh retry WalletWithdrawal with unique reference and journal for MONNIFY_FAILED offline payroll', async () => {
+    const offlineBank = {
+      bankAccountId: 'bank-wisdom-1',
+      accountNumber: '0022956427',
+      bankCode: '044',
+      accountName: 'CHJRISTOPHER WISDOM OKONA',
+      isOfflineDirectPay: true,
+    };
+    const executedSql: Array<{ sql: string; values: unknown[] }> = [];
+    const payrollItemUpdates: any[] = [];
+    const auditEvents: any[] = [];
+
+    mockState.tx = {
+      $executeRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        executedSql.push({ sql: strings.join('?'), values });
+        return 1;
+      }),
+      $queryRaw: vi.fn(async (strings: TemplateStringsArray) => {
+        const sql = strings.join('?');
+        if (sql.includes('FROM "PayrollItem"')) return [{ id: 'item-wisdom' }];
+        if (sql.includes('FROM "WalletWithdrawal"') && sql.includes('idempotencyKey')) {
+          return [{ id: 'w-1', status: 'FAILED', reference: 'BEMS-S-old', idempotencyKey: 'payroll:item-wisdom' }];
+        }
+        if (sql.includes('FROM "WalletReleaseItem"')) {
+          return [{
+            id: 'ri-1',
+            proposalId: 'prop-1',
+            organizationId: 'grp-1',
+            envelopeId: null,
+            amountMinor: BigInt(6_000_000),
+            bankSnapshot: JSON.stringify(offlineBank),
+          }];
+        }
+        if (sql.includes('FROM "WalletBankAccount"')) {
+          return [{
+            id: 'bank-wisdom-1',
+            employeeId: 'wisdom-1',
+            accountNumber: '0022956427',
+            bankCode: '044',
+            accountName: 'CHJRISTOPHER WISDOM OKONA',
+            fingerprint: hash({
+              accountNumber: '0022956427',
+              bankCode: '044',
+              accountName: 'CHJRISTOPHER WISDOM OKONA',
+            }),
+            verifiedAt: new Date(),
+          }];
+        }
+        if (sql.includes('sum("feeLimitMinor")')) {
+          return [{ amount: BigInt(0) }];
+        }
+        return [];
+      }),
+      payrollItem: {
+        findUnique: vi.fn(async () => ({
+          id: 'item-wisdom',
+          employeeId: 'wisdom-1',
+          currency: 'NGN',
+          netMinor: BigInt(6_000_000),
+          status: 'MONNIFY_FAILED',
+          disbursement: null,
+          employee: {
+            id: 'wisdom-1',
+            legalName: 'Wisdom Christopher',
+            employeeNumber: 'BEMS-GRO-2026-1352',
+            role: 'STAFF',
+            status: 'ACTIVE',
+            approvalStatus: 'APPROVED',
+            isOfflineStaff: true,
+          },
+          batch: { id: 'batch-1', status: 'WALLET_CREDITED', period: { year: 2026, month: 12 } },
+        })),
+        update: vi.fn(async (args: any) => {
+          payrollItemUpdates.push(args);
+          return args;
+        }),
+      },
+      organization: {
+        findUniqueOrThrow: vi.fn(async () => ({ id: 'grp-1', parentGroupId: null })),
+      },
+      auditEvent: {
+        create: vi.fn(async (args: any) => {
+          auditEvents.push(args);
+          return args;
+        }),
+      },
+    };
+
+    mockState.prismaQueryRaw.mockResolvedValue([
+      { status: 'SUCCEEDED', providerStatus: 'SUCCESS', providerReference: 'MFDS-NEW-1', lastError: null },
+    ]);
+    mockState.prismaPayrollItemFindUnique.mockResolvedValue({ status: 'PAID' });
+
+    const res: any = await retryOfflinePayrollTransfer(
+      gmdActor,
+      'item-wisdom',
+      { pin: '12345678', note: 'Retrying after IP fix' },
+      'sess-hash'
+    );
+
+    expect(res.status).toBe('SUCCEEDED');
+    expect(res.payrollItemStatus).toBe('PAID');
+    expect(res.attempt).toBe(2);
+    expect(res.reference).toMatch(/^BEMS-S-/);
+    const insertCall = executedSql.find((e) => e.sql.includes('INSERT INTO "WalletWithdrawal"'));
+    expect(insertCall).toBeTruthy();
+    expect(insertCall?.values).toContain('payroll:item-wisdom:retry:2');
+    expect(journal).toHaveBeenCalledWith(
+      mockState.tx,
+      gmdActor.id,
+      'OFFLINE_SALARY_HELD',
+      expect.stringMatching(/^ri-1:retry:/),
+      'MONNIFY_PAYROLL:grp-1',
+      expect.stringMatching(/^HELD:/),
+      BigInt(6_000_000)
+    );
+    expect(payrollItemUpdates).toEqual([{ where: { id: 'item-wisdom' }, data: { status: 'MONNIFY_PENDING' } }]);
+    expect(auditEvents[0].data.action).toBe('GMD_OFFLINE_SALARY_RETRIED');
+    expect(mockState.processSpecificWalletWithdrawal).toHaveBeenCalledTimes(1);
   });
 });

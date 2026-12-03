@@ -17,6 +17,19 @@ type StoredTransfer = {
   intentHash: string;
 };
 
+export function parseOfflinePayrollIdempotencyKey(
+  key: string | null | undefined
+): { payrollItemId: string; retryAttempt: number } | null {
+  if (typeof key !== 'string' || !key.startsWith('payroll:')) return null;
+  const match = /^payroll:([^:\s]+)(?::retry:(\d+))?$/.exec(key);
+  if (!match) return null;
+  const payrollItemId = match[1];
+  if (!match[2]) return { payrollItemId, retryAttempt: 1 };
+  const retryAttempt = Number.parseInt(match[2], 10);
+  if (!Number.isSafeInteger(retryAttempt) || retryAttempt < 2) return null;
+  return { payrollItemId, retryAttempt };
+}
+
 export async function hasAuthorizedTransfer(tx: Prisma.TransactionClient, transfer: StoredTransfer) {
   if (transfer.targetType === 'VENDOR') {
     const [item] = await tx.$queryRaw<Array<{ bankSnapshot: string | null }>>`
@@ -41,9 +54,16 @@ export async function hasAuthorizedTransfer(tx: Prisma.TransactionClient, transf
 
   if (transfer.targetType !== 'STAFF') return false;
 
-  if (transfer.proposalId && String(transfer.idempotencyKey || '').startsWith('payroll:')) {
-    const payrollItemId = String(transfer.idempotencyKey).slice('payroll:'.length);
-    const [item] = await tx.$queryRaw<Array<{ bankSnapshot: string | null; bankVerified: boolean }>>`
+  const offlinePayroll = transfer.proposalId
+    ? parseOfflinePayrollIdempotencyKey(transfer.idempotencyKey)
+    : null;
+  if (transfer.proposalId && offlinePayroll) {
+    const payrollItemId = offlinePayroll.payrollItemId;
+    const baseKey = `payroll:${payrollItemId}`;
+    const retryPrefix = `payroll:${payrollItemId}:retry:%`;
+    const [item] = await tx.$queryRaw<
+      Array<{ bankSnapshot: string | null; bankVerified: boolean; hasCompetingTransfer?: boolean }>
+    >`
       SELECT i."bankSnapshot",
         EXISTS (
           SELECT 1 FROM "WalletBankAccount" b
@@ -53,7 +73,14 @@ export async function hasAuthorizedTransfer(tx: Prisma.TransactionClient, transf
             AND b."accountNumber" = ${transfer.accountNumber} AND b."accountName" = ${transfer.accountName}
             AND e."isOfflineStaff" = true AND e."role" IN ('STAFF','CUSTOM_ADMIN')
             AND e."approvalStatus" = 'APPROVED' AND e."status" IN ('ACTIVE','ON_LEAVE')
-        ) AS "bankVerified"
+        ) AS "bankVerified",
+        EXISTS (
+          SELECT 1 FROM "WalletWithdrawal" ow
+          WHERE ow."id" <> ${transfer.id}
+            AND ow."employeeId" = ${transfer.employeeId}
+            AND (ow."idempotencyKey" = ${baseKey} OR ow."idempotencyKey" LIKE ${retryPrefix})
+            AND ow."status" IN ('HELD','SUBMITTING','PENDING','UNKNOWN','SUCCEEDED')
+        ) AS "hasCompetingTransfer"
       FROM "WalletReleaseItem" i
       JOIN "WalletReleaseProposal" p ON p."id" = i."proposalId"
       WHERE p."id" = ${transfer.proposalId} AND p."status" = 'EXECUTED'
@@ -61,7 +88,7 @@ export async function hasAuthorizedTransfer(tx: Prisma.TransactionClient, transf
         AND i."sourceType" = 'PAYROLL_ITEM' AND i."sourceId" = ${payrollItemId}
         AND i."employeeId" = ${transfer.employeeId} AND i."amountMinor" = ${transfer.amountMinor}
     `;
-    if (!item?.bankSnapshot || !item.bankVerified) return false;
+    if (!item?.bankSnapshot || !item.bankVerified || item.hasCompetingTransfer) return false;
     let offlineBank: any = null;
     try {
       offlineBank = JSON.parse(item.bankSnapshot);

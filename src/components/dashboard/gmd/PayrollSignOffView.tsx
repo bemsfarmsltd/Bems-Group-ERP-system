@@ -2,6 +2,7 @@
 
 import WalletFlowNotice from '@/components/wallet/WalletFlowNotice';
 import { resolveApiUrl } from '@/lib/api-client';
+import { walletApi } from '@/lib/wallet/client';
 import { OfflineStaffBankVerifyCard } from '@/components/wallet/OfflineStaffBankVerifyCard';
 import React, { useState, useEffect } from 'react';
 import {
@@ -48,10 +49,23 @@ interface PayrollItem {
   paymentReceiptUrl: string | null;
   recipientDecision: string | null;
   bankName?: string;
+  bankCode?: string | null;
   accountNumber?: string;
   accountName?: string;
   bankVerified?: boolean;
   bankLastFour?: string | null;
+  latestTransfer?: {
+    id: string;
+    reference: string;
+    status: string;
+    providerStatus: string | null;
+    lastError: string | null;
+    bankCode: string;
+    accountNumber: string;
+    accountName: string;
+    attempt: number;
+    updatedAt: string;
+  } | null;
   primarySubsidiary?: string;
   isOfflineStaff?: boolean;
   isNewStaff?: boolean;
@@ -170,7 +184,7 @@ interface PayrollBatchData {
     shortfallFormatted: string;
     observedAt: string;
   } | null;
-  permissions: { canApprove: boolean; canManageItems?: boolean; canRecordPayments: boolean };
+  permissions: { canApprove: boolean; canRetryOfflineTransfer?: boolean; canManageItems?: boolean; canRecordPayments: boolean };
 }
 
 function PayrollStaffAvatar({ name, url }: { name: string; url?: string | null }) {
@@ -248,6 +262,13 @@ export function PayrollSignOffView({
   const [removeMode, setRemoveMode] = useState<'BATCH_ONLY' | 'PERMANENT'>('BATCH_ONLY');
   const [removeReason, setRemoveReason] = useState('');
   const [removingStaff, setRemovingStaff] = useState(false);
+
+  // Retry failed offline Monnify transfer modal state (GMD-only)
+  const [retryItem, setRetryItem] = useState<PayrollItem | null>(null);
+  const [retryPin, setRetryPin] = useState('');
+  const [retryNote, setRetryNote] = useState('');
+  const [retryingTransfer, setRetryingTransfer] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
 
   // Table filter state
   const [searchQuery, setSearchQuery] = useState('');
@@ -591,6 +612,65 @@ export function PayrollSignOffView({
       setStaffIssueNote('');
     } catch { setNotice('Could not save your confirmation.'); }
   };
+
+  const openRetryOfflineModal = (item: PayrollItem) => {
+    setRetryItem(item);
+    setRetryPin('');
+    setRetryNote('');
+    setRetryError(null);
+  };
+
+  const handleRetryOfflineTransfer = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!retryItem) return;
+    if (!/^\d{8}$/.test(retryPin)) {
+      setRetryError('Enter your 8-digit wallet approval PIN to authorize this transfer.');
+      return;
+    }
+    try {
+      setRetryingTransfer(true);
+      setRetryError(null);
+      const result = await walletApi(
+        `payroll-items/${encodeURIComponent(retryItem.id)}/retry-offline`,
+        { pin: retryPin, note: retryNote.trim() || undefined },
+        'POST'
+      );
+      setRetryPin('');
+      const targetYear = data?.period?.year;
+      const targetMonth = data?.period?.month;
+      if (result.status === 'FAILED') {
+        setRetryError(result.lastError || result.message || 'Monnify rejected the transfer.');
+        await fetchPayroll(targetYear, targetMonth);
+        return;
+      }
+      setNotice(
+        result.status === 'SUCCEEDED'
+          ? `✓ ${result.message}`
+          : `⏳ ${result.message}`
+      );
+      setRetryItem(null);
+      setRetryNote('');
+      await fetchPayroll(targetYear, targetMonth);
+    } catch (error) {
+      setRetryError(error instanceof Error ? error.message : 'Could not retry offline Monnify transfer.');
+    } finally {
+      setRetryingTransfer(false);
+    }
+  };
+
+  const failedOfflineItems = React.useMemo(
+    () =>
+      (data?.items || []).filter(
+        (it) =>
+          it.isOfflineStaff &&
+          (it.paymentStatus === 'MONNIFY_FAILED' || it.paymentStatus === 'MONNIFY_REVERSED')
+      ),
+    [data?.items]
+  );
+
+  const canRetryOffline = Boolean(
+    data?.permissions?.canRetryOfflineTransfer ?? data?.permissions?.canApprove
+  );
 
   const isPaidBatch = Boolean(data?.batch && data.batch.status === 'PAID');
   const isApproved = Boolean(data?.batch && (data.batch.status === 'APPROVED' || data.batch.status === 'PAID' || data.batch.status === 'DISBURSED' || data.batch.status === 'WALLET_CREDITED'));
@@ -1348,6 +1428,52 @@ export function PayrollSignOffView({
           </div>
         </div>
 
+        {failedOfflineItems.length > 0 && (
+          <div
+            style={{
+              margin: '12px 14px 4px',
+              padding: '12px 14px',
+              borderRadius: '10px',
+              background: '#fef2f2',
+              border: '1px solid #fecaca',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '12px',
+              flexWrap: 'wrap',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', minWidth: 0, flex: 1 }}>
+              <AlertTriangle size={16} style={{ color: '#dc2626', flexShrink: 0, marginTop: 1 }} />
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#991b1b' }}>
+                  {failedOfflineItems.length} Offline Direct-to-Bank Salary Transfer{failedOfflineItems.length === 1 ? '' : 's'} Needs Retry
+                </div>
+                <div style={{ fontSize: '10.5px', color: '#7f1d1d', marginTop: 2 }}>
+                  {failedOfflineItems.map((it) => `${it.employeeName} (${it.netFormatted})`).join(', ')} — principal was safely returned to the Monnify free pool.
+                  {failedOfflineItems[0]?.latestTransfer?.lastError ? ` Last provider error: ${failedOfflineItems[0].latestTransfer.lastError}` : ''}
+                </div>
+              </div>
+            </div>
+            {canRetryOffline && (
+              <button
+                type="button"
+                onClick={() => openRetryOfflineModal(failedOfflineItems[0])}
+                style={{
+                  ...payrollButtonStyle,
+                  background: '#ea580c',
+                  color: '#ffffff',
+                  border: '1px solid #ea580c',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                <RefreshCw size={12} />
+                Retry {failedOfflineItems.length === 1 ? failedOfflineItems[0].employeeName : 'Failed Transfer'}
+              </button>
+            )}
+          </div>
+        )}
+
         {loading ? (
           <div style={{ padding: '30px', textAlign: 'center', fontSize: '11px', color: '#64748b' }}>
             Loading payroll register…
@@ -1496,7 +1622,81 @@ export function PayrollSignOffView({
                     <div style={{ fontSize: '12px', fontWeight: 700, color: '#059669' }}>{item.netFormatted}</div>
                   </div>
 
-                  {isApproved && data?.permissions?.canRecordPayments && item.paymentStatus === 'UNPAID' && !isPaidBatch ? (
+                  {item.isOfflineStaff && (item.paymentStatus === 'MONNIFY_FAILED' || item.paymentStatus === 'MONNIFY_REVERSED') ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                      <span
+                        title={item.latestTransfer?.lastError || 'Monnify transfer failed — funds returned to free pool'}
+                        style={{
+                          padding: '3px 8px',
+                          borderRadius: 6,
+                          background: '#fef2f2',
+                          border: '1px solid #fecaca',
+                          color: '#b91c1c',
+                          fontSize: '9px',
+                          fontWeight: 800,
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        ⚠ {item.paymentStatus === 'MONNIFY_REVERSED' ? 'Transfer Reversed' : 'Transfer Failed'}
+                      </span>
+                      {canRetryOffline && (
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            openRetryOfflineModal(item);
+                          }}
+                          style={{
+                            padding: '5px 9px',
+                            borderRadius: '6px',
+                            border: '1px solid #ea580c',
+                            background: '#ea580c',
+                            color: '#ffffff',
+                            fontSize: '9px',
+                            fontWeight: 800,
+                            cursor: 'pointer',
+                            whiteSpace: 'nowrap',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                          }}
+                        >
+                          <RefreshCw size={10} />
+                          Retry Monnify Transfer
+                        </button>
+                      )}
+                    </div>
+                  ) : item.paymentStatus === 'MONNIFY_PENDING' ? (
+                    <span
+                      style={{
+                        padding: '3px 8px',
+                        borderRadius: 6,
+                        background: '#fffbeb',
+                        border: '1px solid #fde68a',
+                        color: '#b45309',
+                        fontSize: '9px',
+                        fontWeight: 800,
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      ⏳ Monnify Pending
+                    </span>
+                  ) : item.paymentStatus === 'WALLET_CREDITED' ? (
+                    <span
+                      style={{
+                        padding: '3px 8px',
+                        borderRadius: 6,
+                        background: '#ecfdf5',
+                        border: '1px solid #a7f3d0',
+                        color: '#047857',
+                        fontSize: '9px',
+                        fontWeight: 800,
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      ✓ Wallet Credited
+                    </span>
+                  ) : isApproved && data?.permissions?.canRecordPayments && item.paymentStatus === 'UNPAID' && !isPaidBatch ? (
                     <button onClick={(event) => { event.stopPropagation(); setPaymentItem(item); }} style={{ padding: '6px 9px', borderRadius: '6px', border: '1px solid #ea580c', background: '#fff7ed', color: '#ea580c', fontSize: '9px', fontWeight: 700, cursor: 'pointer' }}>Record payment</button>
                   ) : (item.paymentStatus === 'PAID' || isPaidBatch) ? (
                     <span style={{ padding: '3px 8px', borderRadius: 6, background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#059669', fontSize: '9px', fontWeight: 800, whiteSpace: 'nowrap' }}>
@@ -1927,6 +2127,190 @@ export function PayrollSignOffView({
       </div>}
 
       {/* REMOVE FROM PAYROLL MODAL */}
+      {retryItem && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15,23,42,0.45)',
+            display: 'grid',
+            placeItems: 'center',
+            zIndex: 1300,
+            padding: 16,
+          }}
+        >
+          <form
+            onSubmit={handleRetryOfflineTransfer}
+            style={{
+              width: '100%',
+              maxWidth: 460,
+              background: '#ffffff',
+              borderRadius: 14,
+              border: '1px solid #e2e8f0',
+              padding: 20,
+              display: 'grid',
+              gap: 14,
+              boxShadow: '0 20px 50px rgba(15,23,42,0.16)',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <div
+                  style={{
+                    width: 32,
+                    height: 32,
+                    borderRadius: 8,
+                    background: '#fff7ed',
+                    border: '1px solid #fed7aa',
+                    display: 'grid',
+                    placeItems: 'center',
+                    color: '#ea580c',
+                  }}
+                >
+                  <RefreshCw size={16} />
+                </div>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800, color: '#0f172a' }}>
+                    Retry Offline Monnify Transfer
+                  </h3>
+                  <div style={{ fontSize: 11, color: '#64748b' }}>
+                    GMD-authorized direct bank payout · Company pays transfer fee
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={retryingTransfer}
+                onClick={() => setRetryItem(null)}
+                style={{ border: 0, background: 'transparent', cursor: 'pointer', color: '#64748b' }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div
+              style={{
+                background: '#f8fafc',
+                border: '1px solid #e2e8f0',
+                borderRadius: 10,
+                padding: '12px 14px',
+                display: 'grid',
+                gap: 6,
+                fontSize: 12,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                <span style={{ color: '#64748b' }}>Offline Staff</span>
+                <strong style={{ color: '#0f172a' }}>
+                  {retryItem.employeeName} {retryItem.employeeNumber ? `(${retryItem.employeeNumber})` : ''}
+                </strong>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                <span style={{ color: '#64748b' }}>Net Salary</span>
+                <strong style={{ color: '#059669', fontSize: 13 }}>{retryItem.netFormatted}</strong>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                <span style={{ color: '#64748b' }}>Verified Account</span>
+                <strong style={{ color: '#0f172a', textAlign: 'right' }}>
+                  {retryItem.accountName || retryItem.employeeName}
+                </strong>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                <span style={{ color: '#64748b' }}>Bank & Account No.</span>
+                <span style={{ color: '#334155', fontWeight: 700 }}>
+                  {retryItem.bankName || 'Verified Bank'}
+                  {retryItem.bankCode ? ` (${retryItem.bankCode})` : ''} · {retryItem.accountNumber || '—'}
+                </span>
+              </div>
+              {retryItem.latestTransfer && (
+                <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: 6, marginTop: 2, fontSize: 11, color: '#64748b' }}>
+                  Previous Attempt #{retryItem.latestTransfer.attempt}: <code>{retryItem.latestTransfer.reference}</code>
+                  {retryItem.latestTransfer.lastError && (
+                    <div style={{ color: '#b91c1c', marginTop: 3, fontWeight: 600 }}>
+                      {retryItem.latestTransfer.lastError}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {retryError && (
+              <div
+                role="alert"
+                style={{
+                  background: '#fef2f2',
+                  border: '1px solid #fecaca',
+                  color: '#b91c1c',
+                  borderRadius: 8,
+                  padding: '9px 11px',
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                }}
+              >
+                {retryError}
+              </div>
+            )}
+
+            <div>
+              <label style={{ fontSize: 11, fontWeight: 700, color: '#334155', display: 'block' }}>
+                GMD 8-Digit Wallet Approval PIN
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  maxLength={8}
+                  placeholder="Enter 8-digit approval PIN"
+                  value={retryPin}
+                  disabled={retryingTransfer}
+                  onChange={(e) => setRetryPin(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                  style={{ ...payrollInputStyle, fontSize: 13, letterSpacing: '0.18em' }}
+                  required
+                />
+              </label>
+            </div>
+
+            <div>
+              <label style={{ fontSize: 11, fontWeight: 700, color: '#334155', display: 'block' }}>
+                Audit Note (Optional)
+                <input
+                  type="text"
+                  placeholder="e.g. Retrying after Monnify IP/account verification"
+                  value={retryNote}
+                  disabled={retryingTransfer}
+                  onChange={(e) => setRetryNote(e.target.value)}
+                  style={payrollInputStyle}
+                />
+              </label>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+              <button
+                type="button"
+                disabled={retryingTransfer}
+                onClick={() => setRetryItem(null)}
+                style={{ ...payrollButtonStyle, background: '#ffffff', color: '#475569', border: '1px solid #cbd5e1' }}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={retryingTransfer || retryPin.length !== 8}
+                style={{
+                  ...payrollButtonStyle,
+                  background: '#ea580c',
+                  color: '#ffffff',
+                  border: '1px solid #ea580c',
+                  opacity: retryingTransfer || retryPin.length !== 8 ? 0.55 : 1,
+                }}
+              >
+                <ShieldCheck size={13} />
+                {retryingTransfer ? 'Authorizing & Submitting…' : 'Authorize & Retry Transfer'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {removeItem && (
         <div
           onClick={(e) => { if (e.target === e.currentTarget && !removingStaff) setRemoveItem(null); }}

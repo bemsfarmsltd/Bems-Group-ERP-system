@@ -431,8 +431,34 @@ class _PayrollSignOffScreenState extends State<PayrollSignOffScreen> {
                       final gross = it['grossFormatted'] ?? '₦0';
                       final net = it['netFormatted'] ?? '₦0';
                       final ded = it['deductionsFormatted'] ?? '₦0';
-                      final payStatus = it['paymentStatus'] ?? 'UNPAID';
+                      final payStatus = (it['paymentStatus'] ?? 'UNPAID').toString();
                       final isPaid = payStatus == 'RECIPIENT_CONFIRMED' || payStatus == 'PAID';
+                      final isCredited = payStatus == 'WALLET_CREDITED';
+                      final isFailed = payStatus == 'MONNIFY_FAILED' || payStatus == 'MONNIFY_REVERSED';
+                      final isTransferPending = payStatus == 'MONNIFY_PENDING';
+                      final badgeBg = isPaid || isCredited
+                          ? const Color(0xFFDCFCE7)
+                          : isFailed
+                              ? const Color(0xFFFEE2E2)
+                              : isTransferPending
+                                  ? const Color(0xFFFEF3C7)
+                                  : const Color(0xFFF1F5F9);
+                      final badgeFg = isPaid || isCredited
+                          ? const Color(0xFF16A34A)
+                          : isFailed
+                              ? const Color(0xFFDC2626)
+                              : isTransferPending
+                                  ? const Color(0xFFD97706)
+                                  : const Color(0xFF64748B);
+                      final badgeText = isPaid
+                          ? 'PAID'
+                          : isCredited
+                              ? 'WALLET CREDITED'
+                              : isFailed
+                                  ? 'TRANSFER FAILED'
+                                  : isTransferPending
+                                      ? 'TRANSFER PENDING'
+                                      : 'PENDING';
 
                       return InkWell(
                         onTap: () => _showStaffPayrollActionSheet(it),
@@ -494,15 +520,15 @@ class _PayrollSignOffScreenState extends State<PayrollSignOffScreen> {
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                     decoration: BoxDecoration(
-                                      color: isPaid ? const Color(0xFFDCFCE7) : const Color(0xFFF1F5F9),
+                                      color: badgeBg,
                                       borderRadius: BorderRadius.circular(4),
                                     ),
                                     child: Text(
-                                      isPaid ? 'PAID' : 'PENDING',
+                                      badgeText,
                                       style: TextStyle(
                                         fontSize: 9,
                                         fontWeight: FontWeight.w800,
-                                        color: isPaid ? const Color(0xFF16A34A) : const Color(0xFF64748B),
+                                        color: badgeFg,
                                       ),
                                     ),
                                   ),
@@ -529,8 +555,13 @@ class _PayrollSignOffScreenState extends State<PayrollSignOffScreen> {
     final empId = item['employeeId']?.toString() ?? '';
     final itemId = item['id']?.toString() ?? '';
     final empNum = item['employeeNumber']?.toString();
-    final payStatus = item['paymentStatus'] ?? 'UNPAID';
+    final payStatus = (item['paymentStatus'] ?? 'UNPAID').toString();
     final isUnpaid = payStatus == 'UNPAID';
+    final isOfflineFailed = item['isOfflineStaff'] == true &&
+        (payStatus == 'MONNIFY_FAILED' || payStatus == 'MONNIFY_REVERSED');
+    final latestTransfer = item['latestTransfer'] is Map<String, dynamic>
+        ? item['latestTransfer'] as Map<String, dynamic>
+        : null;
 
     showModalBottomSheet(
       context: context,
@@ -625,6 +656,33 @@ class _PayrollSignOffScreenState extends State<PayrollSignOffScreen> {
 
               const Text('EXECUTIVE PAYROLL ACTIONS', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFF94A3B8), letterSpacing: 0.6)),
               const SizedBox(height: 8),
+
+              if (isOfflineFailed && itemId.isNotEmpty) ...[
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(color: const Color(0xFFFFF7ED), borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFFED7AA))),
+                    child: const Icon(Icons.refresh_rounded, color: Color(0xFFEA580C), size: 20),
+                  ),
+                  title: const Text('Retry Monnify Transfer', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: Color(0xFFEA580C))),
+                  subtitle: Text(
+                    latestTransfer?['lastError']?.toString().isNotEmpty == true
+                        ? 'Failed: ${latestTransfer!['lastError']}'
+                        : 'Re-authorize direct Monnify payout to verified offline bank account',
+                    style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 14, color: Color(0xFFEA580C)),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _showRetryOfflineTransferDialog(item);
+                  },
+                ),
+                const Divider(height: 1, color: Color(0xFFF1F5F9)),
+              ],
 
               // Action 1: Edit Pay (Deduct or Increase)
               ListTile(
@@ -974,5 +1032,190 @@ class _PayrollSignOffScreenState extends State<PayrollSignOffScreen> {
         ),
       ),
     );
+  }
+
+  void _showRetryOfflineTransferDialog(Map<String, dynamic> item) {
+    final itemId = item['id']?.toString() ?? '';
+    final name = item['employeeName']?.toString() ?? 'Offline Staff';
+    final net = item['netFormatted']?.toString() ?? '₦0';
+    final bankName = item['bankName']?.toString() ?? 'Verified Bank';
+    final bankCode = item['bankCode']?.toString() ?? '';
+    final accountNumber = item['accountNumber']?.toString() ?? '—';
+    final accountName = item['accountName']?.toString() ?? name;
+    final latestTransfer = item['latestTransfer'] is Map<String, dynamic>
+        ? item['latestTransfer'] as Map<String, dynamic>
+        : null;
+
+    final pinController = TextEditingController();
+    final noteController = TextEditingController();
+    bool submitting = false;
+    String? inlineError;
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: Colors.white,
+          surfaceTintColor: Colors.transparent,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Row(
+            children: [
+              Icon(Icons.refresh_rounded, color: Color(0xFFEA580C), size: 22),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Retry Offline Monnify Transfer',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                ),
+              ),
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(name, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+                      const SizedBox(height: 4),
+                      Text('Net Salary: $net', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: Color(0xFF059669))),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Destination: $accountName · $bankName${bankCode.isNotEmpty ? ' ($bankCode)' : ''} · $accountNumber',
+                        style: const TextStyle(fontSize: 11, color: Color(0xFF475569)),
+                      ),
+                      if (latestTransfer?['lastError']?.toString().isNotEmpty == true) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          'Last error: ${latestTransfer!['lastError']}',
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFFB91C1C)),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                if (inlineError != null) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEF2F2),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0xFFFECACA)),
+                    ),
+                    child: Text(inlineError!, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFFB91C1C))),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                const Text('GMD 8-Digit Wallet Approval PIN', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: pinController,
+                  obscureText: true,
+                  keyboardType: TextInputType.number,
+                  maxLength: 8,
+                  enabled: !submitting,
+                  decoration: InputDecoration(
+                    hintText: '8-digit approval PIN',
+                    counterText: '',
+                    filled: true,
+                    fillColor: const Color(0xFFF8FAFC),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: Color(0xFFCBD5E1))),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: noteController,
+                  enabled: !submitting,
+                  decoration: InputDecoration(
+                    labelText: 'Audit Note (Optional)',
+                    filled: true,
+                    fillColor: const Color(0xFFF8FAFC),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: Color(0xFFCBD5E1))),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: submitting ? null : () => Navigator.pop(ctx),
+              child: const Text('Cancel', style: TextStyle(color: Color(0xFF64748B))),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFEA580C),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+              onPressed: submitting
+                  ? null
+                  : () async {
+                      final pin = pinController.text.replaceAll(RegExp(r'\D'), '');
+                      if (pin.length != 8) {
+                        setDialogState(() => inlineError = 'Enter your 8-digit wallet approval PIN.');
+                        return;
+                      }
+                      final note = noteController.text.trim();
+                      final messenger = ScaffoldMessenger.of(context);
+                      final navigator = Navigator.of(ctx);
+                      setDialogState(() {
+                        submitting = true;
+                        inlineError = null;
+                      });
+                      try {
+                        final res = await ApiService.walletRequest(
+                          'payroll-items/${Uri.encodeComponent(itemId)}/retry-offline',
+                          {'pin': pin, if (note.isNotEmpty) 'note': note},
+                        );
+                        if (!mounted) return;
+                        if (res['status'] == 'FAILED') {
+                          setDialogState(() {
+                            submitting = false;
+                            inlineError = res['lastError']?.toString() ?? res['message']?.toString() ?? 'Monnify rejected the transfer.';
+                          });
+                          _loadPayroll();
+                          return;
+                        }
+                        navigator.pop();
+                        messenger.showSnackBar(
+                          SnackBar(
+                            content: Text(res['message']?.toString() ?? 'Offline salary transfer queued.'),
+                            backgroundColor: res['status'] == 'SUCCEEDED' ? const Color(0xFF059669) : const Color(0xFFEA580C),
+                          ),
+                        );
+                        _loadPayroll();
+                      } catch (e) {
+                        if (mounted) {
+                          setDialogState(() {
+                            submitting = false;
+                            inlineError = e.toString().replaceAll('Exception: ', '');
+                          });
+                        }
+                      }
+                    },
+              child: submitting
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                  : const Text('Authorize & Retry', style: TextStyle(fontWeight: FontWeight.w800)),
+            ),
+          ],
+        ),
+      ),
+    ).whenComplete(() {
+      pinController.dispose();
+      noteController.dispose();
+    });
   }
 }

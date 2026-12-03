@@ -6,6 +6,8 @@ import { getAuthenticatedEmployee, getHrAuthorizationScope, hasAnyRole } from '@
 import { createHash } from 'node:crypto';
 import { evaluatePaydayRadar } from '@/lib/payroll-radar';
 import { fundingState } from '@/lib/wallet/core';
+import { canActorApproveFunds } from '@/lib/gmd-access';
+import { parseOfflinePayrollIdempotencyKey } from '@/lib/wallet/transfer-authorization';
 import {
   computeCombinedItemDeductionMinor,
   computeMonthlyAdjustmentDeductionMap,
@@ -404,10 +406,71 @@ export async function GET(req: NextRequest) {
     const subsidiaries = subsidiaryIds.length ? await prisma.organization.findMany({ where: { id: { in: subsidiaryIds } }, select: { id: true, legalName: true } }) : [];
     const subsidiaryNames = new Map(subsidiaries.map(subsidiary => [subsidiary.id, subsidiary.legalName]));
 
-    const verifiedBankRows = await prisma.$queryRaw<Array<{ employeeId: string; accountNumber: string }>>`
-      SELECT "employeeId", "accountNumber" FROM "WalletBankAccount" WHERE "active" = true
+    const verifiedBankRows = await prisma.$queryRaw<
+      Array<{ employeeId: string; accountNumber: string; bankCode: string; accountName: string }>
+    >`
+      SELECT "employeeId", "accountNumber", "bankCode", "accountName" FROM "WalletBankAccount" WHERE "active" = true
     `.catch(() => []);
-    const verifiedBankMap = new Map(verifiedBankRows.map((b) => [b.employeeId, b.accountNumber]));
+    const verifiedBankMap = new Map(verifiedBankRows.map((b) => [b.employeeId, b]));
+
+    const offlineItemIds = scopedBatchItems.filter((i) => i.employee.isOfflineStaff).map((i) => i.id);
+    const offlineTransferByItemId = new Map<
+      string,
+      {
+        id: string;
+        reference: string;
+        status: string;
+        providerStatus: string | null;
+        lastError: string | null;
+        bankCode: string;
+        accountNumber: string;
+        accountName: string;
+        attempt: number;
+        updatedAt: string;
+      }
+    >();
+    if (offlineItemIds.length > 0) {
+      const offlineEmpIds = [...new Set(scopedBatchItems.filter((i) => i.employee.isOfflineStaff).map((i) => i.employee.id))];
+      const offlineItemSet = new Set(offlineItemIds);
+      const transferRows = await prisma.$queryRaw<
+        Array<{
+          id: string;
+          reference: string;
+          status: string;
+          providerStatus: string | null;
+          lastError: string | null;
+          bankCode: string;
+          accountNumber: string;
+          accountName: string;
+          idempotencyKey: string;
+          updatedAt: Date;
+        }>
+      >`
+        SELECT "id", "reference", "status", "providerStatus", "lastError", "bankCode", "accountNumber", "accountName", "idempotencyKey", "updatedAt"
+        FROM "WalletWithdrawal"
+        WHERE "employeeId" = ANY(${offlineEmpIds}::text[])
+          AND "idempotencyKey" LIKE 'payroll:%'
+        ORDER BY "createdAt" DESC
+      `.catch(() => []);
+      for (const t of transferRows) {
+        const parsed = parseOfflinePayrollIdempotencyKey(t.idempotencyKey);
+        if (!parsed || !offlineItemSet.has(parsed.payrollItemId)) continue;
+        if (!offlineTransferByItemId.has(parsed.payrollItemId)) {
+          offlineTransferByItemId.set(parsed.payrollItemId, {
+            id: t.id,
+            reference: t.reference,
+            status: t.status,
+            providerStatus: t.providerStatus,
+            lastError: t.lastError,
+            bankCode: t.bankCode,
+            accountNumber: t.accountNumber,
+            accountName: t.accountName,
+            attempt: parsed.retryAttempt,
+            updatedAt: t.updatedAt instanceof Date ? t.updatedAt.toISOString() : String(t.updatedAt),
+          });
+        }
+      }
+    }
 
     const safeItems = scopedBatchItems.map(item => {
       const attStats = attendanceDeductionByEmployee.get(item.employee.id) || { countLate: 0, countAbsent: 0, totalPercent: 0 };
@@ -444,7 +507,11 @@ export async function GET(req: NextRequest) {
           ? 'PAID'
           : resolvedItemStatus === 'WALLET_CREDITED'
             ? 'WALLET_CREDITED'
-            : 'UNPAID');
+            : ['MONNIFY_PENDING', 'MONNIFY_FAILED', 'MONNIFY_REVERSED'].includes(resolvedItemStatus)
+              ? resolvedItemStatus
+              : 'UNPAID');
+      const verifiedBank = verifiedBankMap.get(item.employee.id);
+      const latestTransfer = offlineTransferByItemId.get(item.id) || null;
 
       return {
         id: item.id,
@@ -490,10 +557,12 @@ export async function GET(req: NextRequest) {
         paymentReceiptUrl: item.disbursement?.receipt?.fileUrl || null,
         recipientDecision: item.disbursement?.recipientConfirmation?.decision || (resolvedPaymentStatus === 'PAID' ? 'RECEIVED' : null),
         bankName: item.employee.salaryBankName || item.employee.bankName || 'GTBank',
-        accountNumber: item.employee.salaryAccountNumber || item.employee.accountNumber || '—',
-        accountName: item.employee.salaryAccountName || item.employee.accountName || item.employee.legalName,
-        bankVerified: verifiedBankMap.has(item.employee.id),
-        bankLastFour: verifiedBankMap.get(item.employee.id)?.slice(-4) || null,
+        accountNumber: verifiedBank?.accountNumber || item.employee.salaryAccountNumber || item.employee.accountNumber || '—',
+        accountName: verifiedBank?.accountName || item.employee.salaryAccountName || item.employee.accountName || item.employee.legalName,
+        bankCode: verifiedBank?.bankCode || latestTransfer?.bankCode || null,
+        bankVerified: Boolean(verifiedBank),
+        bankLastFour: verifiedBank?.accountNumber?.slice(-4) || null,
+        latestTransfer,
         primarySubsidiary: item.employee.assignments[0]?.subsidiary?.legalName || 'BEMS Group',
         allocations: item.allocations.map(a => {
           const amount = Number(a.allocableCostMinor);
@@ -627,6 +696,7 @@ export async function GET(req: NextRequest) {
       monnifyCoverage,
       permissions: {
         canApprove: hasAnyRole(actor, ['GMD']),
+        canRetryOfflineTransfer: await canActorApproveFunds(actor),
         canManageItems: hasAnyRole(actor, ['GMD', 'SUPER_ADMIN', 'SYSTEM_ADMIN']),
         canRecordPayments: hasAnyRole(actor, ['GMD']) || batch.disbursementAssigneeId === actor.id
       }
