@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import {
@@ -135,11 +136,19 @@ export async function GET(req: Request) {
   try {
     const ctx = await resolveProjectContext(req, true);
     if ('error' in ctx) return ctx.error;
-    const { actor, isExecutive, allowedSubIds, useSubFilter } = ctx;
+    const { actor, isFullExecutive, isExecutive, allowedSubIds, useSubFilter } = ctx;
     const isStaffView = new URL(req.url).searchParams.get('view') === 'staff';
     const effectiveExecutive = isExecutive && !isStaffView;
 
-    const cacheKey = `projects:ws:${actor.id}:${effectiveExecutive ? 'EXEC' : 'STAFF'}:${useSubFilter ? allowedSubIds.join(',') : 'ALL'}`;
+    const permFingerprint =
+      actor.role === 'CUSTOM_ADMIN'
+        ? createHash('sha256')
+            .update(JSON.stringify(actor.customAdminPermissions || {}))
+            .digest('hex')
+            .slice(0, 12)
+        : 'FULL';
+
+    const cacheKey = `projects:ws:${actor.id}:${effectiveExecutive ? 'EXEC' : 'STAFF'}:${permFingerprint}:${useSubFilter ? allowedSubIds.join(',') : 'ALL'}`;
     const cached = await getDistributedCache<any>(cacheKey);
     if (cached) {
       return NextResponse.json(cached, { headers: { 'X-Bems-Cache': 'HIT' } });
@@ -329,7 +338,7 @@ export async function GET(req: Request) {
         },
       }),
       prisma.organization.findMany({
-        where: { status: 'ACTIVE', ...(isExecutive ? {} : { id: { in: allowedSubIds } }) },
+        where: { status: 'ACTIVE', ...(isFullExecutive ? {} : { id: { in: allowedSubIds } }) },
         orderBy: { type: 'asc' },
         select: { id: true, legalName: true, code: true, type: true, logoUrl: true, brandColor: true },
       }),
@@ -626,7 +635,7 @@ export async function POST(req: Request) {
     invalidateProjectsWorkspaceCache();
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
-    const { actor, isExecutive, allowedSubIds, defaultOrgId } = ctx;
+    const { actor, isFullExecutive, isExecutive, allowedSubIds, defaultOrgId } = ctx;
 
     const body = await req.json();
     const action = String(body.action || '');
@@ -640,7 +649,7 @@ export async function POST(req: Request) {
       if (!title || !organizationId) {
         return NextResponse.json({ error: 'Project title and subsidiary are required.' }, { status: 400 });
       }
-      if (!isExecutive && !allowedSubIds.includes(organizationId)) {
+      if (!isFullExecutive && !allowedSubIds.includes(organizationId)) {
         return NextResponse.json({ error: 'Forbidden subsidiary.' }, { status: 403 });
       }
 
@@ -3314,7 +3323,7 @@ export async function PATCH(req: Request) {
     invalidateProjectsWorkspaceCache();
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
-    const { actor } = ctx;
+    const { actor, isFullExecutive, allowedSubIds } = ctx;
 
     const body = await req.json();
     const id = String(body.id || '');
@@ -3325,6 +3334,9 @@ export async function PATCH(req: Request) {
 
     const existing = await prisma.project.findUnique({ where: { id } });
     if (!existing) return NextResponse.json({ error: 'Project not found.' }, { status: 404 });
+    if (!isFullExecutive && !allowedSubIds.includes(existing.organizationId)) {
+      return NextResponse.json({ error: 'Forbidden: project is outside your authorized subsidiary scope.' }, { status: 403 });
+    }
 
     const updated = await prisma.project.update({
       where: { id },

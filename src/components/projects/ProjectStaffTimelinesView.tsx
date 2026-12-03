@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { AssigneeAvatarChip } from '@/components/projects/pmUiPrimitives';
 import StaffGoalsView from '@/components/projects/StaffGoalsView';
+import { hasProjectAction, type ProjectActorLike } from '@/lib/projects/project-permissions';
 
 interface ProjectStaffTimelinesViewProps {
   projects: any[];
@@ -32,6 +33,7 @@ interface ProjectStaffTimelinesViewProps {
     monthlySalaryMinor?: string | number | null;
   }>;
   isExecutive: boolean;
+  actorPermissions?: ProjectActorLike | null;
   onRefresh: () => Promise<void>;
 }
 
@@ -88,8 +90,15 @@ export default function ProjectStaffTimelinesView({
   workItems = [],
   staffOptions,
   isExecutive,
+  actorPermissions,
   onRefresh,
 }: ProjectStaffTimelinesViewProps) {
+  const can = (category: string, action: string) =>
+    !actorPermissions || hasProjectAction(actorPermissions, category, action);
+  const canAssignDeadline = can('staff_timelines', 'assign_staff_deadline');
+  const canManageSlaPolicy = isExecutive && can('staff_timelines', 'manage_sla_policy');
+  const canReviewExcuse = isExecutive && can('staff_timelines', 'review_delay_excuse');
+  const canFlagPenalty = isExecutive && can('staff_timelines', 'flag_payroll_penalty');
   const [selectedProjectId, setSelectedProjectId] = useState<string>(projects[0]?.id || '');
   const [assignEmpId, setAssignEmpId] = useState('');
   const [assignRole, setAssignRole] = useState('DEVELOPER');
@@ -425,7 +434,7 @@ export default function ProjectStaffTimelinesView({
       )}
 
       {/* SLA Penalty % & Grace Days Policy Bar (Executive Only) */}
-      {isExecutive && activeProject && (
+      {canManageSlaPolicy && activeProject && (
         <form
           onSubmit={handleSavePolicy}
           className="rounded-2xl border border-slate-200 bg-white px-5 py-3.5 shadow-sm flex flex-wrap items-end justify-between gap-4"
@@ -558,17 +567,23 @@ export default function ProjectStaffTimelinesView({
                       </button>
                     </td>
                     <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
-                      <select
-                        value={m.projectRole || 'PROJECT_MEMBER'}
-                        onChange={(e) => void handleUpdateTimeline(m.id, { projectRole: e.target.value })}
-                        className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-bold text-slate-800"
-                      >
-                        {ROLE_OPTIONS.map((r) => (
-                          <option key={r} value={r}>
-                            {r.replace(/_/g, ' ')}
-                          </option>
-                        ))}
-                      </select>
+                      {canAssignDeadline ? (
+                        <select
+                          value={m.projectRole || 'PROJECT_MEMBER'}
+                          onChange={(e) => void handleUpdateTimeline(m.id, { projectRole: e.target.value })}
+                          className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-bold text-slate-800"
+                        >
+                          {ROLE_OPTIONS.map((r) => (
+                            <option key={r} value={r}>
+                              {r.replace(/_/g, ' ')}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-bold text-slate-700">
+                          {String(m.projectRole || 'PROJECT_MEMBER').replace(/_/g, ' ')}
+                        </span>
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       {overdueTasks.length > 0 ? (
@@ -618,7 +633,7 @@ export default function ProjectStaffTimelinesView({
                         >
                           Inspect Tasks
                         </button>
-                        {isExecutive && (
+                        {canFlagPenalty && (
                           <button
                             type="button"
                             onClick={() => {
@@ -800,7 +815,7 @@ export default function ProjectStaffTimelinesView({
                                 </p>
                               )}
 
-                              {isExecutive && task.excuseStatus === 'PENDING' && (
+                              {canReviewExcuse && task.excuseStatus === 'PENDING' && (
                                 <div className="pt-2 flex flex-wrap items-center gap-2">
                                   <input
                                     type="text"
@@ -833,7 +848,7 @@ export default function ProjectStaffTimelinesView({
                           )}
 
                           {/* Apply Salary Penalty Bar (Executive Only, if Past Grace & not already penalized/waived) */}
-                          {isExecutive && gs.pastGrace && !task.slaPenaltyApplied && task.excuseStatus !== 'APPROVED_WAIVED' && (
+                          {canFlagPenalty && gs.pastGrace && !task.slaPenaltyApplied && task.excuseStatus !== 'APPROVED_WAIVED' && (
                             <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-4 flex flex-wrap items-center justify-between gap-3">
                               <div>
                                 <div className="text-xs font-extrabold text-rose-900">

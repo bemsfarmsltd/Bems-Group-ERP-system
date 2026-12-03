@@ -1,6 +1,9 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   ADMIN_PERMISSION_CATALOG,
+  getAllowedSubsidiariesForModule,
   hasActionPermission,
   hasCategoryAccess,
   isReadOnlyActionKey,
@@ -15,6 +18,8 @@ import {
   enforceCustomAdminProjectAction,
   enforceCustomAdminProjectPatch,
   enforceCustomAdminProjectPost,
+  hasProjectAction,
+  hasProjectCategory,
   resolveProjectPatchRequirements,
   resolveProjectPostRequirement,
 } from '@/lib/projects/project-permissions';
@@ -174,5 +179,84 @@ describe('Project Management Full RBAC Catalog & Enforcement', () => {
     expect(hasActionPermission('CUSTOM_ADMIN', legacyPerms, 'projects', 'integrations_qa', 'manage_releases_qa')).toBe(true);
     expect(hasActionPermission('CUSTOM_ADMIN', legacyPerms, 'projects', 'raid_governance', 'manage_risks_loops')).toBe(true);
     expect(hasActionPermission('CUSTOM_ADMIN', legacyPerms, 'projects', 'settings', 'manage_project_settings')).toBe(true);
+  });
+
+  it('strictly restricts subsidiary scope for SELECTED and ONBOARDED Custom Admins while leaving GMD at ALL', () => {
+    const selectedPerms: CustomAdminPermissionsMap = {
+      projects: {
+        enabled: true,
+        subsidiaryScope: 'SELECTED',
+        subsidiaryIds: ['sub-farms', 'sub-soft'],
+        categories: {
+          projects: { enabled: true, actions: ['view_projects', 'create_edit_project'] },
+        },
+      },
+    };
+    const onboardedPerms: CustomAdminPermissionsMap = {
+      projects: {
+        enabled: true,
+        subsidiaryScope: 'ONBOARDED',
+        subsidiaryIds: [],
+        categories: {
+          projects: { enabled: true, actions: ['view_projects'] },
+        },
+      },
+    };
+
+    expect(getAllowedSubsidiariesForModule('CUSTOM_ADMIN', selectedPerms, 'projects', 'sub-other')).toEqual([
+      'sub-farms',
+      'sub-soft',
+    ]);
+    expect(getAllowedSubsidiariesForModule('CUSTOM_ADMIN', onboardedPerms, 'projects', 'sub-ops')).toEqual([
+      'sub-ops',
+    ]);
+    expect(getAllowedSubsidiariesForModule('GMD', null, 'projects', 'sub-ops')).toBe('ALL');
+
+    // View-only Custom Admin cannot run seed/create_edit_project
+    const viewOnlyAdmin = { role: 'CUSTOM_ADMIN', customAdminPermissions: onboardedPerms };
+    expect(enforceCustomAdminProjectAction(viewOnlyAdmin, 'projects', 'create_edit_project')?.status).toBe(403);
+    expect(hasProjectCategory(viewOnlyAdmin, 'projects')).toBe(true);
+    expect(hasProjectAction(viewOnlyAdmin, 'projects', 'create_edit_project')).toBe(false);
+    expect(hasProjectAction(viewOnlyAdmin, 'projects', 'view_projects')).toBe(true);
+  });
+
+  it('ensures every UI permission check across src/components/projects/**/*.tsx uses a real catalog (category, action) pair', () => {
+    const byCat = new Map<string, Set<string>>();
+    for (const c of projectsModule!.categories) {
+      byCat.set(c.key, new Set(c.actions.map((a) => a.key)));
+    }
+
+    const walk = (dir: string): string[] => {
+      const out: string[] = [];
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) out.push(...walk(full));
+        else if (entry.name.endsWith('.tsx') || entry.name.endsWith('.ts')) out.push(full);
+      }
+      return out;
+    };
+
+    const files = walk(path.resolve(process.cwd(), 'src/components/projects'));
+    const checkedPairs: string[] = [];
+    const patterns = [
+      /hasProjectAction\([^,]+,\s*'([a-z0-9_]+)'\s*,\s*'([a-z0-9_]+)'\)/g,
+      /\bcan\(\s*'([a-z0-9_]+)'\s*,\s*'([a-z0-9_]+)'\)/g,
+      /\bcanAct\(\s*'([a-z0-9_]+)'\s*,\s*'([a-z0-9_]+)'\)/g,
+    ];
+
+    for (const file of files) {
+      const src = fs.readFileSync(file, 'utf8');
+      for (const rx of patterns) {
+        for (const match of src.matchAll(rx)) {
+          const [, cat, act] = match;
+          const catActions = byCat.get(cat);
+          expect(catActions, `Invalid category "${cat}" in ${path.basename(file)}`).toBeDefined();
+          expect(catActions!.has(act), `Invalid action "${act}" in category "${cat}" in ${path.basename(file)}`).toBe(true);
+          checkedPairs.push(`${cat}.${act}`);
+        }
+      }
+    }
+
+    expect(checkedPairs.length).toBeGreaterThan(40);
   });
 });

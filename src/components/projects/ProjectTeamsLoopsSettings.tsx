@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { Users, Repeat, Settings, Plus, Play, Trash2, Download, Shield } from 'lucide-react';
 import { AssigneeAvatarChip } from './pmUiPrimitives';
 import type { LabelRow, LoopRuleRow, SlaRuleRow, TeamRow } from './pmTypes';
+import { hasProjectAction, type ProjectActorLike } from '@/lib/projects/project-permissions';
 
 interface ProjectTeamsLoopsSettingsProps {
   section: 'teams' | 'loops' | 'settings';
@@ -15,6 +16,7 @@ interface ProjectTeamsLoopsSettingsProps {
   workflows: any[];
   workItems: any[];
   staffOptions: any[];
+  actorPermissions?: ProjectActorLike | null;
   onOpenProjectHub?: (project: any) => void;
   onRefresh: () => Promise<void>;
 }
@@ -60,9 +62,17 @@ export default function ProjectTeamsLoopsSettings({
   workflows,
   workItems,
   staffOptions,
+  actorPermissions,
   onOpenProjectHub,
   onRefresh,
 }: ProjectTeamsLoopsSettingsProps) {
+  const can = (category: string, action: string) =>
+    !actorPermissions || hasProjectAction(actorPermissions, category, action);
+  const canCreateEditTeam = can('teams', 'create_edit_team');
+  const canManageTeamMembers = can('teams', 'manage_team_members');
+  const canManageLoops = can('settings', 'manage_automation_loops');
+  const canManageSettings = can('settings', 'manage_project_settings');
+  const canExport = can('reports', 'export_data');
   const [settingsTab, setSettingsTab] = useState<'cycles' | 'loops' | 'labels' | 'slas' | 'workflows' | 'import_export'>('cycles');
   const [showTeamModal, setShowTeamModal] = useState(false);
   const [teamForm, setTeamForm] = useState({
@@ -227,6 +237,7 @@ export default function ProjectTeamsLoopsSettings({
               <code className="font-mono font-bold text-slate-700">QA</code>), assign Team Leads, attach Active Projects, and govern sprint cycle cadence.
             </p>
           </div>
+          {canCreateEditTeam && (
           <button
             type="button"
             onClick={() => setShowTeamModal(true)}
@@ -234,6 +245,7 @@ export default function ProjectTeamsLoopsSettings({
           >
             <Plus className="h-3.5 w-3.5" /> Create Team / Squad
           </button>
+          )}
         </div>
 
         <div className="rounded-2xl border border-slate-200 bg-white shadow-2xs overflow-x-auto">
@@ -287,6 +299,7 @@ export default function ProjectTeamsLoopsSettings({
                                   LEAD
                                 </span>
                               )}
+                              {canManageTeamMembers && (
                               <button
                                 type="button"
                                 onClick={() => void removeMemberFromTeam(m.id)}
@@ -295,9 +308,11 @@ export default function ProjectTeamsLoopsSettings({
                               >
                                 ×
                               </button>
+                              )}
                             </span>
                           ))}
                         </div>
+                        {canManageTeamMembers && (
                         <div className="flex items-center gap-1.5">
                           <select
                             defaultValue=""
@@ -332,6 +347,7 @@ export default function ProjectTeamsLoopsSettings({
                             ))}
                           </select>
                         </div>
+                        )}
                       </td>
                       <td className="py-3.5 px-4 space-y-2">
                         <div className="flex flex-wrap gap-1.5">
@@ -351,6 +367,7 @@ export default function ProjectTeamsLoopsSettings({
                                   <span className="font-mono text-orange-700 mr-1">{p.projectCode}</span>
                                   {p.title}
                                 </button>
+                                {canCreateEditTeam && (
                                 <button
                                   type="button"
                                   onClick={() => void assignProjectToTeam(null, p.id)}
@@ -359,10 +376,12 @@ export default function ProjectTeamsLoopsSettings({
                                 >
                                   ×
                                 </button>
+                                )}
                               </span>
                             ))
                           )}
                         </div>
+                        {canCreateEditTeam && (
                         <select
                           defaultValue=""
                           onChange={(e) => {
@@ -381,19 +400,32 @@ export default function ProjectTeamsLoopsSettings({
                               </option>
                             ))}
                         </select>
+                        )}
                       </td>
                       <td className="py-3.5 px-4">
-                        <button
-                          type="button"
-                          onClick={() => void toggleTeamCycleSetting(t, 'cyclesEnabled', !t.cyclesEnabled)}
-                          className={`rounded-full px-2.5 py-1 text-[10px] font-extrabold transition ${
-                            t.cyclesEnabled
-                              ? 'bg-emerald-50 border border-emerald-200 text-emerald-700'
-                              : 'bg-slate-100 text-slate-500'
-                          }`}
-                        >
-                          {t.cyclesEnabled ? `✓ Cycles Active (${t.cycleDurationDays}d)` : 'Cycles Off'}
-                        </button>
+                        {canCreateEditTeam ? (
+                          <button
+                            type="button"
+                            onClick={() => void toggleTeamCycleSetting(t, 'cyclesEnabled', !t.cyclesEnabled)}
+                            className={`rounded-full px-2.5 py-1 text-[10px] font-extrabold transition ${
+                              t.cyclesEnabled
+                                ? 'bg-emerald-50 border border-emerald-200 text-emerald-700'
+                                : 'bg-slate-100 text-slate-500'
+                            }`}
+                          >
+                            {t.cyclesEnabled ? `✓ Cycles Active (${t.cycleDurationDays}d)` : 'Cycles Off'}
+                          </button>
+                        ) : (
+                          <span
+                            className={`inline-block rounded-full px-2.5 py-1 text-[10px] font-extrabold ${
+                              t.cyclesEnabled
+                                ? 'bg-emerald-50 border border-emerald-200 text-emerald-700'
+                                : 'bg-slate-100 text-slate-500'
+                            }`}
+                          >
+                            {t.cyclesEnabled ? `✓ Cycles Active (${t.cycleDurationDays}d)` : 'Cycles Off'}
+                          </span>
+                        )}
                       </td>
                     </tr>
                   );
@@ -516,6 +548,7 @@ export default function ProjectTeamsLoopsSettings({
                 <h4 className="mt-1 text-sm font-bold text-slate-900">{tpl.name}</h4>
                 <p className="mt-1 text-xs text-slate-600">{tpl.description}</p>
               </div>
+              {canManageLoops && (
               <button
                 type="button"
                 onClick={() => activateLoopTemplate(tpl)}
@@ -523,6 +556,7 @@ export default function ProjectTeamsLoopsSettings({
               >
                 + Enable Loop
               </button>
+              )}
             </div>
           ))}
         </div>
@@ -543,22 +577,30 @@ export default function ProjectTeamsLoopsSettings({
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => runLoopNow(rule.id)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1 font-bold text-orange-700 hover:bg-orange-100"
-                    >
-                      <Play className="h-3 w-3" /> Run Now
-                    </button>
-                    <label className="inline-flex items-center gap-1.5 font-semibold text-slate-600 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={rule.isActive}
-                        onChange={(e) => toggleLoopActive(rule.id, e.target.checked)}
-                        className="rounded border-slate-300 text-orange-600"
-                      />
-                      Active
-                    </label>
+                    {canManageLoops ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => runLoopNow(rule.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1 font-bold text-orange-700 hover:bg-orange-100"
+                        >
+                          <Play className="h-3 w-3" /> Run Now
+                        </button>
+                        <label className="inline-flex items-center gap-1.5 font-semibold text-slate-600 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={rule.isActive}
+                            onChange={(e) => toggleLoopActive(rule.id, e.target.checked)}
+                            className="rounded border-slate-300 text-orange-600"
+                          />
+                          Active
+                        </label>
+                      </>
+                    ) : (
+                      <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-bold text-slate-600">
+                        {rule.isActive ? 'Active' : 'Paused'}
+                      </span>
+                    )}
                   </div>
                 </div>
               ))}
@@ -610,6 +652,7 @@ export default function ProjectTeamsLoopsSettings({
                   <h4 className="mt-1 text-sm font-bold text-slate-900">{tpl.name}</h4>
                   <p className="mt-1 text-xs text-slate-600">{tpl.description}</p>
                 </div>
+                {canManageLoops && (
                 <button
                   type="button"
                   onClick={() => activateLoopTemplate(tpl)}
@@ -617,6 +660,7 @@ export default function ProjectTeamsLoopsSettings({
                 >
                   + Enable Loop
                 </button>
+                )}
               </div>
             ))}
           </div>
@@ -644,22 +688,30 @@ export default function ProjectTeamsLoopsSettings({
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => runLoopNow(rule.id)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1 font-bold text-orange-700 hover:bg-orange-100"
-                      >
-                        <Play className="h-3 w-3" /> Run Now
-                      </button>
-                      <label className="inline-flex items-center gap-1.5 font-semibold text-slate-600 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={rule.isActive}
-                          onChange={(e) => toggleLoopActive(rule.id, e.target.checked)}
-                          className="rounded border-slate-300 text-orange-600"
-                        />
-                        Active
-                      </label>
+                      {canManageLoops ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => runLoopNow(rule.id)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1 font-bold text-orange-700 hover:bg-orange-100"
+                          >
+                            <Play className="h-3 w-3" /> Run Now
+                          </button>
+                          <label className="inline-flex items-center gap-1.5 font-semibold text-slate-600 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={rule.isActive}
+                              onChange={(e) => toggleLoopActive(rule.id, e.target.checked)}
+                              className="rounded border-slate-300 text-orange-600"
+                            />
+                            Active
+                          </label>
+                        </>
+                      ) : (
+                        <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-bold text-slate-600">
+                          {rule.isActive ? 'Active' : 'Paused'}
+                        </span>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -694,9 +746,10 @@ export default function ProjectTeamsLoopsSettings({
                     <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
                       <input
                         type="checkbox"
+                        disabled={!canManageSettings && !canCreateEditTeam}
                         checked={t.cyclesEnabled}
                         onChange={(e) => toggleTeamCycleSetting(t, 'cyclesEnabled', e.target.checked)}
-                        className="rounded border-slate-300 text-orange-600"
+                        className="rounded border-slate-300 text-orange-600 disabled:opacity-50"
                       />
                       Enable cycles
                     </label>
@@ -712,9 +765,10 @@ export default function ProjectTeamsLoopsSettings({
                         <span>{label}</span>
                         <input
                           type="checkbox"
+                          disabled={!canManageSettings && !canCreateEditTeam}
                           checked={Boolean(auto[field])}
                           onChange={(e) => toggleTeamCycleSetting(t, field, e.target.checked)}
-                          className="rounded border-slate-300 text-orange-600"
+                          className="rounded border-slate-300 text-orange-600 disabled:opacity-50"
                         />
                       </label>
                     ))}
@@ -728,6 +782,7 @@ export default function ProjectTeamsLoopsSettings({
 
       {settingsTab === 'labels' && (
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+          {canManageSettings && (
           <form onSubmit={createLabel} className="flex flex-wrap items-center gap-2">
             <input
               required
@@ -754,6 +809,7 @@ export default function ProjectTeamsLoopsSettings({
               Add Label
             </button>
           </form>
+          )}
 
           <div className="flex flex-wrap gap-2">
             {labels.map((l) => (
@@ -761,6 +817,7 @@ export default function ProjectTeamsLoopsSettings({
                 <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: l.color }} />
                 <span>{l.name}</span>
                 <span className="text-[10px] text-slate-400">{l.scope}</span>
+                {canManageSettings && (
                 <button
                   type="button"
                   onClick={async () => {
@@ -771,6 +828,7 @@ export default function ProjectTeamsLoopsSettings({
                 >
                   <Trash2 className="h-3 w-3" />
                 </button>
+                )}
               </div>
             ))}
           </div>
@@ -779,6 +837,7 @@ export default function ProjectTeamsLoopsSettings({
 
       {settingsTab === 'slas' && (
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+          {canManageSettings && (
           <form onSubmit={createSla} className="grid grid-cols-1 sm:grid-cols-5 gap-2">
             <input
               required
@@ -807,6 +866,7 @@ export default function ProjectTeamsLoopsSettings({
               Add SLA
             </button>
           </form>
+          )}
 
           <div className="divide-y divide-slate-100 text-xs">
             {slaRules.map((r) => (
@@ -819,6 +879,7 @@ export default function ProjectTeamsLoopsSettings({
                     Response {r.responseMinutes}m · Resolution {r.resolutionMinutes}m
                   </span>
                 </div>
+                {canManageSettings && (
                 <button
                   type="button"
                   onClick={async () => {
@@ -829,6 +890,7 @@ export default function ProjectTeamsLoopsSettings({
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
+                )}
               </div>
             ))}
           </div>
@@ -859,13 +921,19 @@ export default function ProjectTeamsLoopsSettings({
           <p className="text-xs text-slate-600">
             Export all active work items, teams, and labels as JSON for backup or external BI reporting.
           </p>
-          <button
-            type="button"
-            onClick={exportJson}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-slate-800"
-          >
-            <Download className="h-3.5 w-3.5" /> Download JSON Snapshot
-          </button>
+          {canExport ? (
+            <button
+              type="button"
+              onClick={exportJson}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-slate-800"
+            >
+              <Download className="h-3.5 w-3.5" /> Download JSON Snapshot
+            </button>
+          ) : (
+            <p className="text-xs font-semibold text-slate-400">
+              Export permission is disabled for your admin profile.
+            </p>
+          )}
         </div>
       )}
     </div>

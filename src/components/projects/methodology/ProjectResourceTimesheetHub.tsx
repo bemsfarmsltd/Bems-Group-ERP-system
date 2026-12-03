@@ -14,12 +14,14 @@ import {
 } from 'lucide-react';
 import { postProjectAction } from './types';
 import ProjectTeamsChatView from '../ProjectTeamsChatView';
+import { hasProjectAction, type ProjectActorLike } from '@/lib/projects/project-permissions';
 
 interface ProjectResourceTimesheetHubProps {
   project: any;
   workItems: any[];
   timeEntries: any[];
   staffOptions: any[];
+  actorPermissions?: ProjectActorLike | null;
   onSelectWorkItem: (item: any) => void;
   onRefresh: () => Promise<void>;
 }
@@ -31,9 +33,15 @@ export default function ProjectResourceTimesheetHub({
   workItems,
   timeEntries,
   staffOptions,
+  actorPermissions,
   onSelectWorkItem,
   onRefresh,
 }: ProjectResourceTimesheetHubProps) {
+  const can = (category: string, action: string) =>
+    !actorPermissions || hasProjectAction(actorPermissions, category, action);
+  const canLogTime = can('workload', 'log_time_entry');
+  const canApproveTimesheets = can('workload', 'approve_timesheets');
+  const canViewChat = can('project_chat', 'view_chat');
   const [subTab, setSubTab] = useState<'capacity' | 'timesheets' | 'chat'>('capacity');
   const [busy, setBusy] = useState(false);
 
@@ -215,6 +223,7 @@ export default function ProjectResourceTimesheetHub({
           >
             <Clock className="h-3.5 w-3.5 text-emerald-600" /> Timesheets &amp; Work Logs ({projTimeEntries.length})
           </button>
+          {canViewChat && (
           <button
             type="button"
             onClick={() => setSubTab('chat')}
@@ -224,6 +233,7 @@ export default function ProjectResourceTimesheetHub({
           >
             <MessageSquare className="h-3.5 w-3.5 text-indigo-600" /> Project Chat Channels
           </button>
+          )}
         </div>
       </div>
 
@@ -350,6 +360,7 @@ export default function ProjectResourceTimesheetHub({
       {/* 2. TIMESHEET & WORK LOG REGISTER */}
       {subTab === 'timesheets' && (
         <div className="space-y-4">
+          {canLogTime && (
           <form
             onSubmit={handleLogTime}
             className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs grid grid-cols-1 gap-3 md:grid-cols-12 items-end"
@@ -434,6 +445,7 @@ export default function ProjectResourceTimesheetHub({
               </button>
             </div>
           </form>
+          )}
 
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
             <h4 className="text-sm font-black text-slate-900 mb-3">Project Timesheet &amp; Approval Ledger</h4>
@@ -495,7 +507,7 @@ export default function ProjectResourceTimesheetHub({
                             >
                               {t.approvalStatus || 'PENDING'}
                             </span>
-                            {t.approvalStatus !== 'APPROVED' && (
+                            {t.approvalStatus !== 'APPROVED' && canApproveTimesheets && (
                               <button
                                 type="button"
                                 onClick={async () => {
@@ -524,17 +536,23 @@ export default function ProjectResourceTimesheetHub({
       )}
 
       {/* 3. EMBEDDED PROJECT CHAT & CHANNELS */}
-      {subTab === 'chat' && (
+      {subTab === 'chat' && canViewChat && (
         <ProjectTeamsChatView
           projects={[project]}
           workItems={workItems}
           departments={[]}
           actor={{
-            id: staffOptions[0]?.id || 'actor',
-            legalName: staffOptions[0]?.legalName || 'Project Lead',
-            role: 'GMD',
+            id: (actorPermissions as any)?.id || staffOptions[0]?.id || 'actor',
+            legalName: (actorPermissions as any)?.legalName || staffOptions[0]?.legalName || 'Project Lead',
+            role: actorPermissions?.role || 'GMD',
           }}
-          isExecutive={true}
+          actorPermissions={actorPermissions}
+          isExecutive={
+            !actorPermissions ||
+            ['GMD', 'SUPER_ADMIN', 'SYSTEM_ADMIN', 'CUSTOM_ADMIN'].includes(
+              String(actorPermissions.role || '').toUpperCase()
+            )
+          }
           initialProjectId={project.id}
           onRefreshWorkspace={onRefresh}
         />

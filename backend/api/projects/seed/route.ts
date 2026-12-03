@@ -1,12 +1,15 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { resolveProjectContext } from '@/lib/projectRouteHelper';
+import { enforceCustomAdminProjectAction } from '@/lib/projects/project-permissions';
 
 export async function POST(req: Request) {
   try {
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
     const { actor, defaultOrgId } = ctx;
+    const block = enforceCustomAdminProjectAction(actor, 'projects', 'create_edit_project', 'Create / Edit Projects');
+    if (block) return block;
 
     const orgId = defaultOrgId;
     const today = new Date();

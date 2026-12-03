@@ -21,11 +21,13 @@ import {
   Save,
 } from 'lucide-react';
 import { postProjectAction } from './types';
+import { hasProjectAction, type ProjectActorLike } from '@/lib/projects/project-permissions';
 
 interface ProductDocsStudioProps {
   project: any;
   workItems: any[];
   staffOptions?: any[];
+  actorPermissions?: ProjectActorLike | null;
   onPatchWorkItem: (id: string, patch: Record<string, any>) => Promise<void>;
   onSelectWorkItem: (item: any) => void;
   onRefresh: () => Promise<void>;
@@ -171,10 +173,17 @@ export default function ProductDocsStudio({
   project,
   workItems,
   staffOptions = [],
+  actorPermissions,
   onPatchWorkItem,
   onSelectWorkItem,
   onRefresh,
 }: ProductDocsStudioProps) {
+  const can = (category: string, action: string) =>
+    !actorPermissions || hasProjectAction(actorPermissions, category, action);
+  const canManageCharter = can('projects', 'manage_charter_raci');
+  const canManageDocs = can('product_docs', 'manage_product_docs');
+  const canGenBacklog = can('product_docs', 'generate_backlog_prd');
+  const canEditIssues = can('issues', 'create_edit_issue');
   const [subTab, setSubTab] = useState<'charter' | 'discovery' | 'docs' | 'rice'>('charter');
 
   const documents: any[] = useMemo(() => project.documents || [], [project.documents]);
@@ -265,6 +274,7 @@ export default function ProductDocsStudio({
 
   const handleSaveCharter = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManageCharter) return;
     setSavingCharter(true);
     try {
       await postProjectAction({
@@ -540,6 +550,7 @@ export default function ProductDocsStudio({
                 </span>
                 <h4 className="text-base font-black text-slate-900">Project Charter, Scope &amp; Schedule Baseline</h4>
               </div>
+              {canManageCharter && (
               <button
                 type="submit"
                 disabled={savingCharter}
@@ -547,6 +558,7 @@ export default function ProductDocsStudio({
               >
                 <Save className="h-3.5 w-3.5" /> {savingCharter ? 'Saving...' : 'Save Charter'}
               </button>
+              )}
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -693,6 +705,7 @@ export default function ProductDocsStudio({
               </p>
             </div>
 
+            {canManageCharter && (
             <form onSubmit={handleAddRaciMember} className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2.5">
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <select
@@ -760,6 +773,7 @@ export default function ProductDocsStudio({
                 </button>
               </div>
             </form>
+            )}
 
             <div className="space-y-2 max-h-[360px] overflow-y-auto pr-1">
               {members.length === 0 ? (
@@ -788,6 +802,7 @@ export default function ProductDocsStudio({
                           <strong className="text-slate-700">{m.allocationPercent || 100}% allocation</strong>
                         </div>
                       </div>
+                      {canManageCharter && (
                       <div className="flex items-center gap-1">
                         {(['R', 'A', 'C', 'I'] as const).map((code) => (
                           <button
@@ -822,6 +837,7 @@ export default function ProductDocsStudio({
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       </div>
+                      )}
                     </div>
                   );
                 })
@@ -834,6 +850,7 @@ export default function ProductDocsStudio({
       {/* 2. PRODUCT DISCOVERY, USER PERSONAS & BRAINSTORMING CANVAS */}
       {subTab === 'discovery' && (
         <div className="space-y-4">
+          {canManageDocs && (
           <form
             onSubmit={handleAddSticky}
             className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs grid grid-cols-1 gap-3 md:grid-cols-12 items-end"
@@ -895,6 +912,7 @@ export default function ProductDocsStudio({
               </button>
             </div>
           </form>
+          )}
 
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             {(['NOW', 'NEXT', 'LATER'] as const).map((horizon) => {
@@ -929,30 +947,39 @@ export default function ProductDocsStudio({
                               {card.type.replace('_', ' ')}
                             </span>
                             <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  saveDiscoveryCanvas(
-                                    discoveryItems.map((c) => (c.id === card.id ? { ...c, votes: c.votes + 1 } : c))
-                                  )
-                                }
-                                className="rounded-md bg-white border border-slate-200 px-2 py-0.5 text-[10px] font-black text-orange-600 hover:bg-orange-50"
-                              >
-                                ▲ {card.votes}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => saveDiscoveryCanvas(discoveryItems.filter((c) => c.id !== card.id))}
-                                className="text-slate-400 hover:text-rose-600"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
+                              {canManageDocs ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      saveDiscoveryCanvas(
+                                        discoveryItems.map((c) => (c.id === card.id ? { ...c, votes: c.votes + 1 } : c))
+                                      )
+                                    }
+                                    className="rounded-md bg-white border border-slate-200 px-2 py-0.5 text-[10px] font-black text-orange-600 hover:bg-orange-50"
+                                  >
+                                    ▲ {card.votes}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => saveDiscoveryCanvas(discoveryItems.filter((c) => c.id !== card.id))}
+                                    className="text-slate-400 hover:text-rose-600"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </>
+                              ) : (
+                                <span className="rounded-md bg-white border border-slate-200 px-2 py-0.5 text-[10px] font-black text-slate-500">
+                                  ▲ {card.votes}
+                                </span>
+                              )}
                             </div>
                           </div>
                           <h5 className="text-xs font-black text-slate-900">{card.title}</h5>
                           {card.detail && <p className="text-[11px] text-slate-600 leading-relaxed">{card.detail}</p>}
                           <div className="pt-1 flex items-center justify-between border-t border-slate-200/60">
                             <span className="text-[10px] font-semibold text-slate-400">Validated Discovery</span>
+                            {canGenBacklog && (
                             <button
                               type="button"
                               onClick={() => handlePromoteStickyToFeature(card)}
@@ -960,6 +987,7 @@ export default function ProductDocsStudio({
                             >
                               <Wand2 className="h-3 w-3" /> Promote to Backlog →
                             </button>
+                            )}
                           </div>
                         </div>
                       ))
@@ -980,6 +1008,7 @@ export default function ProductDocsStudio({
               <span className="text-xs font-black uppercase tracking-wider text-slate-700">
                 Project Specs &amp; Runbooks
               </span>
+              {canManageDocs && (
               <button
                 type="button"
                 onClick={() => setShowNewDoc(true)}
@@ -987,8 +1016,10 @@ export default function ProductDocsStudio({
               >
                 <Plus className="h-3.5 w-3.5" /> New Spec / PRD
               </button>
+              )}
             </div>
 
+            {canManageDocs && (
             <div className="flex flex-wrap gap-1.5 pt-1">
               {Object.entries(DOC_TEMPLATES).map(([key, tpl]) => (
                 <button
@@ -1009,6 +1040,7 @@ export default function ProductDocsStudio({
                 </button>
               ))}
             </div>
+            )}
 
             <div className="space-y-2 pt-2 max-h-[520px] overflow-y-auto">
               {visibleDocs.length === 0 ? (
@@ -1083,15 +1115,21 @@ export default function ProductDocsStudio({
                       <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
                         Immutable Version v{activeDoc.version || 1}
                       </span>
-                      <select
-                        value={activeDoc.approvalStatus || 'DRAFT'}
-                        onChange={(e) => handleSaveDoc(false, e.target.value)}
-                        className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-800"
-                      >
-                        <option value="DRAFT">Status: DRAFT</option>
-                        <option value="IN_REVIEW">Status: IN_REVIEW</option>
-                        <option value="APPROVED">Status: APPROVED ✓</option>
-                      </select>
+                      {canManageDocs ? (
+                        <select
+                          value={activeDoc.approvalStatus || 'DRAFT'}
+                          onChange={(e) => handleSaveDoc(false, e.target.value)}
+                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-800"
+                        >
+                          <option value="DRAFT">Status: DRAFT</option>
+                          <option value="IN_REVIEW">Status: IN_REVIEW</option>
+                          <option value="APPROVED">Status: APPROVED ✓</option>
+                        </select>
+                      ) : (
+                        <span className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700">
+                          Status: {activeDoc.approvalStatus || 'DRAFT'}
+                        </span>
+                      )}
                     </div>
                     {isEditingDoc ? (
                       <input
@@ -1105,6 +1143,7 @@ export default function ProductDocsStudio({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    {canGenBacklog && (
                     <button
                       type="button"
                       disabled={busy}
@@ -1113,7 +1152,8 @@ export default function ProductDocsStudio({
                     >
                       <Wand2 className="h-3.5 w-3.5" /> ⚡ Convert PRD Bullets to Backlog Stories
                     </button>
-                    {!isEditingDoc ? (
+                    )}
+                    {canManageDocs && (!isEditingDoc ? (
                       <button
                         type="button"
                         onClick={() => startEditingDoc(activeDoc)}
@@ -1140,7 +1180,7 @@ export default function ProductDocsStudio({
                           Publish v{(activeDoc.version || 1) + 1}
                         </button>
                       </>
-                    )}
+                    ))}
                   </div>
                 </div>
 
@@ -1236,9 +1276,10 @@ export default function ProductDocsStudio({
                     </td>
                     <td className="py-2.5 px-3">
                       <select
+                        disabled={!canEditIssues}
                         value={row.moscow}
                         onChange={(e) => updateRiceField(row.item, 'moscow', e.target.value)}
-                        className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-bold"
+                        className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-bold disabled:opacity-60"
                       >
                         <option value="MUST_HAVE">MUST HAVE</option>
                         <option value="SHOULD_HAVE">SHOULD HAVE</option>
@@ -1249,16 +1290,18 @@ export default function ProductDocsStudio({
                     <td className="py-2.5 px-3">
                       <input
                         type="number"
+                        disabled={!canEditIssues}
                         defaultValue={row.reach}
                         onBlur={(e) => updateRiceField(row.item, 'riceReach', Number(e.target.value || 100))}
-                        className="w-20 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold"
+                        className="w-20 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold disabled:opacity-60"
                       />
                     </td>
                     <td className="py-2.5 px-3">
                       <select
+                        disabled={!canEditIssues}
                         defaultValue={String(row.impact)}
                         onChange={(e) => updateRiceField(row.item, 'riceImpact', Number(e.target.value))}
-                        className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold"
+                        className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold disabled:opacity-60"
                       >
                         <option value="3">3.0x (Massive)</option>
                         <option value="2">2.0x (High)</option>
@@ -1268,9 +1311,10 @@ export default function ProductDocsStudio({
                     </td>
                     <td className="py-2.5 px-3">
                       <select
+                        disabled={!canEditIssues}
                         defaultValue={String(row.confidence)}
                         onChange={(e) => updateRiceField(row.item, 'riceConfidence', Number(e.target.value))}
-                        className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold"
+                        className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold disabled:opacity-60"
                       >
                         <option value="100">100% (High)</option>
                         <option value="80">80% (Medium)</option>
@@ -1280,11 +1324,12 @@ export default function ProductDocsStudio({
                     <td className="py-2.5 px-3">
                       <input
                         type="number"
+                        disabled={!canEditIssues}
                         step="0.5"
                         min="0.5"
                         defaultValue={row.effort}
                         onBlur={(e) => updateRiceField(row.item, 'riceEffort', Math.max(0.5, Number(e.target.value || 1)))}
-                        className="w-16 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold"
+                        className="w-16 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold disabled:opacity-60"
                       />
                     </td>
                     <td className="py-2.5 px-3 text-right">

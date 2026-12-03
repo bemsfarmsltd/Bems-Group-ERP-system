@@ -900,6 +900,7 @@ export default function ProjectHubView({
           project={project}
           workItems={projItems}
           staffOptions={staffOptions}
+          actorPermissions={staffMode ? undefined : permActor}
           onPatchWorkItem={onPatchWorkItem}
           onSelectWorkItem={onSelectWorkItem}
           onRefresh={onRefresh}
@@ -912,6 +913,7 @@ export default function ProjectHubView({
           workItems={projItems}
           timeEntries={timeEntries}
           staffOptions={staffOptions}
+          actorPermissions={staffMode ? undefined : permActor}
           onSelectWorkItem={onSelectWorkItem}
           onRefresh={onRefresh}
         />
@@ -923,6 +925,7 @@ export default function ProjectHubView({
           workItems={projItems}
           depEdges={depEdges}
           staffOptions={staffOptions}
+          actorPermissions={staffMode ? undefined : permActor}
           onRefresh={onRefresh}
         />
       )}
@@ -934,6 +937,8 @@ export default function ProjectHubView({
           releases={releases.filter((r: any) => r.projectId === project.id || !r.projectId)}
           testCases={testCases}
           staffOptions={staffOptions}
+          actorRole={actorRole}
+          actorPermissions={staffMode ? undefined : permActor}
           onRefresh={onRefresh}
         />
       )}

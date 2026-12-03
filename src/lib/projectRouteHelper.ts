@@ -165,10 +165,12 @@ export async function resolveProjectContext(req: Request, allowStaffPortal = fal
   }
 
   const roleUpper = String(actor.role || 'STAFF').toUpperCase();
-  const isExecutive =
+  const isFullExecutive =
     roleUpper === 'GMD' ||
     roleUpper === 'SUPER_ADMIN' ||
-    roleUpper === 'SYSTEM_ADMIN' ||
+    roleUpper === 'SYSTEM_ADMIN';
+  const isExecutive =
+    isFullExecutive ||
     (roleUpper === 'CUSTOM_ADMIN' && !staffPortal);
   const isGmd = roleUpper === 'GMD';
 
@@ -184,7 +186,9 @@ export async function resolveProjectContext(req: Request, allowStaffPortal = fal
     };
   }
 
-  const useSubFilter = Boolean(requestedSubId) || !isExecutive;
+  // Always enforce subsidiary scope for CUSTOM_ADMIN (even though isExecutive is true for workspace views)
+  // so single-subsidiary / onboarding-subsidiary Custom Admin profiles never see or modify other subsidiaries.
+  const useSubFilter = Boolean(requestedSubId) || !isFullExecutive;
   const defaultOrg = await prisma.organization.findFirst({
     where: requestedSubId ? { id: requestedSubId } : { id: { in: allowedSubIds }, status: 'ACTIVE' },
     orderBy: { type: 'asc' },
@@ -195,6 +199,7 @@ export async function resolveProjectContext(req: Request, allowStaffPortal = fal
     actor,
     staffPortal,
     roleUpper,
+    isFullExecutive,
     isExecutive,
     isGmd,
     requestedSubId,

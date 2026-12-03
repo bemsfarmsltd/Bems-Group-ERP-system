@@ -43,6 +43,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { AssigneeAvatarChip } from '@/components/projects/pmUiPrimitives';
+import { hasProjectAction, type ProjectActorLike } from '@/lib/projects/project-permissions';
 
 interface ProjectTeamsChatViewProps {
   projects: any[];
@@ -50,6 +51,7 @@ interface ProjectTeamsChatViewProps {
   workItems: any[];
   actor: { id: string; legalName: string; role: string };
   isExecutive: boolean;
+  actorPermissions?: ProjectActorLike | null;
   initialProjectId?: string;
   onRefreshWorkspace?: () => Promise<void>;
 }
@@ -105,9 +107,20 @@ export default function ProjectTeamsChatView({
   workItems: propWorkItems,
   actor,
   isExecutive,
+  actorPermissions,
   initialProjectId,
   onRefreshWorkspace,
 }: ProjectTeamsChatViewProps) {
+  const can = (category: string, action: string) =>
+    !actorPermissions || hasProjectAction(actorPermissions, category, action);
+  const canPostMessage = can('project_chat', 'post_message');
+  const canOpenDm = can('project_chat', 'open_dm_issue_loop');
+  const canCreateChannel = can('project_chat', 'create_dept_channel');
+  const canPinMessage = can('project_chat', 'pin_message');
+  const canEditCanvas = can('project_chat', 'edit_channel_canvas');
+  const canToggleHuddle = can('project_chat', 'toggle_huddle');
+  const canRunSlash = can('project_chat', 'run_slash_commands');
+  const canMoveIssueStage = can('issues', 'move_stage') || can('issues', 'create_edit_issue');
   const [selectedProjectId, setSelectedProjectId] = useState<string>(
     initialProjectId || projects[0]?.id || ''
   );
@@ -664,6 +677,7 @@ export default function ProjectTeamsChatView({
             <span className="text-[10px] font-extrabold uppercase tracking-wider text-orange-600 flex items-center gap-1">
               <Sparkles className="h-3 w-3" /> BEMS Slack Workspace
             </span>
+            {canCreateChannel && (
             <button
               type="button"
               onClick={() => setShowNewChannel(true)}
@@ -671,6 +685,7 @@ export default function ProjectTeamsChatView({
             >
               <Plus className="h-3 w-3" /> Channel
             </button>
+            )}
           </div>
           <select
             value={activeProject?.id || ''}
@@ -736,6 +751,7 @@ export default function ProjectTeamsChatView({
                 {openGroups.projectChannels ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
                 Project Channels ({categorizedChannels.projectChannels.length})
               </button>
+              {canCreateChannel && (
               <button
                 type="button"
                 onClick={() => setShowNewChannel(true)}
@@ -744,6 +760,7 @@ export default function ProjectTeamsChatView({
               >
                 <Plus className="h-3.5 w-3.5" />
               </button>
+              )}
             </div>
             {openGroups.projectChannels && (
               <div className="space-y-0.5">
@@ -952,9 +969,12 @@ export default function ProjectTeamsChatView({
                   <button
                     key={person.id}
                     type="button"
-                    onClick={() => void handleOpenOrCreateDm(person.id)}
-                    className="w-full text-left rounded-xl px-2 py-1.5 hover:bg-white transition flex items-center justify-between gap-2 group"
-                    title={`Click to open a 1-on-1 Direct Message with ${person.legalName}`}
+                    disabled={!canOpenDm}
+                    onClick={() => canOpenDm && void handleOpenOrCreateDm(person.id)}
+                    className={`w-full text-left rounded-xl px-2 py-1.5 transition flex items-center justify-between gap-2 group ${
+                      canOpenDm ? 'hover:bg-white' : 'opacity-75 cursor-default'
+                    }`}
+                    title={canOpenDm ? `Click to open a 1-on-1 Direct Message with ${person.legalName}` : person.legalName}
                   >
                     <span className="flex items-center gap-2 min-w-0">
                       <AssigneeAvatarChip name={person.legalName} size={20} />
@@ -1032,6 +1052,7 @@ export default function ProjectTeamsChatView({
             </button>
 
             {/* Live Huddle Button */}
+            {canToggleHuddle && (
             <button
               type="button"
               onClick={() => void handleToggleHuddle(!activeChannelMeta.huddleActive && !showHuddleEmbed)}
@@ -1044,6 +1065,7 @@ export default function ProjectTeamsChatView({
               <Headphones className="h-3.5 w-3.5" />
               {activeChannelMeta.huddleActive || showHuddleEmbed ? 'Huddle Live · End' : 'Start Huddle'}
             </button>
+            )}
           </div>
         </div>
 
@@ -1063,9 +1085,10 @@ export default function ProjectTeamsChatView({
             <div className="flex items-center gap-2">
               <span className="text-[10px] font-bold uppercase text-slate-500">Live Status:</span>
               <select
+                disabled={!canMoveIssueStage}
                 value={activeIssueForLoop.status}
                 onChange={(e) => void handlePatchIssueFromChat(activeIssueForLoop.id, { status: e.target.value })}
-                className="rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-[11px] font-extrabold text-indigo-900"
+                className="rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-[11px] font-extrabold text-indigo-900 disabled:opacity-60"
               >
                 {['BACKLOG', 'TODO', 'IN_PROGRESS', 'IN_REVIEW', 'QA_TESTING', 'BLOCKED', 'DONE'].map((st) => (
                   <option key={st} value={st}>
@@ -1074,9 +1097,10 @@ export default function ProjectTeamsChatView({
                 ))}
               </select>
               <select
+                disabled={!canMoveIssueStage}
                 value={activeIssueForLoop.priority}
                 onChange={(e) => void handlePatchIssueFromChat(activeIssueForLoop.id, { priority: e.target.value })}
-                className="rounded-lg border border-indigo-200 bg-white px-2 py-1 text-[11px] font-bold text-slate-800"
+                className="rounded-lg border border-indigo-200 bg-white px-2 py-1 text-[11px] font-bold text-slate-800 disabled:opacity-60"
               >
                 {['URGENT', 'HIGH', 'MEDIUM', 'LOW'].map((pr) => (
                   <option key={pr} value={pr}>
@@ -1124,6 +1148,7 @@ export default function ProjectTeamsChatView({
                 >
                   <Video className="h-3 w-3" /> Pop Out Full Screen-Share Room <ExternalLink className="h-3 w-3" />
                 </a>
+                {canToggleHuddle && (
                 <button
                   type="button"
                   onClick={() => void handleToggleHuddle(false)}
@@ -1131,6 +1156,7 @@ export default function ProjectTeamsChatView({
                 >
                   Leave / End
                 </button>
+                )}
               </div>
             </div>
           </div>
@@ -1161,6 +1187,7 @@ export default function ProjectTeamsChatView({
                   #{activeChannel?.name} Shared Specification, Runbook &amp; Action Notes
                 </h4>
               </div>
+              {canEditCanvas && (
               <button
                 type="button"
                 disabled={savingCanvas}
@@ -1169,9 +1196,11 @@ export default function ProjectTeamsChatView({
               >
                 <Check className="h-3.5 w-3.5" /> {savingCanvas ? 'Saving Canvas...' : 'Save Channel Canvas'}
               </button>
+              )}
             </div>
             <textarea
               rows={16}
+              readOnly={!canEditCanvas}
               value={canvasDraft}
               onChange={(e) => setCanvasDraft(e.target.value)}
               className="w-full rounded-2xl border border-slate-200 bg-white p-4 font-mono text-xs text-slate-900 shadow-2xs focus:border-orange-400 outline-none"
@@ -1294,6 +1323,7 @@ export default function ProjectTeamsChatView({
                     Send a message to <strong>all {involvedParticipants.length} people involved in {scopeLabel}</strong>, target a <strong>specific person</strong>, record a <strong>🎤 Voice Note</strong>, or run <strong>`/task`</strong>, <strong>`/bug`</strong>, <strong>`/fund`</strong>, <strong>`/poll`</strong>, or <strong>`/standup`</strong>.
                   </p>
                 </div>
+                {canPostMessage && canRunSlash && (
                 <div className="flex flex-wrap justify-center gap-1.5 max-w-lg">
                   {SLASH_COMMANDS.map((sc) => (
                     <button
@@ -1306,6 +1336,7 @@ export default function ProjectTeamsChatView({
                     </button>
                   ))}
                 </div>
+                )}
               </div>
             ) : (
               rootMessages.map((msg) => {
@@ -1384,7 +1415,7 @@ export default function ProjectTeamsChatView({
 
                       {/* Slack Pro Hover Action Bar */}
                       <div className="opacity-0 group-hover:opacity-100 transition flex flex-wrap items-center gap-1">
-                        {QUICK_EMOJIS.slice(0, 5).map((em) => (
+                        {canPostMessage && QUICK_EMOJIS.slice(0, 5).map((em) => (
                           <button
                             key={em}
                             type="button"
@@ -1401,22 +1432,26 @@ export default function ProjectTeamsChatView({
                         >
                           Reply
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleConvertToIssue(msg, 'TASK')}
-                          className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-bold text-slate-700 hover:border-orange-300"
-                          title="Turn message into tracked BEMS-XXX task"
-                        >
-                          + Task
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleConvertToIssue(msg, 'BUG')}
-                          className="rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-700"
-                          title="Turn message into Critical Bug"
-                        >
-                          + Bug
-                        </button>
+                        {canRunSlash && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => void handleConvertToIssue(msg, 'TASK')}
+                              className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-bold text-slate-700 hover:border-orange-300"
+                              title="Turn message into tracked BEMS-XXX task"
+                            >
+                              + Task
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleConvertToIssue(msg, 'BUG')}
+                              className="rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-700"
+                              title="Turn message into Critical Bug"
+                            >
+                              + Bug
+                            </button>
+                          </>
+                        )}
                         <button
                           type="button"
                           onClick={() =>
@@ -1431,7 +1466,7 @@ export default function ProjectTeamsChatView({
                         >
                           <Bookmark className="h-3 w-3" />
                         </button>
-                        {(isExecutive || msg.authorId === actor.id) && (
+                        {canPostMessage && (isExecutive || msg.authorId === actor.id) && (
                           <button
                             type="button"
                             onClick={() => {
@@ -1444,7 +1479,7 @@ export default function ProjectTeamsChatView({
                             <Edit3 className="h-3 w-3" />
                           </button>
                         )}
-                        {(isExecutive || activeProject?.teamLeadId === actor.id) && (
+                        {canPinMessage && (isExecutive || activeProject?.teamLeadId === actor.id) && (
                           <button
                             type="button"
                             onClick={() => void handleTogglePin(msg.id)}
@@ -1454,7 +1489,7 @@ export default function ProjectTeamsChatView({
                             <Pin className="h-3 w-3" />
                           </button>
                         )}
-                        {(isExecutive || msg.authorId === actor.id) && (
+                        {canPostMessage && (isExecutive || msg.authorId === actor.id) && (
                           <button
                             type="button"
                             onClick={() => void handleDeleteMessage(msg.id)}
@@ -1508,9 +1543,10 @@ export default function ProjectTeamsChatView({
                         </div>
                         <div className="flex items-center gap-2">
                           <select
+                            disabled={!canMoveIssueStage}
                             value={linkedIssue.status}
                             onChange={(e) => void handlePatchIssueFromChat(linkedIssue.id, { status: e.target.value })}
-                            className="rounded-lg border border-indigo-200 bg-white px-2 py-1 text-[11px] font-extrabold text-indigo-900"
+                            className="rounded-lg border border-indigo-200 bg-white px-2 py-1 text-[11px] font-extrabold text-indigo-900 disabled:opacity-60"
                           >
                             {['BACKLOG', 'TODO', 'IN_PROGRESS', 'IN_REVIEW', 'QA_TESTING', 'BLOCKED', 'DONE'].map(
                               (st) => (
@@ -1583,12 +1619,13 @@ export default function ProjectTeamsChatView({
                                 <button
                                   key={opt.id}
                                   type="button"
-                                  onClick={() => void handleVotePoll(msg.id, opt.id)}
+                                  disabled={!canRunSlash}
+                                  onClick={() => canRunSlash && void handleVotePoll(msg.id, opt.id)}
                                   className={`w-full text-left rounded-lg border p-2 transition relative overflow-hidden ${
                                     voted
                                       ? 'border-orange-400 bg-orange-50/70 font-bold'
                                       : 'border-slate-200 bg-white hover:border-slate-300'
-                                  }`}
+                                  } disabled:opacity-75`}
                                 >
                                   <div className="flex items-center justify-between relative z-10">
                                     <span>
@@ -1651,12 +1688,13 @@ export default function ProjectTeamsChatView({
                           <button
                             key={em}
                             type="button"
-                            onClick={() => void handleToggleReaction(msg.id, em)}
+                            disabled={!canPostMessage}
+                            onClick={() => canPostMessage && void handleToggleReaction(msg.id, em)}
                             className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold ${
                               users.includes(actor.id)
                                 ? 'border-orange-300 bg-orange-50 text-orange-800'
                                 : 'border-slate-200 bg-slate-50 text-slate-600'
-                            }`}
+                            } disabled:opacity-75`}
                           >
                             {em} {users.length}
                           </button>
@@ -1683,7 +1721,7 @@ export default function ProjectTeamsChatView({
         {/* =================================================================
             BEMS SLACK PRO COMPOSER WITH RECIPIENT TARGETING & /SLASH COMMANDS
            ================================================================= */}
-        {slackView === 'stream' && (
+        {slackView === 'stream' && canPostMessage && (
           <form
             onSubmit={(e) => void handleSendMessage(e)}
             className="border-t border-slate-200 p-3.5 bg-[#f8fafc] space-y-2.5 relative"
@@ -1894,20 +1932,24 @@ export default function ProjectTeamsChatView({
             {/* Bottom Rich Formatting & ERP Action Toolbar */}
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
               <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setShowSlashMenu((v) => !v)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 font-bold text-white hover:bg-slate-800"
-                >
-                  <Zap className="h-3 w-3 text-orange-400" /> /Slash Commands
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowPollModal(true)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-bold text-slate-700 hover:border-orange-300"
-                >
-                  <BarChart2 className="h-3 w-3 text-orange-600" /> Poll
-                </button>
+                {canRunSlash && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setShowSlashMenu((v) => !v)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 font-bold text-white hover:bg-slate-800"
+                    >
+                      <Zap className="h-3 w-3 text-orange-400" /> /Slash Commands
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowPollModal(true)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-bold text-slate-700 hover:border-orange-300"
+                    >
+                      <BarChart2 className="h-3 w-3 text-orange-600" /> Poll
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
                   onClick={() => setShowMentionMenu((v) => !v)}
@@ -1976,7 +2018,7 @@ export default function ProjectTeamsChatView({
                 </button>
               </div>
 
-              {(isExecutive || activeProject?.teamLeadId === actor.id) && (
+              {canPinMessage && (isExecutive || activeProject?.teamLeadId === actor.id) && (
                 <label className="inline-flex items-center gap-1.5 font-bold text-slate-700 cursor-pointer">
                   <input
                     type="checkbox"
@@ -2027,6 +2069,7 @@ export default function ProjectTeamsChatView({
               </div>
             ))}
           </div>
+          {canPostMessage && (
           <form
             onSubmit={(e) => void handleSendMessage(e, threadRoot.id)}
             className="p-3 border-t border-slate-200 bg-white flex gap-2"
@@ -2045,6 +2088,7 @@ export default function ProjectTeamsChatView({
               Reply
             </button>
           </form>
+          )}
         </aside>
       )}
 

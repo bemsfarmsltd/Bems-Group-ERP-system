@@ -28,6 +28,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { fmtDate, postProjectAction } from './types';
+import { hasProjectAction, type ProjectActorLike } from '@/lib/projects/project-permissions';
 
 interface ProductionAndIntegrationsHubProps {
   project: any;
@@ -36,6 +37,7 @@ interface ProductionAndIntegrationsHubProps {
   testCases: any[];
   staffOptions?: any[];
   actorRole?: string;
+  actorPermissions?: ProjectActorLike | null;
   onRefresh: () => Promise<void>;
 }
 
@@ -76,9 +78,28 @@ export default function ProductionAndIntegrationsHub({
   testCases,
   staffOptions = [],
   actorRole = 'GMD',
+  actorPermissions,
   onRefresh,
 }: ProductionAndIntegrationsHubProps) {
   const isAdminViewer = ['GMD', 'SUPER_ADMIN', 'SYSTEM_ADMIN'].includes(String(actorRole || 'GMD').toUpperCase());
+  const can = (category: string, action: string) =>
+    !actorPermissions || hasProjectAction(actorPermissions, category, action);
+  const canConnectGit = can('integrations_qa', 'connect_git_repos');
+  const canManageGitPrs = can('integrations_qa', 'manage_git_prs_branches');
+  const canTriggerCi = can('integrations_qa', 'trigger_ci_deploys');
+  const canManageConnectors = can('integrations_qa', 'manage_external_connectors');
+  const canManageReleasesQa = can('integrations_qa', 'manage_releases_qa');
+  const canRevealSecrets = actorPermissions
+    ? ['GMD', 'SUPER_ADMIN', 'SYSTEM_ADMIN'].includes(String(actorPermissions.role || '').toUpperCase()) ||
+      hasProjectAction(actorPermissions, 'handover_vault', 'view_reveal_credentials')
+    : isAdminViewer;
+  const canPushSubToFinance = can('handover_vault', 'push_subscription_finance');
+  const canDeleteConnector = actorPermissions
+    ? hasProjectAction(actorPermissions, 'handover_vault', 'delete_vault_attachments') || canManageConnectors
+    : isAdminViewer;
+  const canVerifyHandover = actorPermissions
+    ? hasProjectAction(actorPermissions, 'handover_vault', 'manage_handover')
+    : isAdminViewer;
 
   const projReleases = useMemo(
     () => releases.filter((r) => !r.projectId || r.projectId === project.id),
@@ -718,6 +739,7 @@ export default function ProductionAndIntegrationsHub({
                     GitHub Connected (@{ghUsername})
                   </span>
                 ) : null}
+                {canConnectGit && (
                 <button
                   type="button"
                   onClick={() => {
@@ -733,10 +755,12 @@ export default function ProductionAndIntegrationsHub({
                   <FolderGit2 className="h-3.5 w-3.5 text-orange-400" />
                   {ghUsername ? 'Reconnect GitHub Account' : '🔗 1-Click Authenticate GitHub'}
                 </button>
+                )}
               </div>
             </div>
 
             {/* Automated Repository Picker Dropdown + 1-Click Bind & Auto-Webhook */}
+            {canConnectGit && (
             <div className="grid grid-cols-1 gap-2 md:grid-cols-12 items-center">
               <div className="md:col-span-5">
                 <select
@@ -808,6 +832,7 @@ export default function ProductionAndIntegrationsHub({
                 ⚡ Sync &amp; Advance Issues
               </button>
             </div>
+            )}
           </div>
 
           {/* 1-Click GitHub Authentication Popup Modal */}
@@ -921,8 +946,10 @@ export default function ProductionAndIntegrationsHub({
           )}
 
           {/* 3-Column Execution Actions: Create Branch from Task | Open Pull Request | Dispatch GitHub Actions Workflow */}
+          {(canManageGitPrs || canTriggerCi) && (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
             {/* Execute 1: Create Feature Branch on GitHub */}
+            {canManageGitPrs && (
             <form
               onSubmit={handleCreateGitHubBranch}
               className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-2.5 text-xs"
@@ -980,8 +1007,10 @@ export default function ProductionAndIntegrationsHub({
                 Create Branch on GitHub →
               </button>
             </form>
+            )}
 
             {/* Execute 2: Open Pull Request on GitHub */}
+            {canManageGitPrs && (
             <form
               onSubmit={handleCreateGitHubPr}
               className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-2.5 text-xs"
@@ -1027,8 +1056,10 @@ export default function ProductionAndIntegrationsHub({
                 Open Pull Request on GitHub →
               </button>
             </form>
+            )}
 
             {/* Execute 3: Trigger GitHub Actions CI/CD Workflow */}
+            {canTriggerCi && (
             <form
               onSubmit={handleTriggerGitHubWorkflow}
               className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-2.5 text-xs"
@@ -1062,7 +1093,9 @@ export default function ProductionAndIntegrationsHub({
                 ▶ Run GitHub Actions Workflow
               </button>
             </form>
+            )}
           </div>
+          )}
 
           {/* Live Telemetry Panels: Commits, Pull Requests & Branches */}
           {ghData && (
@@ -1146,7 +1179,7 @@ export default function ProductionAndIntegrationsHub({
                             {pr.head} → {pr.base} · by {pr.user}
                           </div>
                         </div>
-                        {pr.state === 'OPEN' && (
+                        {pr.state === 'OPEN' && canManageGitPrs && (
                           <button
                             type="button"
                             disabled={busy}
@@ -1348,6 +1381,7 @@ export default function ProductionAndIntegrationsHub({
                         GitLab Connected (@{glUsername})
                       </span>
                     )}
+                    {canConnectGit && (
                     <button
                       type="button"
                       onClick={() => {
@@ -1363,9 +1397,11 @@ export default function ProductionAndIntegrationsHub({
                       <FolderGit2 className="h-3.5 w-3.5 text-orange-400" />
                       {glUsername ? 'Reconnect GitLab Account' : '🔗 1-Click Authenticate GitLab'}
                     </button>
+                    )}
                   </div>
                 </div>
 
+                {canConnectGit && (
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
                   <div className="md:col-span-8">
                     <select
@@ -1428,9 +1464,11 @@ export default function ProductionAndIntegrationsHub({
                     <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} /> Pull Live GitLab Commits &amp; Merge Requests
                   </button>
                 </div>
+                )}
               </div>
 
               {/* 2-Way GitLab Execution Cards */}
+              {canManageGitPrs && (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <form
                   onSubmit={async (e) => {
@@ -1555,6 +1593,7 @@ export default function ProductionAndIntegrationsHub({
                   </button>
                 </form>
               </div>
+              )}
 
               {glTelemetry && (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -1624,6 +1663,7 @@ export default function ProductionAndIntegrationsHub({
                         {pingResult.online ? `ONLINE (${pingResult.statusCode})` : 'OFFLINE'} · {pingResult.latencyMs}ms
                       </span>
                     )}
+                    {canTriggerCi && (
                     <button
                       type="button"
                       onClick={() => {
@@ -1635,9 +1675,11 @@ export default function ProductionAndIntegrationsHub({
                       <Globe className="h-3.5 w-3.5 text-orange-400" />
                       {vercelUsername ? 'Reconnect Vercel Account' : '🔗 1-Click Authenticate Vercel'}
                     </button>
+                    )}
                   </div>
                 </div>
 
+                {canTriggerCi && (
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
                   <div className="md:col-span-6">
                     <select
@@ -1728,6 +1770,7 @@ export default function ProductionAndIntegrationsHub({
                     <Rocket className="h-3.5 w-3.5" /> 1-Click Redeploy Production →
                   </button>
                 </div>
+                )}
               </div>
 
               {vercelTelemetry?.deployments && (
@@ -1805,6 +1848,7 @@ export default function ProductionAndIntegrationsHub({
                         Figma Connected (@{figmaHandle})
                       </span>
                     )}
+                    {canManageConnectors && (
                     <button
                       type="button"
                       onClick={() => {
@@ -1815,9 +1859,11 @@ export default function ProductionAndIntegrationsHub({
                     >
                       {figmaHandle ? 'Reconnect Figma Account' : '🔗 1-Click Authenticate Figma'}
                     </button>
+                    )}
                   </div>
                 </div>
 
+                {canManageConnectors && (
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
                   <input
                     value={figmaUrlInput}
@@ -1854,6 +1900,7 @@ export default function ProductionAndIntegrationsHub({
                     <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} /> Pull Live Figma API Specs
                   </button>
                 </div>
+                )}
               </div>
 
               {figmaFileData && (
@@ -1923,6 +1970,7 @@ export default function ProductionAndIntegrationsHub({
                       Authenticate Slack Workspace, Pick a Real Channel &amp; Post Live Updates
                     </h4>
                   </div>
+                  {canManageConnectors && (
                   <button
                     type="button"
                     onClick={() => {
@@ -1933,6 +1981,7 @@ export default function ProductionAndIntegrationsHub({
                   >
                     {slackTeam ? 'Reconnect Slack' : '🔗 1-Click Authenticate Slack'}
                   </button>
+                  )}
                 </div>
 
                 {slackTeam && (
@@ -1976,6 +2025,7 @@ export default function ProductionAndIntegrationsHub({
                   />
                 </div>
 
+                {canManageConnectors && (
                 <button
                   type="button"
                   disabled={busy || !selectedSlackChannelId || !slackMessageInput.trim()}
@@ -1998,6 +2048,7 @@ export default function ProductionAndIntegrationsHub({
                 >
                   📢 Post Live Update to Selected Slack Channel →
                 </button>
+                )}
               </div>
 
               {/* Right: Real 1-Click Sentry API Integration & Crash-to-Bug Sync */}
@@ -2011,6 +2062,7 @@ export default function ProductionAndIntegrationsHub({
                       Authenticate Sentry, Pick a Monitored Project &amp; Sync Unresolved Crashes into Board Bugs
                     </h4>
                   </div>
+                  {canManageConnectors && (
                   <button
                     type="button"
                     onClick={() => {
@@ -2025,6 +2077,7 @@ export default function ProductionAndIntegrationsHub({
                   >
                     {sentryProjects.length > 0 || savedSentry ? 'Reconnect Sentry' : '🔗 1-Click Authenticate Sentry'}
                   </button>
+                  )}
                 </div>
 
                 <div>
@@ -2049,6 +2102,7 @@ export default function ProductionAndIntegrationsHub({
                   </select>
                 </div>
 
+                {canManageConnectors && (
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
@@ -2108,6 +2162,7 @@ export default function ProductionAndIntegrationsHub({
                     ⚡ Auto-Import Crashes as Board Bugs
                   </button>
                 </div>
+                )}
 
                 {sentryIssues.length > 0 && (
                   <div className="divide-y divide-slate-100 max-h-48 overflow-y-auto pt-1">
@@ -2189,7 +2244,7 @@ export default function ProductionAndIntegrationsHub({
                       </div>
 
                       <div className="flex items-center gap-1.5">
-                        {isAdminViewer && (
+                        {canRevealSecrets && (
                           <button
                             type="button"
                             onClick={() => void handleToggleRevealSecret(c.id)}
@@ -2199,7 +2254,7 @@ export default function ProductionAndIntegrationsHub({
                             {revealed ? 'Hide Secret' : 'Decrypt Secret'}
                           </button>
                         )}
-                        {!meta.financeReqNumber && (
+                        {!meta.financeReqNumber && canPushSubToFinance && (
                           <button
                             type="button"
                             disabled={busy}
@@ -2210,7 +2265,7 @@ export default function ProductionAndIntegrationsHub({
                             <DollarSign className="h-3 w-3" /> Push to Finance
                           </button>
                         )}
-                        {isAdminViewer && (
+                        {canDeleteConnector && (
                           <button
                             type="button"
                             onClick={async () => {
@@ -2266,7 +2321,7 @@ export default function ProductionAndIntegrationsHub({
          ===================================================================== */}
       {subTab === 'pipeline' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className={`${canManageReleasesQa ? 'lg:col-span-8' : 'lg:col-span-12'} grid grid-cols-1 sm:grid-cols-2 gap-3`}>
             {ENV_STAGES.map((env) => {
               const envReleases = projReleases.filter(
                 (r) => String(r.environment || 'PRODUCTION').toUpperCase() === env
@@ -2301,25 +2356,31 @@ export default function ProductionAndIntegrationsHub({
                       <div key={rel.id} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs space-y-1.5">
                         <div className="flex items-center justify-between">
                           <span className="font-mono font-black text-orange-700">{rel.versionTag}</span>
-                          <select
-                            value={rel.status}
-                            onChange={(e) => void updateReleaseStatus(rel.id, e.target.value)}
-                            className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-bold"
-                          >
-                            {[
-                              'PLANNED',
-                              'DEV_COMPLETE',
-                              'QA_VERIFIED',
-                              'RELEASE_CANDIDATE',
-                              'APPROVED',
-                              'DEPLOYED',
-                              'VERIFIED',
-                            ].map((st) => (
-                              <option key={st} value={st}>
-                                {st.replace(/_/g, ' ')}
-                              </option>
-                            ))}
-                          </select>
+                          {canManageReleasesQa ? (
+                            <select
+                              value={rel.status}
+                              onChange={(e) => void updateReleaseStatus(rel.id, e.target.value)}
+                              className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-bold"
+                            >
+                              {[
+                                'PLANNED',
+                                'DEV_COMPLETE',
+                                'QA_VERIFIED',
+                                'RELEASE_CANDIDATE',
+                                'APPROVED',
+                                'DEPLOYED',
+                                'VERIFIED',
+                              ].map((st) => (
+                                <option key={st} value={st}>
+                                  {st.replace(/_/g, ' ')}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                              {String(rel.status || '').replace(/_/g, ' ')}
+                            </span>
+                          )}
                         </div>
                         <div className="font-bold text-slate-900">{rel.title}</div>
                         <div className="text-[10px] text-slate-500">Target: {fmtDate(rel.plannedDate)}</div>
@@ -2331,6 +2392,7 @@ export default function ProductionAndIntegrationsHub({
             })}
           </div>
 
+          {canManageReleasesQa && (
           <form
             onSubmit={createRelease}
             className="lg:col-span-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-2.5 text-xs h-fit"
@@ -2376,7 +2438,7 @@ export default function ProductionAndIntegrationsHub({
               placeholder="Emergency Rollback Plan..."
               className="w-full rounded-lg border border-slate-200 px-3 py-1.5"
             />
-            {project.githubRepoUrl && (
+            {project.githubRepoUrl && canManageGitPrs && (
               <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
                 <input
                   type="checkbox"
@@ -2395,6 +2457,7 @@ export default function ProductionAndIntegrationsHub({
               + Schedule Release Build
             </button>
           </form>
+          )}
         </div>
       )}
 
@@ -2403,7 +2466,7 @@ export default function ProductionAndIntegrationsHub({
          ===================================================================== */}
       {subTab === 'qa' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <div className="lg:col-span-8 rounded-2xl border border-slate-200 bg-white shadow-2xs overflow-hidden">
+          <div className={`${canManageReleasesQa ? 'lg:col-span-8' : 'lg:col-span-12'} rounded-2xl border border-slate-200 bg-white shadow-2xs overflow-hidden`}>
             <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-4 py-3 text-xs">
               <span className="font-black text-slate-900">QA Test Suite &amp; UAT Matrix ({projTests.length})</span>
               <span className="font-bold text-emerald-700">{readiness.qaPassPct}% Passing</span>
@@ -2426,47 +2489,55 @@ export default function ProductionAndIntegrationsHub({
                       </div>
                     </div>
                     <div className="flex items-center gap-1">
-                      {(['PASS', 'FAIL', 'BLOCKED', 'NOT_RUN'] as const).map((st) => (
-                        <button
-                          key={st}
-                          type="button"
-                          onClick={() => void updateTestStatus(tc.id, st)}
-                          className={`rounded-md px-2 py-1 text-[10px] font-extrabold transition ${
-                            tc.lastRunStatus === st
-                              ? st === 'PASS'
-                                ? 'bg-emerald-600 text-white'
-                                : st === 'FAIL'
-                                ? 'bg-red-600 text-white'
-                                : st === 'BLOCKED'
-                                ? 'bg-amber-500 text-white'
-                                : 'bg-slate-800 text-white'
-                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                          }`}
-                        >
-                          {st}
-                        </button>
-                      ))}
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          setBusy(true);
-                          try {
-                            await postProjectAction({
-                              action: 'RAISE_BUG_FROM_TEST_CASE',
-                              projectId: project.id,
-                              testCaseId: tc.id,
-                            });
-                            await onRefresh();
-                            notify('Created linked Bug ticket in project backlog!');
-                          } finally {
-                            setBusy(false);
-                          }
-                        }}
-                        className="ml-1 inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[10px] font-extrabold text-rose-700 hover:bg-rose-100"
-                        title="Automatically create a linked Bug ticket in the project backlog"
-                      >
-                        <Bug className="h-3 w-3" /> + Raise Bug
-                      </button>
+                      {canManageReleasesQa ? (
+                        <>
+                          {(['PASS', 'FAIL', 'BLOCKED', 'NOT_RUN'] as const).map((st) => (
+                            <button
+                              key={st}
+                              type="button"
+                              onClick={() => void updateTestStatus(tc.id, st)}
+                              className={`rounded-md px-2 py-1 text-[10px] font-extrabold transition ${
+                                tc.lastRunStatus === st
+                                  ? st === 'PASS'
+                                    ? 'bg-emerald-600 text-white'
+                                    : st === 'FAIL'
+                                    ? 'bg-red-600 text-white'
+                                    : st === 'BLOCKED'
+                                    ? 'bg-amber-500 text-white'
+                                    : 'bg-slate-800 text-white'
+                                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                              }`}
+                            >
+                              {st}
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setBusy(true);
+                              try {
+                                await postProjectAction({
+                                  action: 'RAISE_BUG_FROM_TEST_CASE',
+                                  projectId: project.id,
+                                  testCaseId: tc.id,
+                                });
+                                await onRefresh();
+                                notify('Created linked Bug ticket in project backlog!');
+                              } finally {
+                                setBusy(false);
+                              }
+                            }}
+                            className="ml-1 inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[10px] font-extrabold text-rose-700 hover:bg-rose-100"
+                            title="Automatically create a linked Bug ticket in the project backlog"
+                          >
+                            <Bug className="h-3 w-3" /> + Raise Bug
+                          </button>
+                        </>
+                      ) : (
+                        <span className="rounded-md bg-slate-100 px-2 py-1 text-[10px] font-extrabold text-slate-700">
+                          {tc.lastRunStatus || 'NOT_RUN'}
+                        </span>
+                      )}
                     </div>
                   </div>
                 ))
@@ -2474,6 +2545,7 @@ export default function ProductionAndIntegrationsHub({
             </div>
           </div>
 
+          {canManageReleasesQa && (
           <form
             onSubmit={createTestCase}
             className="lg:col-span-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-2.5 text-xs h-fit"
@@ -2509,6 +2581,7 @@ export default function ProductionAndIntegrationsHub({
               + Add Test Case
             </button>
           </form>
+          )}
         </div>
       )}
 
@@ -2556,7 +2629,7 @@ export default function ProductionAndIntegrationsHub({
                       >
                         {h.submissionStatus}
                       </span>
-                      {isAdminViewer && h.submissionStatus !== 'VERIFIED' && (
+                      {canVerifyHandover && h.submissionStatus !== 'VERIFIED' && (
                         <button
                           type="button"
                           onClick={async () => {

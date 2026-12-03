@@ -1493,6 +1493,7 @@ export default function ProjectWorkspaceClient() {
                     hasProjectAction(data?.actor, 'staff_timelines', 'review_delay_excuse') ||
                     hasProjectAction(data?.actor, 'staff_timelines', 'manage_sla_policy')
                   }
+                  actorPermissions={data?.actor || null}
                   onRefresh={loadWorkspace}
                 />
               ) : activeSection === 'handover_vault' ? (
@@ -1520,6 +1521,7 @@ export default function ProjectWorkspaceClient() {
                     hasProjectAction(data?.actor, 'project_chat', 'create_dept_channel') ||
                     hasProjectAction(data?.actor, 'project_chat', 'pin_message')
                   }
+                  actorPermissions={data?.actor || null}
                   onRefreshWorkspace={loadWorkspace}
                 />
               ) : activeSection === 'inbox' ? (
@@ -1933,6 +1935,7 @@ export default function ProjectWorkspaceClient() {
                   workflows={workflows}
                   workItems={filteredWorkItems}
                   staffOptions={staffOptions}
+                  actorPermissions={data?.actor || null}
                   onOpenProjectHub={(proj) => openProjectHubByObj(proj)}
                   onRefresh={loadWorkspace}
                 />
