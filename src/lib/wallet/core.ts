@@ -152,36 +152,35 @@ export async function readOwnWallet(actor: WalletActor) {
       403
     );
   }
+  if (!isStaffAccount(actor.role)) {
+    throw new WalletError('STAFF_WALLET_REQUIRED', 'Use the executive funding dashboard for company payments.', 403);
+  }
+  // Automatically verify and link the staff member's registration bank with Monnify
+  // outside the read transaction so verified staff never have to re-verify manually.
+  try {
+    const { ensureRegistrationBankVerified } = await import('./auto-verify-bank');
+    await ensureRegistrationBankVerified(actor);
+  } catch (err) {
+    console.warn('[readOwnWallet] Auto-verify bank skipped:', err instanceof Error ? err.message : err);
+  }
   // Read-only review stays available while monetary execution is disabled.
   return prisma.$transaction(async tx => {
     const employee = await liveWalletActor(tx, actor);
-    if(!isStaffAccount(actor.role))throw new WalletError('STAFF_WALLET_REQUIRED','Use the executive funding dashboard for company payments.',403);
     const credits = await tx.$queryRaw<any[]>`SELECT "id","sourceType","sourceId","organizationId","category","amountMinor","availableMinor","heldMinor","settledMinor","returnedMinor","frozen","createdAt" FROM "WalletCreditLot" WHERE "employeeId" = ${actor.id} ORDER BY "createdAt" DESC LIMIT 100`;
     const [totals] = await tx.$queryRaw<any[]>`SELECT COALESCE(sum("availableMinor"),0)::bigint AS "availableMinor", COALESCE(sum("heldMinor"),0)::bigint AS "heldMinor", COALESCE(sum("settledMinor"),0)::bigint AS "settledMinor" FROM "WalletCreditLot" WHERE "employeeId" = ${actor.id}`;
     const rawBanks = await tx.$queryRaw<any[]>`SELECT "id","bankCode","accountNumber",right("accountNumber",4) AS "lastFour","accountName","verifiedAt" FROM "WalletBankAccount" WHERE "employeeId" = ${actor.id} AND "active" ORDER BY "verifiedAt" DESC`;
     const bankNameByCode = new Map(STANDARD_NIGERIAN_BANKS.map(b => [b.code, b.name]));
 
     const regBankName = employee.salaryBankName || employee.bankName || '';
-    const regAccountNumber = employee.salaryAccountNumber || employee.accountNumber || '';
+    const regAccountNumber = (employee.salaryAccountNumber || employee.accountNumber || '').replace(/\D/g, '');
     const regAccountName = employee.salaryAccountName || employee.accountName || employee.legalName || '';
 
     const banks = rawBanks.map(b => ({
       ...b,
       bankName: bankNameByCode.get(String(b.bankCode)) || regBankName || `Bank (${b.bankCode})`,
+      isRegistrationDefault: Boolean(regAccountNumber && b.accountNumber === regAccountNumber),
     }));
     const hasRegBank = rawBanks.some(b => b.accountNumber === regAccountNumber);
-    if (!hasRegBank && regAccountNumber) {
-      banks.unshift({
-        id: 'reg-' + actor.id,
-        bankCode: 'DEFAULT',
-        bankName: regBankName,
-        accountNumber: regAccountNumber,
-        lastFour: regAccountNumber.slice(-4),
-        accountName: regAccountName,
-        isRegistrationDefault: true,
-        verifiedAt: employee.createdAt,
-      });
-    }
 
     const withdrawals = await tx.$queryRaw<any[]>`SELECT "id","amountMinor","feeMinor","reference","status","providerStatus","accountNumber",right("accountNumber",4) AS "lastFour","accountName","createdAt" FROM "WalletWithdrawal" WHERE "employeeId" = ${actor.id} ORDER BY "createdAt" DESC LIMIT 100`;
     return walletJson({
@@ -191,7 +190,9 @@ export async function readOwnWallet(actor: WalletActor) {
       ...totals,
       credits,
       banks,
-      registrationBank: regAccountNumber ? { bankName: regBankName, accountNumber: regAccountNumber, accountName: regAccountName } : null,
+      registrationBank: regAccountNumber
+        ? { bankName: regBankName, accountNumber: regAccountNumber, accountName: regAccountName, verified: hasRegBank }
+        : null,
       withdrawals,
       withdrawalsEnabled: walletEnabled() && process.env.BEMS_WALLET_TRANSFERS_ENABLED !== 'false',
       withdrawalMessage: 'Withdraw only your approved available funds to your verified bank account. The company pays transfer fees.',

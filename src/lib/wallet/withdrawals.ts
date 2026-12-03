@@ -154,9 +154,24 @@ export async function cancelQueuedWithdrawal(actor:WalletActor,id:string){
 }
 export async function planWalletWithdrawal(actor:WalletActor,input:{amountMinor:string;bankAccountId:string;idempotencyKey:string;channel?:'SALARY'|'REQUEST'}){
  const amount=minorUnits(input.amountMinor);
+ let resolvedBankAccountId = String(input.bankAccountId || '').trim();
+ if (resolvedBankAccountId.startsWith('reg-')) {
+   const { ensureRegistrationBankVerified } = await import('./auto-verify-bank');
+   const autoVerified = await ensureRegistrationBankVerified(actor);
+   if (autoVerified?.id) {
+     resolvedBankAccountId = autoVerified.id;
+   }
+ }
  return walletTransaction(async tx=>{
   await assertPayoutsEnabled(tx);
   await liveWalletActor(tx,actor);if(!isStaffAccount(actor.role))throw new WalletError('OWNER_REQUIRED','Only staff can plan their own withdrawal.',403);
+  if (resolvedBankAccountId.startsWith('reg-')) {
+    const [fallbackBank] = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "WalletBankAccount" WHERE "employeeId"=${actor.id} AND "active" ORDER BY "verifiedAt" DESC LIMIT 1`;
+    if (!fallbackBank?.id) {
+      throw new WalletError('BANK_VERIFICATION_REQUIRED', 'Verify a withdrawal bank account first.', 409);
+    }
+    resolvedBankAccountId = fallbackBank.id;
+  }
   const allRows=await tx.$queryRaw<any[]>`SELECT c."id",c."availableMinor",c."category" FROM "WalletCreditLot" c JOIN "WalletReleaseProposal" p ON p."id"=c."proposalId" WHERE c."employeeId"=${actor.id} AND c."availableMinor">0 AND NOT c."frozen" AND p."status"='EXECUTED' ORDER BY c."createdAt",c."id" LIMIT 1000`;
   const hasSalary = allRows.some(r => r.category === 'SALARY');
   const hasRequest = allRows.some(r => r.category !== 'SALARY');
@@ -178,6 +193,6 @@ export async function planWalletWithdrawal(actor:WalletActor,input:{amountMinor:
     throw new WalletError('INSUFFICIENT_WALLET_BALANCE','Your available approved sources in this channel cannot cover this withdrawal.',409);
   }
   const { channel: _ignoredChannel, ...intentBase } = input;
-  return {intent:challengePayload('WITHDRAWAL',{...intentBase,creditAllocations}),allocationPreview:creditAllocations.map(a=>({...a,category:rows.find(r=>r.id===a.creditLotId).category}))};
+  return {intent:challengePayload('WITHDRAWAL',{...intentBase,bankAccountId:resolvedBankAccountId,creditAllocations}),allocationPreview:creditAllocations.map(a=>({...a,category:rows.find(r=>r.id===a.creditLotId).category}))};
  });
 }
