@@ -17,24 +17,41 @@ export async function POST(req: Request) {
     invalidateProjectsWorkspaceCache();
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
-    const { actor, isExecutive, defaultOrgId } = ctx;
+    const { actor, isFullExecutive, isExecutive, allowedSubIds, defaultOrgId } = ctx;
 
     const body = await req.json();
     const action = String(body.action || 'SUBMIT_HANDOVER');
     const projectId = String(body.projectId || '');
     if (!projectId) return NextResponse.json({ error: 'projectId is required.' }, { status: 400 });
 
+    const scopedProject = await prisma.project.findFirst({
+      where: {
+        id: projectId,
+        ...(isFullExecutive ? {} : { organizationId: { in: allowedSubIds } }),
+      },
+      select: { id: true, teamLeadId: true, organizationId: true },
+    });
+    if (!scopedProject) {
+      return NextResponse.json({ error: 'Project not found or outside your subsidiary scope.' }, { status: 404 });
+    }
+
     if (action === 'VERIFY_HANDOVER') {
       const verifyBlock = enforceCustomAdminProjectAction(actor, 'handover_vault', 'manage_handover', 'Verify / Complete Staff Handover');
       if (verifyBlock) return verifyBlock;
       const handoverId = String(body.handoverId || '');
       if (!handoverId) return NextResponse.json({ error: 'handoverId is required.' }, { status: 400 });
-      const project = await prisma.project.findUnique({ where: { id: projectId }, select: { teamLeadId: true } });
-      if (!isExecutive && project?.teamLeadId !== actor.id) {
+      if (!isExecutive && scopedProject.teamLeadId !== actor.id) {
         return NextResponse.json(
           { error: 'Only GMD, Super Admin, or the Project Team Lead can verify staff handovers.' },
           { status: 403 }
         );
+      }
+      const existingHandover = await prisma.projectStaffHandover.findFirst({
+        where: { id: handoverId, projectId: scopedProject.id },
+        select: { id: true },
+      });
+      if (!existingHandover) {
+        return NextResponse.json({ error: 'Handover record not found for this project.' }, { status: 404 });
       }
       const handover = await prisma.projectStaffHandover.update({
         where: { id: handoverId },
@@ -101,7 +118,7 @@ export async function PUT(req: Request) {
     invalidateProjectsWorkspaceCache();
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
-    const { actor, defaultOrgId } = ctx;
+    const { actor, isFullExecutive, allowedSubIds, defaultOrgId } = ctx;
 
     const body = await req.json();
     const credBlock = enforceCustomAdminProjectAction(actor, 'handover_vault', 'add_edit_credentials', 'Add / Rotate Vault Credentials');
@@ -121,8 +138,13 @@ export async function PUT(req: Request) {
       );
     }
 
-    const project = await prisma.project.findUnique({ where: { id: projectId } });
-    if (!project) return NextResponse.json({ error: 'Project not found.' }, { status: 404 });
+    const project = await prisma.project.findFirst({
+      where: {
+        id: projectId,
+        ...(isFullExecutive ? {} : { organizationId: { in: allowedSubIds } }),
+      },
+    });
+    if (!project) return NextResponse.json({ error: 'Project not found or outside your subsidiary scope.' }, { status: 404 });
 
     const costNgn = Number(body.costNgn || 0);
     const billingCycle = body.billingCycle ? String(body.billingCycle).toUpperCase() : null;
@@ -214,7 +236,7 @@ export async function PATCH(req: Request) {
   try {
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
-    const { actor, defaultOrgId } = ctx;
+    const { actor, isFullExecutive, allowedSubIds } = ctx;
 
     const body = await req.json();
     const action = String(body.action || 'REVEAL_SECRET');
@@ -226,6 +248,9 @@ export async function PATCH(req: Request) {
       include: { project: { select: { id: true, projectCode: true, title: true, currency: true, teamLeadId: true, organizationId: true } } },
     });
     if (!entry) return NextResponse.json({ error: 'Credential entry not found.' }, { status: 404 });
+    if (!isFullExecutive && !allowedSubIds.includes(entry.project.organizationId)) {
+      return NextResponse.json({ error: 'Forbidden: credential belongs to a subsidiary outside your scope.' }, { status: 403 });
+    }
 
     if (action === 'PUSH_SUBSCRIPTION_TO_FINANCE') {
       const pushBlock = enforceCustomAdminProjectAction(actor, 'handover_vault', 'push_subscription_finance', 'Push Subscriptions to Finance Recurring');
@@ -316,7 +341,7 @@ export async function DELETE(req: Request) {
     invalidateProjectsWorkspaceCache();
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
-    const { actor, isExecutive, defaultOrgId } = ctx;
+    const { actor, isFullExecutive, isExecutive, allowedSubIds } = ctx;
     const delBlock = enforceCustomAdminProjectAction(actor, 'handover_vault', 'delete_vault_attachments', 'Delete Vault Entries & Attachments');
     if (delBlock) return delBlock;
 
@@ -324,8 +349,14 @@ export async function DELETE(req: Request) {
     const credentialId = String(searchParams.get('credentialId') || '');
     if (!credentialId) return NextResponse.json({ error: 'credentialId is required.' }, { status: 400 });
 
-    const existing = await prisma.projectCredentialEntry.findUnique({ where: { id: credentialId } });
+    const existing = await prisma.projectCredentialEntry.findUnique({
+      where: { id: credentialId },
+      include: { project: { select: { organizationId: true } } },
+    });
     if (!existing) return NextResponse.json({ error: 'Credential entry not found.' }, { status: 404 });
+    if (!isFullExecutive && !allowedSubIds.includes(existing.project.organizationId)) {
+      return NextResponse.json({ error: 'Forbidden: credential belongs to a subsidiary outside your scope.' }, { status: 403 });
+    }
     if (!isExecutive && existing.employeeId !== actor.id) {
       return NextResponse.json({ error: 'Forbidden.' }, { status: 403 });
     }

@@ -14,6 +14,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { ISSUE_TYPE_STYLE, WorkflowColumn, fmtDate } from './types';
+import { hasProjectAction, type ProjectActorLike } from '@/lib/projects/project-permissions';
 
 interface JiraIssueSidePanelProps {
   item: any;
@@ -30,6 +31,7 @@ interface JiraIssueSidePanelProps {
   canManage?: boolean;
   canEditExecution?: boolean;
   canDelete?: boolean;
+  actorPermissions?: ProjectActorLike | null;
 }
 
 export default function JiraIssueSidePanel({
@@ -47,7 +49,13 @@ export default function JiraIssueSidePanel({
   canManage = true,
   canEditExecution = true,
   canDelete = false,
+  actorPermissions,
 }: JiraIssueSidePanelProps) {
+  const can = (category: string, action: string) =>
+    !actorPermissions || hasProjectAction(actorPermissions, category, action);
+  const canCreateSubtask = can('issues', 'create_edit_issue');
+  const canLogTime = can('workload', 'log_time_entry');
+  const canManageDeps = can('issues', 'manage_dependencies');
   const [title, setTitle] = useState(item.title || '');
   const [description, setDescription] = useState(item.description || '');
   const [acceptanceCriteria, setAcceptanceCriteria] = useState(item.acceptanceCriteria || '');
@@ -598,6 +606,7 @@ export default function JiraIssueSidePanel({
                 </label>
               ))}
             </div>
+            {canCreateSubtask && (
             <form onSubmit={addSubtask} className="flex gap-2">
               <input
                 value={newSubtaskTitle}
@@ -609,6 +618,7 @@ export default function JiraIssueSidePanel({
                 <Plus className="h-3.5 w-3.5" />
               </button>
             </form>
+            )}
           </div>
 
           {/* Time Tracking */}
@@ -621,6 +631,7 @@ export default function JiraIssueSidePanel({
                 {loggedHours}h logged {estHours > 0 ? `/ ${estHours}h estimated` : ''}
               </span>
             </div>
+            {canLogTime && (
             <form onSubmit={submitLogTime} className="grid grid-cols-12 gap-2">
               <input
                 type="number"
@@ -641,6 +652,7 @@ export default function JiraIssueSidePanel({
                 Log
               </button>
             </form>
+            )}
             {itemTimeEntries.length > 0 && (
               <div className="space-y-1 pt-1">
                 {itemTimeEntries.slice(0, 4).map((te) => (
@@ -666,9 +678,11 @@ export default function JiraIssueSidePanel({
                     <span className="font-mono font-bold text-orange-700">{lnk.targetItem?.itemKey}</span>{' '}
                     {lnk.targetItem?.title}
                   </span>
+                  {canManageDeps && (
                   <button type="button" onClick={() => void removeDependency(lnk.id)} className="text-slate-400 hover:text-red-600">
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
+                  )}
                 </div>
               ))}
               {(item.blockedByLinks || []).map((lnk: any) => (
@@ -681,6 +695,7 @@ export default function JiraIssueSidePanel({
                 </div>
               ))}
             </div>
+            {canManageDeps && (
             <div className="flex gap-2">
               <select value={depType} onChange={(e) => setDepType(e.target.value)} className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 font-bold">
                 <option value="BLOCKS">Blocks</option>
@@ -701,6 +716,7 @@ export default function JiraIssueSidePanel({
                 Link
               </button>
             </div>
+            )}
           </div>
 
           {/* Comments */}

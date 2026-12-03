@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { AssigneeAvatarChip, IssueStatusIcon, PriorityBars } from '../pmUiPrimitives';
 import { ISSUE_TYPE_STYLE, postProjectAction } from './types';
+import { hasProjectAction, type ProjectActorLike } from '@/lib/projects/project-permissions';
 
 function addDaysIso(iso: string, days: number): string {
   const d = new Date(iso);
@@ -524,6 +525,7 @@ export function ProjectSplitCycleAndBlueprintsView({
   project,
   sprints,
   workItems,
+  actorPermissions,
   onSelectWorkItem,
   onPatchWorkItem,
   onRefresh,
@@ -531,10 +533,13 @@ export function ProjectSplitCycleAndBlueprintsView({
   project: any;
   sprints: any[];
   workItems: any[];
+  actorPermissions?: ProjectActorLike | null;
   onSelectWorkItem: (item: any) => void;
   onPatchWorkItem: (id: string, patch: Record<string, any>) => Promise<void>;
   onRefresh: () => Promise<void>;
 }) {
+  const canManageSprints =
+    !actorPermissions || hasProjectAction(actorPermissions, 'issues', 'manage_sprints_milestones');
   const [selectedSprintId, setSelectedSprintId] = useState<string>(
     sprints.find((s) => s.status === 'ACTIVE')?.id || sprints[0]?.id || ''
   );
@@ -691,6 +696,7 @@ export function ProjectSplitCycleAndBlueprintsView({
           )}
         </div>
 
+        {canManageSprints && (
         <button
           type="button"
           onClick={() => setShowNewSprint((v) => !v)}
@@ -698,6 +704,7 @@ export function ProjectSplitCycleAndBlueprintsView({
         >
           <Plus className="h-3.5 w-3.5" /> New Cycle / Sprint
         </button>
+        )}
       </div>
 
       {showNewSprint && (

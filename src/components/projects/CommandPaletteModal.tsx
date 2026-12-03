@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Search, Plus, FolderKanban, Sparkles, DollarSign, Layers, X } from 'lucide-react';
 import type { ProjectSectionId, SavedViewRow, TeamRow } from './pmTypes';
+import { hasProjectAction, hasProjectCategory, type ProjectActorLike } from '@/lib/projects/project-permissions';
 
 interface CommandPaletteModalProps {
   open: boolean;
@@ -11,6 +12,7 @@ interface CommandPaletteModalProps {
   workItems: any[];
   teams: TeamRow[];
   savedViews: SavedViewRow[];
+  actorPermissions?: ProjectActorLike | null;
   onNavigateSection: (sec: ProjectSectionId) => void;
   onOpenProjectHub: (project: any) => void;
   onOpenWorkItem: (item: any) => void;
@@ -25,6 +27,7 @@ export default function CommandPaletteModal({
   workItems,
   teams,
   savedViews,
+  actorPermissions,
   onNavigateSection,
   onOpenProjectHub,
   onOpenWorkItem,
@@ -38,51 +41,79 @@ export default function CommandPaletteModal({
   }, [open]);
 
   const results = useMemo(() => {
+    const can = (category: string, action: string) =>
+      !actorPermissions || hasProjectAction(actorPermissions, category, action);
+    const canCat = (category: string) =>
+      !actorPermissions || hasProjectCategory(actorPermissions, category);
     const q = query.trim().toLowerCase();
     const actions = [
-      { id: 'act-issue', label: 'Create New Issue', hint: 'Quick-create modal', icon: Plus, run: onOpenNewIssue },
-      { id: 'act-proj', label: 'Create New Project', hint: 'Template-driven', icon: FolderKanban, run: onOpenNewProject },
-      {
-        id: 'act-eco',
-        label: 'Open Ecosystem Intelligence (Finance, Staff & KPIs)',
-        hint: 'Cross-ERP',
-        icon: DollarSign,
-        run: () => onNavigateSection('ecosystem' as ProjectSectionId),
-      },
-      {
-        id: 'act-road',
-        label: 'Open Timeline & Gantt Roadmap',
-        hint: 'Schedule',
-        icon: Layers,
-        run: () => onNavigateSection('roadmaps'),
-      },
-      {
-        id: 'act-rep',
-        label: 'Open Reports & Burndown Analytics',
-        hint: 'Charts & CSV',
-        icon: Sparkles,
-        run: () => onNavigateSection('reports'),
-      },
+      ...(can('issues', 'create_edit_issue')
+        ? [{ id: 'act-issue', label: 'Create New Issue', hint: 'Quick-create modal', icon: Plus, run: onOpenNewIssue }]
+        : []),
+      ...(can('projects', 'create_edit_project')
+        ? [{ id: 'act-proj', label: 'Create New Project', hint: 'Template-driven', icon: FolderKanban, run: onOpenNewProject }]
+        : []),
+      ...(can('reports', 'view_reports_finance')
+        ? [
+            {
+              id: 'act-eco',
+              label: 'Open Ecosystem Intelligence (Finance, Staff & KPIs)',
+              hint: 'Cross-ERP',
+              icon: DollarSign,
+              run: () => onNavigateSection('ecosystem' as ProjectSectionId),
+            },
+          ]
+        : []),
+      ...(canCat('issues')
+        ? [
+            {
+              id: 'act-road',
+              label: 'Open Timeline & Gantt Roadmap',
+              hint: 'Schedule',
+              icon: Layers,
+              run: () => onNavigateSection('roadmaps'),
+            },
+          ]
+        : []),
+      ...(can('reports', 'view_reports_finance')
+        ? [
+            {
+              id: 'act-rep',
+              label: 'Open Reports & Burndown Analytics',
+              hint: 'Charts & CSV',
+              icon: Sparkles,
+              run: () => onNavigateSection('reports'),
+            },
+          ]
+        : []),
     ].filter((a) => !q || a.label.toLowerCase().includes(q));
 
-    const matchedProjects = projects
-      .filter((p) => !q || p.title?.toLowerCase().includes(q) || p.projectCode?.toLowerCase().includes(q))
-      .slice(0, 6);
+    const matchedProjects = canCat('projects')
+      ? projects
+          .filter((p) => !q || p.title?.toLowerCase().includes(q) || p.projectCode?.toLowerCase().includes(q))
+          .slice(0, 6)
+      : [];
 
-    const matchedItems = workItems
-      .filter((w) => !q || w.title?.toLowerCase().includes(q) || w.itemKey?.toLowerCase().includes(q))
-      .slice(0, 8);
+    const matchedItems = canCat('issues')
+      ? workItems
+          .filter((w) => !q || w.title?.toLowerCase().includes(q) || w.itemKey?.toLowerCase().includes(q))
+          .slice(0, 8)
+      : [];
 
-    const matchedTeams = teams
-      .filter((t) => !q || t.name?.toLowerCase().includes(q) || t.key?.toLowerCase().includes(q))
-      .slice(0, 4);
+    const matchedTeams = canCat('teams')
+      ? teams
+          .filter((t) => !q || t.name?.toLowerCase().includes(q) || t.key?.toLowerCase().includes(q))
+          .slice(0, 4)
+      : [];
 
-    const matchedViews = savedViews
-      .filter((v) => !q || v.name?.toLowerCase().includes(q))
-      .slice(0, 4);
+    const matchedViews = canCat('settings')
+      ? savedViews
+          .filter((v) => !q || v.name?.toLowerCase().includes(q))
+          .slice(0, 4)
+      : [];
 
     return { actions, matchedProjects, matchedItems, matchedTeams, matchedViews };
-  }, [query, projects, workItems, teams, savedViews, onNavigateSection, onOpenNewIssue, onOpenNewProject]);
+  }, [query, projects, workItems, teams, savedViews, actorPermissions, onNavigateSection, onOpenNewIssue, onOpenNewProject]);
 
   if (!open) return null;
 

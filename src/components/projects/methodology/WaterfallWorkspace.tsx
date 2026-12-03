@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { DeepMethodologyProps, MILESTONE_STATUS_STYLE, daysBetween, fmtDate } from './types';
+import { hasProjectAction } from '@/lib/projects/project-permissions';
 import { BulkWorkTable } from './JiraBoardEngine';
 import MethodologyReports from './MethodologyReports';
 import { IssueStatusIcon } from '../pmUiPrimitives';
@@ -27,6 +28,9 @@ const GATE_EXIT_CRITERIA = [
 ];
 
 export default function WaterfallWorkspace(props: DeepMethodologyProps) {
+  const canManageMilestones =
+    props.canManage !== false &&
+    (!props.actorPermissions || hasProjectAction(props.actorPermissions, 'issues', 'manage_sprints_milestones'));
   const {
     project,
     workItems,
@@ -239,6 +243,7 @@ export default function WaterfallWorkspace(props: DeepMethodologyProps) {
               </button>
             ))}
           </div>
+          {canManageMilestones && (
           <button
             type="button"
             onClick={() => setShowPhaseModal(true)}
@@ -246,6 +251,7 @@ export default function WaterfallWorkspace(props: DeepMethodologyProps) {
           >
             <Plus className="h-3 w-3" /> + Add Phase Gate
           </button>
+          )}
         </div>
       </div>
 

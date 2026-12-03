@@ -887,6 +887,7 @@ export default function ProjectHubView({
             canManage={canManageBoard}
             canDelete={canDeleteIssueBtn}
             actorId={actorId}
+            actorPermissions={staffMode ? undefined : permActor}
             onSelectWorkItem={onSelectWorkItem}
             onPatchWorkItem={onPatchWorkItem}
             onOpenNewIssue={(defaults) => onOpenNewIssue?.(project.id, defaults)}

@@ -1,4 +1,5 @@
 import { formatTreeLaneLabel, type OrderedSubtreeEntry } from '@/lib/projects/project-tree';
+import type { ProjectActorLike } from '@/lib/projects/project-permissions';
 
 export type MethodologyKey = 'SCRUM' | 'KANBAN' | 'AGILE' | 'WATERFALL' | 'HYBRID';
 
@@ -254,6 +255,7 @@ export interface DeepMethodologyProps {
   onBulkUpdate: (ids: string[], patch: Record<string, any>) => Promise<void>;
   onRefresh: () => Promise<void>;
   canManage?: boolean;
+  actorPermissions?: ProjectActorLike | null;
 }
 
 export async function postProjectAction(payload: Record<string, any>): Promise<any> {

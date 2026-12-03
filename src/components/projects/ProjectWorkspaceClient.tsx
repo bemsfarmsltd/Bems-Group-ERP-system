@@ -1545,6 +1545,7 @@ export default function ProjectWorkspaceClient() {
                       : 'issues'
                   }
                   actorId={data?.actor?.id || ''}
+                  actorPermissions={data?.actor || null}
                   workItems={filteredWorkItems}
                   projects={projects}
                   sprints={sprints}
@@ -1899,6 +1900,7 @@ export default function ProjectWorkspaceClient() {
                   projects={projects}
                   releases={releases}
                   testCases={testCases}
+                  actorPermissions={data?.actor || null}
                   onRefresh={loadWorkspace}
                 />
               ) : activeSection === 'ecosystem' ? (
@@ -2389,6 +2391,7 @@ export default function ProjectWorkspaceClient() {
           workItems={workItems}
           teams={teams}
           savedViews={savedViews}
+          actorPermissions={data?.actor || null}
           onNavigateSection={(sec) => {
             setSelectedProjectDossier(null);
             setActiveSection(sec);

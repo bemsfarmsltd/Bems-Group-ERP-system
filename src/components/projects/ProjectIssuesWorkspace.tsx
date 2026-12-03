@@ -33,10 +33,12 @@ import type {
   MyIssuesSubTab,
   ViewMode,
 } from './pmTypes';
+import { hasProjectAction, type ProjectActorLike } from '@/lib/projects/project-permissions';
 
 interface ProjectIssuesWorkspaceProps {
   mode: 'issues' | 'my_work' | 'backlog' | 'inbox';
   actorId: string;
+  actorPermissions?: ProjectActorLike | null;
   workItems: any[];
   projects: any[];
   sprints: any[];
@@ -90,6 +92,7 @@ function parseCustomFields(customFieldsJson?: string | null): Record<string, str
 export default function ProjectIssuesWorkspace({
   mode,
   actorId,
+  actorPermissions,
   workItems,
   projects,
   sprints,
@@ -106,6 +109,13 @@ export default function ProjectIssuesWorkspace({
   initialFilters,
   initialDisplay,
 }: ProjectIssuesWorkspaceProps) {
+  const can = (category: string, action: string) =>
+    !actorPermissions || hasProjectAction(actorPermissions, category, action);
+  const canCreateIssue = can('issues', 'create_edit_issue');
+  const canBulkUpdate = can('issues', 'bulk_update_issues');
+  const canSaveView = can('settings', 'manage_saved_views');
+  const canManageWorkflows = can('settings', 'manage_workflows');
+  const canManageLoops = can('settings', 'manage_automation_loops');
   const [scopeTab, setScopeTab] = useState<IssuesScopeTab>(mode === 'backlog' ? 'backlog' : 'all');
   const [myTab, setMyTab] = useState<MyIssuesSubTab>('assigned');
   const [display, setDisplay] = useState<DisplayConfig>({
@@ -482,6 +492,7 @@ export default function ProjectIssuesWorkspace({
             })}
           </div>
 
+          {canSaveView && (
           <button
             type="button"
             disabled={savingView}
@@ -491,6 +502,7 @@ export default function ProjectIssuesWorkspace({
           >
             <BookmarkPlus className="h-3.5 w-3.5 text-orange-600" /> Save View
           </button>
+          )}
 
           {showDisplayPopover && (
             <div className="absolute right-0 top-10 z-30 w-72 rounded-xl border border-slate-200 bg-white p-4 shadow-xl space-y-3">
@@ -619,7 +631,7 @@ export default function ProjectIssuesWorkspace({
       )}
 
       {/* Bulk Action Bar */}
-      {selectedIds.length > 0 && (
+      {canBulkUpdate && selectedIds.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-orange-200 bg-orange-50 px-4 py-2.5 shadow-sm">
           <div className="flex items-center gap-2 text-xs font-bold text-orange-900">
             <CheckSquare className="h-4 w-4 text-orange-600" />
@@ -794,7 +806,7 @@ export default function ProjectIssuesWorkspace({
                       </button>
                     )
                   )}
-                  {col.patchKey === 'status' && (
+                  {col.patchKey === 'status' && canManageLoops && (
                     <button
                       type="button"
                       onClick={() => setTriggerColKey((prev) => (prev === col.key ? null : col.key))}
@@ -808,6 +820,7 @@ export default function ProjectIssuesWorkspace({
                       ⚡
                     </button>
                   )}
+                  {canCreateIssue && (
                   <button
                     type="button"
                     onClick={() => {
@@ -819,6 +832,7 @@ export default function ProjectIssuesWorkspace({
                   >
                     <Plus className="h-3.5 w-3.5" />
                   </button>
+                  )}
                 </div>
               </div>
 
@@ -944,7 +958,7 @@ export default function ProjectIssuesWorkspace({
             </div>
             );
           })}
-          {display.groupBy === 'status' && (
+          {display.groupBy === 'status' && canManageWorkflows && (
             <div className="w-[240px] shrink-0 rounded-2xl border border-dashed border-slate-300 bg-white/70 p-3">
               {addingColumn ? (
                 <div className="space-y-2">
@@ -1307,6 +1321,7 @@ export default function ProjectIssuesWorkspace({
                     >
                       {d.getDate()}
                     </span>
+                    {canCreateIssue && (
                     <button
                       type="button"
                       onClick={() => onOpenCreateModal({ dueDate: iso })}
@@ -1315,6 +1330,7 @@ export default function ProjectIssuesWorkspace({
                     >
                       <Plus className="h-3 w-3" />
                     </button>
+                    )}
                   </div>
                   <div className="space-y-1 overflow-y-auto max-h-[84px]">
                     {dayItems.map((w) => (

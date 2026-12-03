@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { DeepMethodologyProps, daysBetween, fmtDate } from './types';
+import { hasProjectAction } from '@/lib/projects/project-permissions';
 import JiraBoardEngine from './JiraBoardEngine';
 import MethodologyReports from './MethodologyReports';
 import { IssueStatusIcon, PriorityBars, AssigneeAvatarChip } from '../pmUiPrimitives';
@@ -21,6 +22,9 @@ import { IssueStatusIcon, PriorityBars, AssigneeAvatarChip } from '../pmUiPrimit
 const POKER_POINTS = [1, 2, 3, 5, 8, 13] as const;
 
 export default function ScrumWorkspace(props: DeepMethodologyProps) {
+  const canManageSprints =
+    props.canManage !== false &&
+    (!props.actorPermissions || hasProjectAction(props.actorPermissions, 'issues', 'manage_sprints_milestones'));
   const {
     project,
     workItems,
@@ -257,6 +261,7 @@ export default function ScrumWorkspace(props: DeepMethodologyProps) {
                       {completedPts}/{committedPts} pts ({pct}%) ·{' '}
                       {daysLeft === null ? '—' : daysLeft < 0 ? `${Math.abs(daysLeft)}d overdue` : `${daysLeft}d left`}
                     </span>
+                    {canManageSprints && (
                     <button
                       type="button"
                       onClick={() => {
@@ -274,6 +279,7 @@ export default function ScrumWorkspace(props: DeepMethodologyProps) {
                     >
                       <Edit3 className="h-3 w-3" /> Edit
                     </button>
+                    )}
                   </>
                 ) : (
                   <span className="text-xs font-semibold text-slate-600">
@@ -312,12 +318,12 @@ export default function ScrumWorkspace(props: DeepMethodologyProps) {
                 >
                   <Users className="h-3 w-3" /> {standupMode ? 'Exit Daily Standup' : 'Daily Standup Mode'}
                 </button>
-                {currentSprint?.status === 'PLANNED' && (
+                {canManageSprints && currentSprint?.status === 'PLANNED' && (
                   <button type="button" onClick={() => void startSprint(currentSprint.id)} className="inline-flex items-center gap-1 h-7 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-bold text-white hover:bg-emerald-700">
                     <Play className="h-3 w-3" /> Start Sprint
                   </button>
                 )}
-                {currentSprint?.status === 'ACTIVE' && (
+                {canManageSprints && currentSprint?.status === 'ACTIVE' && (
                   <button
                     type="button"
                     onClick={() => {
@@ -329,6 +335,7 @@ export default function ScrumWorkspace(props: DeepMethodologyProps) {
                     <CheckCircle2 className="h-3 w-3" /> Complete Sprint
                   </button>
                 )}
+                {canManageSprints && (
                 <button
                   type="button"
                   onClick={() => {
@@ -346,6 +353,7 @@ export default function ScrumWorkspace(props: DeepMethodologyProps) {
                 >
                   <Plus className="h-3 w-3" /> New Sprint
                 </button>
+                )}
               </>
             )}
           </div>

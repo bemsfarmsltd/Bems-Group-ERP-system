@@ -14,7 +14,13 @@ function parseMeta(raw?: string | null): Record<string, any> {
   }
 }
 
-async function verifyProjectAccess(projectId: string, actorId: string, isExecutive: boolean) {
+async function verifyProjectAccess(
+  projectId: string,
+  actorId: string,
+  isExecutive: boolean,
+  isFullExecutive = true,
+  allowedSubIds: string[] = []
+) {
   const project = await prisma.project.findUnique({
     where: { id: projectId },
     include: {
@@ -27,6 +33,11 @@ async function verifyProjectAccess(projectId: string, actorId: string, isExecuti
     },
   });
   if (!project) return { error: NextResponse.json({ error: 'Project not found.' }, { status: 404 }) };
+  if (!isFullExecutive && !allowedSubIds.includes(project.organizationId)) {
+    return {
+      error: NextResponse.json({ error: 'Forbidden: project belongs to a subsidiary outside your scope.' }, { status: 403 }),
+    };
+  }
   const isMember =
     isExecutive ||
     project.teamLeadId === actorId ||
@@ -42,7 +53,7 @@ export async function GET(req: Request) {
   try {
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
-    const { actor, isExecutive } = ctx;
+    const { actor, isFullExecutive, isExecutive, allowedSubIds } = ctx;
     const readBlock = enforceCustomAdminProjectAction(actor, 'project_chat', 'view_chat', 'Read Project, Sub-Project & DM Chats');
     if (readBlock) return readBlock;
 
@@ -51,7 +62,7 @@ export async function GET(req: Request) {
     const requestedChannelId = String(searchParams.get('channelId') || '');
     if (!projectId) return NextResponse.json({ error: 'projectId is required.' }, { status: 400 });
 
-    const access = await verifyProjectAccess(projectId, actor.id, isExecutive);
+    const access = await verifyProjectAccess(projectId, actor.id, isExecutive, isFullExecutive, allowedSubIds);
     if ('error' in access) return access.error;
     const { project } = access;
 
@@ -342,7 +353,7 @@ export async function POST(req: Request) {
   try {
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
-    const { actor, isExecutive } = ctx;
+    const { actor, isFullExecutive, isExecutive, allowedSubIds } = ctx;
 
     const body = await req.json();
     const action = String(body.action || 'SEND_MESSAGE');
@@ -372,7 +383,7 @@ export async function POST(req: Request) {
       if (!projectId || !name) {
         return NextResponse.json({ error: 'projectId and channel name are required.' }, { status: 400 });
       }
-      const access = await verifyProjectAccess(projectId, actor.id, isExecutive);
+      const access = await verifyProjectAccess(projectId, actor.id, isExecutive, isFullExecutive, allowedSubIds);
       if ('error' in access) return access.error;
 
       const baseSlug =
@@ -408,6 +419,8 @@ export async function POST(req: Request) {
       if (!projectId || !targetEmployeeId) {
         return NextResponse.json({ error: 'projectId and targetEmployeeId are required.' }, { status: 400 });
       }
+      const dmAccess = await verifyProjectAccess(projectId, actor.id, isExecutive, isFullExecutive, allowedSubIds);
+      if ('error' in dmAccess) return dmAccess.error;
       const targetEmp = await prisma.employee.findUnique({
         where: { id: targetEmployeeId },
         select: { id: true, legalName: true, jobTitle: true },
@@ -444,6 +457,8 @@ export async function POST(req: Request) {
     if (action === 'OPEN_OR_CREATE_ISSUE_LOOP') {
       const projectId = String(body.projectId || '');
       const workItemId = String(body.workItemId || '').trim();
+      const wiAccess = await verifyProjectAccess(projectId, actor.id, isExecutive, isFullExecutive, allowedSubIds);
+      if ('error' in wiAccess) return wiAccess.error;
       const wi = await prisma.projectWorkItem.findUnique({ where: { id: workItemId } });
       if (!projectId || !wi) {
         return NextResponse.json({ error: 'Valid projectId and workItemId are required.' }, { status: 404 });
@@ -478,8 +493,14 @@ export async function POST(req: Request) {
       const channelId = String(body.channelId || '');
       const canvasMarkdown = String(body.canvasMarkdown || '');
       const topic = body.topic !== undefined ? String(body.topic) : undefined;
-      const existing = await prisma.projectChatChannel.findUnique({ where: { id: channelId } });
+      const existing = await prisma.projectChatChannel.findUnique({
+        where: { id: channelId },
+        include: { project: { select: { organizationId: true } } },
+      });
       if (!existing) return NextResponse.json({ error: 'Channel not found.' }, { status: 404 });
+      if (!isFullExecutive && !allowedSubIds.includes(existing.project.organizationId)) {
+        return NextResponse.json({ error: 'Forbidden: channel belongs to a subsidiary outside your scope.' }, { status: 403 });
+      }
       const meta = parseMeta(existing.description);
       meta.canvasMarkdown = canvasMarkdown;
       if (topic !== undefined) meta.topic = topic;
@@ -494,8 +515,14 @@ export async function POST(req: Request) {
     if (action === 'TOGGLE_HUDDLE') {
       const channelId = String(body.channelId || '');
       const active = Boolean(body.active);
-      const existing = await prisma.projectChatChannel.findUnique({ where: { id: channelId } });
+      const existing = await prisma.projectChatChannel.findUnique({
+        where: { id: channelId },
+        include: { project: { select: { organizationId: true } } },
+      });
       if (!existing) return NextResponse.json({ error: 'Channel not found.' }, { status: 404 });
+      if (!isFullExecutive && !allowedSubIds.includes(existing.project.organizationId)) {
+        return NextResponse.json({ error: 'Forbidden: channel belongs to a subsidiary outside your scope.' }, { status: 403 });
+      }
       const meta = parseMeta(existing.description);
       meta.huddleActive = active;
       meta.huddleRoom = `bems-huddle-${existing.projectId.slice(0, 6)}-${existing.slug}`;
@@ -530,7 +557,7 @@ export async function POST(req: Request) {
       const projectId = String(body.projectId || '');
       const channelId = String(body.channelId || '');
       const rawCommand = String(body.command || '').trim();
-      const access = await verifyProjectAccess(projectId, actor.id, isExecutive);
+      const access = await verifyProjectAccess(projectId, actor.id, isExecutive, isFullExecutive, allowedSubIds);
       if ('error' in access) return access.error;
       const { project } = access;
 
@@ -723,8 +750,14 @@ export async function POST(req: Request) {
     if (action === 'VOTE_POLL') {
       const messageId = String(body.messageId || '');
       const optionId = String(body.optionId || '');
-      const existing = await prisma.projectChatMessage.findUnique({ where: { id: messageId } });
+      const existing = await prisma.projectChatMessage.findUnique({
+        where: { id: messageId },
+        include: { project: { select: { organizationId: true } } },
+      });
       if (!existing) return NextResponse.json({ error: 'Poll message not found.' }, { status: 404 });
+      if (!isFullExecutive && !allowedSubIds.includes(existing.project.organizationId)) {
+        return NextResponse.json({ error: 'Forbidden: poll belongs to a subsidiary outside your scope.' }, { status: 403 });
+      }
 
       let attachments: any[] = [];
       try {
@@ -768,7 +801,7 @@ export async function POST(req: Request) {
       if (!projectId || !channelId || !text) {
         return NextResponse.json({ error: 'projectId, channelId, and message body are required.' }, { status: 400 });
       }
-      const access = await verifyProjectAccess(projectId, actor.id, isExecutive);
+      const access = await verifyProjectAccess(projectId, actor.id, isExecutive, isFullExecutive, allowedSubIds);
       if ('error' in access) return access.error;
 
       // Check if message starts with a slash command!
@@ -875,8 +908,14 @@ export async function POST(req: Request) {
       if (!messageId || !newBody) {
         return NextResponse.json({ error: 'messageId and new body are required.' }, { status: 400 });
       }
-      const existing = await prisma.projectChatMessage.findUnique({ where: { id: messageId } });
+      const existing = await prisma.projectChatMessage.findUnique({
+        where: { id: messageId },
+        include: { project: { select: { organizationId: true } } },
+      });
       if (!existing) return NextResponse.json({ error: 'Message not found.' }, { status: 404 });
+      if (!isFullExecutive && !allowedSubIds.includes(existing.project.organizationId)) {
+        return NextResponse.json({ error: 'Forbidden: message belongs to a subsidiary outside your scope.' }, { status: 403 });
+      }
       if (!isExecutive && existing.authorId !== actor.id) {
         return NextResponse.json({ error: 'You can only edit your own messages.' }, { status: 403 });
       }
@@ -893,8 +932,14 @@ export async function POST(req: Request) {
       if (!messageId || !emoji) {
         return NextResponse.json({ error: 'messageId and emoji are required.' }, { status: 400 });
       }
-      const existing = await prisma.projectChatMessage.findUnique({ where: { id: messageId } });
+      const existing = await prisma.projectChatMessage.findUnique({
+        where: { id: messageId },
+        include: { project: { select: { organizationId: true } } },
+      });
       if (!existing) return NextResponse.json({ error: 'Message not found.' }, { status: 404 });
+      if (!isFullExecutive && !allowedSubIds.includes(existing.project.organizationId)) {
+        return NextResponse.json({ error: 'Forbidden: message belongs to a subsidiary outside your scope.' }, { status: 403 });
+      }
 
       let map: Record<string, string[]> = {};
       try {
@@ -917,9 +962,12 @@ export async function POST(req: Request) {
       if (!messageId) return NextResponse.json({ error: 'messageId is required.' }, { status: 400 });
       const existing = await prisma.projectChatMessage.findUnique({
         where: { id: messageId },
-        include: { project: { select: { teamLeadId: true } } },
+        include: { project: { select: { teamLeadId: true, organizationId: true } } },
       });
       if (!existing) return NextResponse.json({ error: 'Message not found.' }, { status: 404 });
+      if (!isFullExecutive && !allowedSubIds.includes(existing.project.organizationId)) {
+        return NextResponse.json({ error: 'Forbidden: message belongs to a subsidiary outside your scope.' }, { status: 403 });
+      }
       if (!isExecutive && existing.project.teamLeadId !== actor.id) {
         return NextResponse.json({ error: 'Only Executives or Team Lead can pin messages.' }, { status: 403 });
       }
@@ -941,7 +989,7 @@ export async function DELETE(req: Request) {
   try {
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
-    const { actor, isExecutive } = ctx;
+    const { actor, isFullExecutive, isExecutive, allowedSubIds } = ctx;
     const delBlock = enforceCustomAdminProjectAction(actor, 'project_chat', 'post_message', 'Post & Edit Messages / Reactions');
     if (delBlock) return delBlock;
 
@@ -949,8 +997,14 @@ export async function DELETE(req: Request) {
     const messageId = String(searchParams.get('messageId') || '');
     if (!messageId) return NextResponse.json({ error: 'messageId is required.' }, { status: 400 });
 
-    const existing = await prisma.projectChatMessage.findUnique({ where: { id: messageId } });
+    const existing = await prisma.projectChatMessage.findUnique({
+      where: { id: messageId },
+      include: { project: { select: { organizationId: true } } },
+    });
     if (!existing) return NextResponse.json({ error: 'Message not found.' }, { status: 404 });
+    if (!isFullExecutive && !allowedSubIds.includes(existing.project.organizationId)) {
+      return NextResponse.json({ error: 'Forbidden: message belongs to a subsidiary outside your scope.' }, { status: 403 });
+    }
     if (!isExecutive && existing.authorId !== actor.id) {
       return NextResponse.json({ error: 'Forbidden.' }, { status: 403 });
     }

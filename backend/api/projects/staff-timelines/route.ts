@@ -22,7 +22,7 @@ export async function POST(req: Request) {
   try {
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
-    const { actor, isExecutive, defaultOrgId } = ctx;
+    const { actor, isFullExecutive, isExecutive, allowedSubIds, defaultOrgId } = ctx;
 
     const body = await req.json();
     const projectId = String(body.projectId || '');
@@ -38,8 +38,17 @@ export async function POST(req: Request) {
       if (leadBlock) return leadBlock;
     }
 
-    const project = await prisma.project.findUnique({ where: { id: projectId }, select: { teamLeadId: true } });
-    if (!isExecutive && project?.teamLeadId !== actor.id) {
+    const project = await prisma.project.findFirst({
+      where: {
+        id: projectId,
+        ...(isFullExecutive ? {} : { organizationId: { in: allowedSubIds } }),
+      },
+      select: { id: true, teamLeadId: true },
+    });
+    if (!project) {
+      return NextResponse.json({ error: 'Project not found or outside your subsidiary scope.' }, { status: 404 });
+    }
+    if (!isExecutive && project.teamLeadId !== actor.id) {
       return NextResponse.json(
         { error: 'Only GMD, Super Admin, or the Project Team Lead can assign staff timelines.' },
         { status: 403 }
@@ -103,7 +112,7 @@ export async function PATCH(req: Request) {
   try {
     const ctx = await resolveProjectContext(req, true);
     if ('error' in ctx) return ctx.error;
-    const { actor, isExecutive, allowedSubIds } = ctx;
+    const { actor, isFullExecutive, isExecutive, allowedSubIds } = ctx;
 
     const body = await req.json();
     const action = String(body.action || 'UPDATE');
@@ -116,10 +125,20 @@ export async function PATCH(req: Request) {
       }
       const projectId = String(body.projectId || '');
       if (!projectId) return NextResponse.json({ error: 'projectId is required.' }, { status: 400 });
+      const targetProject = await prisma.project.findFirst({
+        where: {
+          id: projectId,
+          ...(isFullExecutive ? {} : { organizationId: { in: allowedSubIds } }),
+        },
+        select: { id: true },
+      });
+      if (!targetProject) {
+        return NextResponse.json({ error: 'Project not found or outside your subsidiary scope.' }, { status: 404 });
+      }
       const slaPenaltyPercent = Math.min(100, Math.max(0, Number(body.slaPenaltyPercent ?? 5)));
       const slaGraceDays = Math.min(60, Math.max(0, Math.round(Number(body.slaGraceDays ?? 1))));
       const updatedProject = await prisma.project.update({
-        where: { id: projectId },
+        where: { id: targetProject.id },
         data: { slaPenaltyPercent, slaGraceDays },
         select: { id: true, slaPenaltyPercent: true, slaGraceDays: true },
       });
@@ -467,12 +486,23 @@ export async function DELETE(req: Request) {
   try {
     const ctx = await resolveProjectContext(req);
     if ('error' in ctx) return ctx.error;
-    const { actor } = ctx;
+    const { actor, isFullExecutive, allowedSubIds } = ctx;
     const delBlock = enforceCustomAdminProjectAction(actor, 'staff_timelines', 'remove_staff_timeline', 'Remove Staff Timeline Assignments');
     if (delBlock) return delBlock;
     const { searchParams } = new URL(req.url);
     const memberId = String(searchParams.get('memberId') || '');
     if (!memberId) return NextResponse.json({ error: 'memberId is required.' }, { status: 400 });
+
+    const existing = await prisma.projectMember.findFirst({
+      where: {
+        id: memberId,
+        ...(isFullExecutive ? {} : { project: { organizationId: { in: allowedSubIds } } }),
+      },
+      select: { id: true },
+    });
+    if (!existing) {
+      return NextResponse.json({ error: 'Staff assignment not found or outside your subsidiary scope.' }, { status: 404 });
+    }
 
     await prisma.projectMember.delete({ where: { id: memberId } });
     return NextResponse.json({ success: true });

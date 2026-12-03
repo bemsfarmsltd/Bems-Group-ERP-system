@@ -31,6 +31,7 @@ import {
 } from './types';
 import { AssigneeAvatarChip } from '../pmUiPrimitives';
 import type { UniversalViewOverride } from '../ProjectMethodologyViews';
+import { hasProjectAction, type ProjectActorLike } from '@/lib/projects/project-permissions';
 
 interface MethodologyToolbarProps {
   project: any;
@@ -43,6 +44,7 @@ interface MethodologyToolbarProps {
   filters: BoardFilterState;
   swimlane: SwimlaneMode;
   cardPrefs: CardDisplayPrefs;
+  actorPermissions?: ProjectActorLike | null;
   viewOverride?: UniversalViewOverride;
   onChangeViewOverride?: (next: UniversalViewOverride) => void;
   onChangeFilters: (next: BoardFilterState) => void;
@@ -62,6 +64,7 @@ export default function MethodologyToolbar({
   filters,
   swimlane,
   cardPrefs,
+  actorPermissions,
   viewOverride = 'METHODOLOGY',
   onChangeViewOverride,
   onChangeFilters,
@@ -69,6 +72,11 @@ export default function MethodologyToolbar({
   onChangeCardPrefs,
   onRefresh,
 }: MethodologyToolbarProps) {
+  const can = (category: string, action: string) =>
+    !actorPermissions || hasProjectAction(actorPermissions, category, action);
+  const canManageWorkflows = can('settings', 'manage_workflows');
+  const canManageLoops = can('settings', 'manage_automation_loops');
+  const canManageSavedViews = can('settings', 'manage_saved_views');
   const [showFilters, setShowFilters] = useState(false);
   const [showCardMenu, setShowCardMenu] = useState(false);
   const [showSaveViewModal, setShowSaveViewModal] = useState(false);
@@ -400,6 +408,7 @@ export default function MethodologyToolbar({
           </div>
 
           {/* Custom Workflow Columns */}
+          {canManageWorkflows && (
           <button
             type="button"
             onClick={() => {
@@ -410,8 +419,10 @@ export default function MethodologyToolbar({
           >
             <Columns3 className="h-3.5 w-3.5 text-slate-400" /> Columns
           </button>
+          )}
 
           {/* Automation Rules */}
+          {canManageLoops && (
           <button
             type="button"
             onClick={() => setShowAutoDrawer(true)}
@@ -419,6 +430,7 @@ export default function MethodologyToolbar({
           >
             <Zap className="h-3.5 w-3.5 text-amber-500" /> Rules ({projRules.filter((r) => r.isActive).length})
           </button>
+          )}
         </div>
 
         {/* Saved Views (Flush Right on Row 2) */}
@@ -441,6 +453,7 @@ export default function MethodologyToolbar({
             </select>
             <ChevronDown className="pointer-events-none h-3 w-3 text-slate-400 absolute right-2" />
           </div>
+          {canManageSavedViews && (
           <button
             type="button"
             onClick={() => setShowSaveViewModal(true)}
@@ -449,6 +462,7 @@ export default function MethodologyToolbar({
           >
             <Bookmark className="h-3.5 w-3.5" />
           </button>
+          )}
         </div>
       </div>
 

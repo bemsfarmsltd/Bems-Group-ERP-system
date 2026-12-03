@@ -3,11 +3,13 @@
 import React, { useState } from 'react';
 import { Rocket, FlaskConical, Plus, Trash2 } from 'lucide-react';
 import type { ReleaseRow, TestCaseRow } from './pmTypes';
+import { hasProjectAction, type ProjectActorLike } from '@/lib/projects/project-permissions';
 
 interface ProjectReleasesViewProps {
   projects: any[];
   releases: ReleaseRow[];
   testCases: TestCaseRow[];
+  actorPermissions?: ProjectActorLike | null;
   onRefresh: () => Promise<void>;
 }
 
@@ -33,8 +35,11 @@ export default function ProjectReleasesView({
   projects,
   releases,
   testCases,
+  actorPermissions,
   onRefresh,
 }: ProjectReleasesViewProps) {
+  const canManageReleasesQa =
+    !actorPermissions || hasProjectAction(actorPermissions, 'integrations_qa', 'manage_releases_qa');
   const [subTab, setSubTab] = useState<'releases' | 'qa'>('releases');
   const [showReleaseForm, setShowReleaseForm] = useState(false);
   const [showTestForm, setShowTestForm] = useState(false);
@@ -134,6 +139,7 @@ export default function ProjectReleasesView({
           </button>
         </div>
 
+        {canManageReleasesQa && (
         <button
           type="button"
           onClick={() => (subTab === 'releases' ? setShowReleaseForm(true) : setShowTestForm(true))}
@@ -141,6 +147,7 @@ export default function ProjectReleasesView({
         >
           <Plus className="h-3.5 w-3.5" /> {subTab === 'releases' ? 'New Release' : 'New Test Case'}
         </button>
+        )}
       </div>
 
       {subTab === 'releases' ? (
@@ -173,9 +180,10 @@ export default function ProjectReleasesView({
                     </td>
                     <td className="py-2.5 px-4">
                       <select
+                        disabled={!canManageReleasesQa}
                         value={r.environment}
                         onChange={(e) => patchRelease(r.id, { environment: e.target.value })}
-                        className="rounded border border-slate-200 bg-white px-2 py-1 text-xs font-semibold"
+                        className="rounded border border-slate-200 bg-white px-2 py-1 text-xs font-semibold disabled:opacity-60"
                       >
                         <option value="STAGING">STAGING</option>
                         <option value="PRODUCTION">PRODUCTION</option>
@@ -184,9 +192,10 @@ export default function ProjectReleasesView({
                     </td>
                     <td className="py-2.5 px-4">
                       <select
+                        disabled={!canManageReleasesQa}
                         value={r.status}
                         onChange={(e) => patchRelease(r.id, { status: e.target.value })}
-                        className="rounded border border-slate-200 bg-white px-2 py-1 text-xs font-bold text-slate-800"
+                        className="rounded border border-slate-200 bg-white px-2 py-1 text-xs font-bold text-slate-800 disabled:opacity-60"
                       >
                         {RELEASE_STATUSES.map((s) => (
                           <option key={s} value={s}>
@@ -198,12 +207,14 @@ export default function ProjectReleasesView({
                     <td className="py-2.5 px-4">
                       <input
                         type="date"
+                        disabled={!canManageReleasesQa}
                         value={r.plannedDate || ''}
                         onChange={(e) => patchRelease(r.id, { plannedDate: e.target.value || null })}
-                        className="rounded border border-slate-200 bg-white px-2 py-1 text-xs"
+                        className="rounded border border-slate-200 bg-white px-2 py-1 text-xs disabled:opacity-60"
                       />
                     </td>
                     <td className="py-2.5 px-4">
+                      {canManageReleasesQa && (
                       <button
                         type="button"
                         onClick={() => deleteItem('release', r.id)}
@@ -212,6 +223,7 @@ export default function ProjectReleasesView({
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
+                      )}
                     </td>
                   </tr>
                 ))
@@ -249,23 +261,30 @@ export default function ProjectReleasesView({
                     <td className="py-2.5 px-4 font-mono text-slate-600">{tc.project?.projectCode}</td>
                     <td className="py-2.5 px-4">
                       <div className="flex items-center gap-1">
-                        {(['PASS', 'FAIL', 'BLOCKED', 'NOT_RUN'] as const).map((st) => (
-                          <button
-                            key={st}
-                            type="button"
-                            onClick={() => patchTestCase(tc.id, st)}
-                            className={`rounded-md border px-2 py-0.5 text-[10px] font-bold transition ${
-                              tc.lastRunStatus === st
-                                ? TEST_STATUS_STYLE[st]
-                                : 'border-slate-200 bg-white text-slate-400 hover:text-slate-700'
-                            }`}
-                          >
-                            {st}
-                          </button>
-                        ))}
+                        {canManageReleasesQa ? (
+                          (['PASS', 'FAIL', 'BLOCKED', 'NOT_RUN'] as const).map((st) => (
+                            <button
+                              key={st}
+                              type="button"
+                              onClick={() => patchTestCase(tc.id, st)}
+                              className={`rounded-md border px-2 py-0.5 text-[10px] font-bold transition ${
+                                tc.lastRunStatus === st
+                                  ? TEST_STATUS_STYLE[st]
+                                  : 'border-slate-200 bg-white text-slate-400 hover:text-slate-700'
+                              }`}
+                            >
+                              {st}
+                            </button>
+                          ))
+                        ) : (
+                          <span className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${TEST_STATUS_STYLE[tc.lastRunStatus || 'NOT_RUN'] || TEST_STATUS_STYLE.NOT_RUN}`}>
+                            {tc.lastRunStatus || 'NOT_RUN'}
+                          </span>
+                        )}
                       </div>
                     </td>
                     <td className="py-2.5 px-4">
+                      {canManageReleasesQa && (
                       <button
                         type="button"
                         onClick={() => deleteItem('testCase', tc.id)}
@@ -273,6 +292,7 @@ export default function ProjectReleasesView({
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
+                      )}
                     </td>
                   </tr>
                 ))

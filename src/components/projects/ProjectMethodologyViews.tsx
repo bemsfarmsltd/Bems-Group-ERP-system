@@ -21,6 +21,7 @@ import AgileWorkspace from './methodology/AgileWorkspace';
 import WaterfallWorkspace from './methodology/WaterfallWorkspace';
 import HybridWorkspace from './methodology/HybridWorkspace';
 import type { OrderedSubtreeEntry } from '@/lib/projects/project-tree';
+import { hasProjectAction, type ProjectActorLike } from '@/lib/projects/project-permissions';
 import {
   ProjectInteractiveCalendarView,
   ProjectDraggableTimelineView,
@@ -50,6 +51,7 @@ export interface MethodologyWorkspaceProps {
   canManage?: boolean;
   canDelete?: boolean;
   actorId?: string;
+  actorPermissions?: ProjectActorLike | null;
 }
 
 export function getMethodologyTabs(methodology: string, counts: { issues: number; sprints: number; milestones: number }) {
@@ -183,6 +185,7 @@ export default function ProjectMethodologyWorkspace(props: MethodologyWorkspaceP
     cardPrefs,
     subView,
     canManage: props.canManage !== false,
+    actorPermissions: props.actorPermissions,
     onSelectWorkItem: (item: any) => setInspectedItemId(item.id),
     onPatchWorkItem: async (id: string, patch: Record<string, any>) => {
       if (props.canManage === false && props.actorId) {
@@ -211,6 +214,7 @@ export default function ProjectMethodologyWorkspace(props: MethodologyWorkspaceP
         filters={filters}
         swimlane={swimlane}
         cardPrefs={cardPrefs}
+        actorPermissions={props.actorPermissions}
         viewOverride={viewOverride}
         onChangeViewOverride={setViewOverride}
         onChangeFilters={setFilters}
@@ -225,7 +229,11 @@ export default function ProjectMethodologyWorkspace(props: MethodologyWorkspaceP
           workItems={filteredItems}
           onSelectWorkItem={(item: any) => setInspectedItemId(item.id)}
           onPatchWorkItem={onPatchWorkItem}
-          onOpenNewIssue={onOpenNewIssue}
+          onOpenNewIssue={
+            !props.actorPermissions || hasProjectAction(props.actorPermissions, 'issues', 'create_edit_issue')
+              ? onOpenNewIssue
+              : undefined
+          }
         />
       ) : viewOverride === 'TIMELINE' ? (
         <ProjectDraggableTimelineView
@@ -240,6 +248,7 @@ export default function ProjectMethodologyWorkspace(props: MethodologyWorkspaceP
           project={project}
           sprints={projSprints}
           workItems={filteredItems}
+          actorPermissions={props.actorPermissions}
           onSelectWorkItem={(item: any) => setInspectedItemId(item.id)}
           onPatchWorkItem={onPatchWorkItem}
           onRefresh={onRefresh}
@@ -296,6 +305,7 @@ export default function ProjectMethodologyWorkspace(props: MethodologyWorkspaceP
           onRefresh={onRefresh}
           canManage={props.canManage !== false}
           canDelete={Boolean(props.canDelete)}
+          actorPermissions={props.actorPermissions}
           canEditExecution={
             props.canManage !== false ||
             (Boolean(props.actorId) && inspectedItem.assigneeId === props.actorId)
