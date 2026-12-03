@@ -381,59 +381,103 @@ class StaffApiService {
     for (final host in _candidateHosts) {
       try {
         final now = DateTime.now().millisecondsSinceEpoch;
-        final reqUri = Uri.parse('$host/api/requests?_t=$now');
+        final reqUri = Uri.parse('$host/api/requests?mine=1&limit=200&_t=$now');
         final disbUri = Uri.parse('$host/api/staff/disbursements?_t=$now');
         final accUri = Uri.parse('$host/api/accountability?_t=$now');
 
+        Future<http.Response?> safeGet(Uri uri) async {
+          try {
+            return await http.get(uri, headers: headers).timeout(const Duration(seconds: 15));
+          } catch (e) {
+            debugPrint('Dashboard GET failed ($uri): $e');
+            return null;
+          }
+        }
+
         final responses = await Future.wait([
-          http.get(reqUri, headers: headers).timeout(const Duration(seconds: 12)),
-          http.get(disbUri, headers: headers).timeout(const Duration(seconds: 12)),
-          http.get(accUri, headers: headers).timeout(const Duration(seconds: 12)),
+          safeGet(reqUri),
+          safeGet(disbUri),
+          safeGet(accUri),
         ]);
 
+        // If all 3 endpoints failed to reach this host, try the failover host
+        if (responses.every((r) => r == null)) {
+          continue;
+        }
+
         List<FundRequestItem> liveRequests = [];
-        if (responses[0].statusCode == 200) {
-          final decoded = jsonDecode(responses[0].body);
-          List<dynamic> list = [];
-          if (decoded is List) {
-            list = decoded;
-          } else if (decoded is Map && decoded['requests'] is List) {
-            list = decoded['requests'] as List<dynamic>;
+        final reqRes = responses[0];
+        if (reqRes != null && reqRes.statusCode == 200) {
+          try {
+            final decoded = jsonDecode(reqRes.body);
+            List<dynamic> list = [];
+            if (decoded is List) {
+              list = decoded;
+            } else if (decoded is Map && decoded['requests'] is List) {
+              list = decoded['requests'] as List<dynamic>;
+            }
+            for (final item in list) {
+              if (item is Map) {
+                try {
+                  liveRequests.add(FundRequestItem.fromJson(Map<String, dynamic>.from(item)));
+                } catch (e) {
+                  debugPrint('Skipping malformed requisition item: $e');
+                }
+              }
+            }
+          } catch (e) {
+            debugPrint('Failed decoding /api/requests: $e');
           }
-          liveRequests = list
-              .whereType<Map>()
-              .map((item) => FundRequestItem.fromJson(Map<String, dynamic>.from(item)))
-              .toList();
         }
 
         List<DisbursementItem> liveDisbursements = [];
-        if (responses[1].statusCode == 200) {
-          final decoded = jsonDecode(responses[1].body);
-          List<dynamic> list = [];
-          if (decoded is Map && decoded['awaitingConfirmation'] is List) {
-            list = decoded['awaitingConfirmation'] as List<dynamic>;
-          } else if (decoded is List) {
-            list = decoded;
+        final disbRes = responses[1];
+        if (disbRes != null && disbRes.statusCode == 200) {
+          try {
+            final decoded = jsonDecode(disbRes.body);
+            List<dynamic> list = [];
+            if (decoded is Map && decoded['awaitingConfirmation'] is List) {
+              list = decoded['awaitingConfirmation'] as List<dynamic>;
+            } else if (decoded is List) {
+              list = decoded;
+            }
+            for (final item in list) {
+              if (item is Map) {
+                try {
+                  liveDisbursements.add(DisbursementItem.fromJson(Map<String, dynamic>.from(item)));
+                } catch (e) {
+                  debugPrint('Skipping malformed disbursement item: $e');
+                }
+              }
+            }
+          } catch (e) {
+            debugPrint('Failed decoding /api/staff/disbursements: $e');
           }
-          liveDisbursements = list
-              .whereType<Map>()
-              .map((item) => DisbursementItem.fromJson(Map<String, dynamic>.from(item)))
-              .toList();
         }
 
         List<AccountabilityCaseItem> liveCases = [];
-        if (responses[2].statusCode == 200) {
-          final decoded = jsonDecode(responses[2].body);
-          List<dynamic> list = [];
-          if (decoded is Map && decoded['cases'] is List) {
-            list = decoded['cases'] as List<dynamic>;
-          } else if (decoded is List) {
-            list = decoded;
+        final accRes = responses[2];
+        if (accRes != null && accRes.statusCode == 200) {
+          try {
+            final decoded = jsonDecode(accRes.body);
+            List<dynamic> list = [];
+            if (decoded is Map && decoded['cases'] is List) {
+              list = decoded['cases'] as List<dynamic>;
+            } else if (decoded is List) {
+              list = decoded;
+            }
+            for (final item in list) {
+              if (item is Map) {
+                try {
+                  liveCases.add(AccountabilityCaseItem.fromJson(Map<String, dynamic>.from(item)));
+                } catch (e) {
+                  debugPrint('Skipping malformed accountability case: $e');
+                }
+              }
+            }
+          } catch (e) {
+            debugPrint('Failed decoding /api/accountability: $e');
           }
-          liveCases = list
-              .whereType<Map>()
-              .map((item) => AccountabilityCaseItem.fromJson(Map<String, dynamic>.from(item)))
-              .toList();
         }
 
         _activeBaseUrl = host;
@@ -442,7 +486,9 @@ class StaffApiService {
           'disbursementsAwaiting': liveDisbursements,
           'accountabilityCases': liveCases,
         };
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('fetchStaffDashboard host $host failed: $e');
+      }
     }
 
     return {

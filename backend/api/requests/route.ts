@@ -7,6 +7,10 @@ import { toSystemRequestId } from "@/lib/request-id";
 import { notifyApprovalRequired } from "@/lib/notifications/bridge";
 import { createWithUniqueRequestNumber } from "@/lib/request-number";
 import { enforceMobileVersionGate } from "@/lib/mobile-gate";
+import {
+  buildRequisitionHistoryEvents,
+  shouldQueryOwnRequisitionHistory,
+} from "@/lib/requests/history";
 
 export const dynamic = "force-dynamic";
 
@@ -29,20 +33,24 @@ export async function GET(request: Request) {
     const subsidiaryId = searchParams.get("organization_id") || searchParams.get("subsidiaryId") || searchParams.get("subsidiary");
     const search = searchParams.get("q") || searchParams.get("search");
     const requesterId = searchParams.get("requester_id");
+    const mineParam = searchParams.get("mine");
     const minAmount = searchParams.get("min_amount") ? Number(searchParams.get("min_amount")) : null;
     const dateFrom = searchParams.get("date_from");
     const dateTo = searchParams.get("date_to");
-    const limit = Math.min(Number(searchParams.get("limit") || 100), 200);
 
     const isExecutive =
       hasAnyRole(actor, ["SYSTEM_ADMIN", "SUPER_ADMIN", "GMD"]) ||
       (hasAnyRole(actor, ["CUSTOM_ADMIN"]) && hasEmployeePermission(actor, "finance", "Fund requests", "view_requests"));
 
+    const ownHistoryOnly = shouldQueryOwnRequisitionHistory({ isExecutive, mineParam });
+    const limit = Math.min(Number(searchParams.get("limit") || (ownHistoryOnly ? 200 : 100)), 250);
+
     // Build Prisma where query
     const where: any = {};
 
-    // If logged in as staff, restrict to their own requests unless privileged
-    if (!isExecutive) {
+    // Staff (or explicit ?mine=1 from the Staff App) always see 100% of their own
+    // requisition history across all subsidiaries they ever raised requests for.
+    if (ownHistoryOnly) {
       where.requestedById = actor.id;
     } else if (requesterId) {
       where.requestedById = requesterId;
@@ -56,9 +64,18 @@ export async function GET(request: Request) {
       where.category = category;
     }
 
-    const { resolveAuthorizedOrganizationScope } = await import('@/lib/organizations');
-    const scope = await resolveAuthorizedOrganizationScope(actor, subsidiaryId, isExecutive ? 'finance' : 'staff');
-    where.subsidiaryId = { in: scope.organizationIds };
+    if (ownHistoryOnly) {
+      // Only filter own history by subsidiary if the caller explicitly selected one
+      if (subsidiaryId && subsidiaryId.toLowerCase() !== "all") {
+        const { resolveOrganizationScope } = await import('@/lib/organizations');
+        const explicitScope = await resolveOrganizationScope(subsidiaryId);
+        where.subsidiaryId = { in: explicitScope.organizationIds };
+      }
+    } else {
+      const { resolveAuthorizedOrganizationScope } = await import('@/lib/organizations');
+      const scope = await resolveAuthorizedOrganizationScope(actor, subsidiaryId, 'finance');
+      where.subsidiaryId = { in: scope.organizationIds };
+    }
 
     if (minAmount && !isNaN(minAmount)) {
       where.amountMinor = { gte: BigInt(Math.round(minAmount * 100)) };
@@ -93,6 +110,18 @@ export async function GET(request: Request) {
         approvalSteps: {
           orderBy: { stageIndex: "asc" },
         },
+        disbursements: {
+          orderBy: { paidAt: "desc" },
+          take: 3,
+          select: {
+            id: true,
+            paidAt: true,
+            bankName: true,
+            externalReference: true,
+            status: true,
+            amountMinor: true,
+          },
+        },
         channel: {
           include: {
             messages: {
@@ -118,7 +147,7 @@ export async function GET(request: Request) {
     const formatted = requests.map((req) => {
       // Determine status label & stepIndex (0 to 4)
       let stepIndex = 0;
-      let statusLabel = "Submitted to HOD";
+      let statusLabel = "Submitted for GMD Review";
       const appStatus = req.approvalStatus;
 
       if (appStatus === "REJECTED") {
@@ -148,17 +177,8 @@ export async function GET(request: Request) {
           stepIndex = 3;
         }
       } else if (appStatus === "IN_REVIEW") {
-        const pendingStep = req.approvalSteps.find((s) => s.status === "PENDING");
-        if (pendingStep?.assignedRole === "GMD") {
-          statusLabel = "GMD Executive Review";
-          stepIndex = 2;
-        } else if (pendingStep?.assignedRole === "COO") {
-          statusLabel = "COO Review";
-          stepIndex = 2;
-        } else {
-          statusLabel = "HOD Review";
-          stepIndex = 1;
-        }
+        statusLabel = "GMD Executive Review";
+        stepIndex = 1;
       }
 
       // Department name from requester assignment
@@ -178,6 +198,8 @@ export async function GET(request: Request) {
         req.accountabilityStatus !== "NOT_REQUIRED" &&
         req.accountabilityStatus !== "CLOSED";
 
+      const historyEvents = buildRequisitionHistoryEvents(req);
+
       return {
         id: req.id,
         requestNumber: req.requestNumber,
@@ -194,6 +216,7 @@ export async function GET(request: Request) {
         urgency: (req.neededBy && new Date(req.neededBy).getTime() - Date.now() < 48 * 3600 * 1000) ? 'HIGH' : 'NORMAL',
         statusLabel,
         stepIndex,
+        historyEvents,
         submittedDate: req.createdAt ? new Date(req.createdAt).toLocaleDateString("en-NG", {
           year: "numeric",
           month: "short",

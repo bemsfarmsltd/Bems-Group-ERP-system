@@ -1736,45 +1736,103 @@ class _StaffMainScreenState extends State<StaffMainScreen> {
 
                 const SizedBox(height: 20),
 
-                // 5-Stage Approval Hierarchy Visualizer
+                // Real 3-Role Requisition Lifecycle History
                 Text(
-                  'CORPORATE APPROVAL TIMELINE',
+                  'REQUISITION LIFECYCLE HISTORY',
                   style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: SubsidiaryTheme.current.color, letterSpacing: 0.8),
                 ),
                 const SizedBox(height: 12),
 
-                _buildTimelineStep(
-                  stepNum: '1',
-                  title: 'Requisition Drafted & Submitted',
-                  subtitle: '${_currentUser.fullName} · ${req.createdAt}',
-                  isDone: true,
-                ),
-                _buildTimelineStep(
-                  stepNum: '2',
-                  title: 'Department Head Review & Endorsement',
-                  subtitle: 'Head of Operations · Approved',
-                  isDone: true,
-                ),
-                _buildTimelineStep(
-                  stepNum: '3',
-                  title: 'Internal Audit & Budget Verification',
-                  subtitle: 'Finance Desk · Reconciled with Q4 Budget',
-                  isDone: true,
-                ),
-                _buildTimelineStep(
-                  stepNum: '4',
-                  title: 'GMD Executive Final Sign-Off',
-                  subtitle: req.approvalStatus == 'APPROVED' ? 'Executive Signed Off' : 'Currently in GMD Review Queue',
-                  isDone: req.approvalStatus == 'APPROVED',
-                  isCurrent: req.approvalStatus != 'APPROVED',
-                ),
-                _buildTimelineStep(
-                  stepNum: '5',
-                  title: 'Treasury Bank Disbursal Batch',
-                  subtitle: req.paymentStatus == 'PAID' ? 'Transferred to Bank Account' : 'Awaiting Final Payout Batch',
-                  isDone: req.paymentStatus == 'PAID',
-                  isLast: true,
-                ),
+                if (req.rejectionReason.isNotEmpty) ...[
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 14),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEF2F2),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFFCA5A5)),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(Icons.info_outline_rounded, size: 16, color: Color(0xFFDC2626)),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Decline Note: ${req.rejectionReason}',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF991B1B)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+
+                if (req.historyEvents.isNotEmpty)
+                  ...List.generate(req.historyEvents.length, (idx) {
+                    final ev = req.historyEvents[idx];
+                    return _buildTimelineStep(
+                      stepNum: '${idx + 1}',
+                      title: ev.title,
+                      subtitle: ev.subtitle,
+                      timestamp: _formatHistoryTimestamp(ev.timestamp),
+                      isDone: ev.status == 'DONE',
+                      isCurrent: ev.status == 'CURRENT',
+                      isRejected: ev.status == 'REJECTED',
+                      isLast: idx == req.historyEvents.length - 1,
+                    );
+                  })
+                else ...[
+                  _buildTimelineStep(
+                    stepNum: '1',
+                    title: 'Requisition Submitted',
+                    subtitle: '${_currentUser.fullName} · ${req.subsidiary.isNotEmpty ? req.subsidiary : "BEMS Group"}',
+                    timestamp: _formatHistoryTimestamp(req.createdAt),
+                    isDone: true,
+                  ),
+                  _buildTimelineStep(
+                    stepNum: '2',
+                    title: req.approvalStatus == 'REJECTED'
+                        ? 'Declined by The Group Managing Director'
+                        : 'GMD Executive Sign-Off',
+                    subtitle: req.approvalStatus == 'APPROVED'
+                        ? 'Approved by The Group Managing Director'
+                        : req.approvalStatus == 'REJECTED'
+                            ? (req.rejectionReason.isNotEmpty ? 'Reason: ${req.rejectionReason}' : 'Declined during executive review')
+                            : 'Currently in GMD review queue',
+                    isDone: req.approvalStatus == 'APPROVED',
+                    isCurrent: req.approvalStatus != 'APPROVED' && req.approvalStatus != 'REJECTED',
+                    isRejected: req.approvalStatus == 'REJECTED',
+                    isLast: req.approvalStatus == 'REJECTED',
+                  ),
+                  if (req.approvalStatus != 'REJECTED') ...[
+                    _buildTimelineStep(
+                      stepNum: '3',
+                      title: req.paymentStatus == 'WALLET_CREDITED' && req.accountabilityStatus == 'AWAITING_WITHDRAWAL'
+                          ? 'Credited to BEMS Staff Wallet'
+                          : 'Wallet Credit & Bank Payout',
+                      subtitle: req.paymentStatus == 'WALLET_CREDITED' && req.accountabilityStatus == 'AWAITING_WITHDRAWAL'
+                          ? 'Ready for instant bank withdrawal in your Wallet tab'
+                          : _isRequestCreditedOrDisbursed(req)
+                              ? 'Disbursed to bank account'
+                              : 'Queued after GMD executive sign-off',
+                      isDone: _isRequestCreditedOrDisbursed(req) && !(req.paymentStatus == 'WALLET_CREDITED' && req.accountabilityStatus == 'AWAITING_WITHDRAWAL'),
+                      isCurrent: req.approvalStatus == 'APPROVED' && (!_isRequestCreditedOrDisbursed(req) || (req.paymentStatus == 'WALLET_CREDITED' && req.accountabilityStatus == 'AWAITING_WITHDRAWAL')),
+                    ),
+                    _buildTimelineStep(
+                      stepNum: '4',
+                      title: '72h Proof of Utilization & Closure',
+                      subtitle: req.accountabilityStatus == 'CLOSED' || req.accountabilityStatus == 'VERIFIED'
+                          ? 'Reconciled and closed'
+                          : req.accountabilityStatus == 'EVIDENCE_SUBMITTED'
+                              ? 'Evidence submitted — awaiting verification'
+                              : 'Starts once funds are withdrawn to bank',
+                      isDone: req.accountabilityStatus == 'CLOSED' || req.accountabilityStatus == 'VERIFIED',
+                      isCurrent: req.accountabilityStatus == 'EVIDENCE_SUBMITTED' || (req.paymentStatus == 'PAID' && req.accountabilityStatus == 'PENDING'),
+                      isLast: true,
+                    ),
+                  ],
+                ],
 
                 const SizedBox(height: 24),
 
@@ -2029,19 +2087,43 @@ class _StaffMainScreenState extends State<StaffMainScreen> {
     );
   }
 
+  bool _isRequestCreditedOrDisbursed(FundRequestItem r) {
+    return r.paymentStatus == 'PAID' ||
+        r.paymentStatus == 'RECIPIENT_CONFIRMED' ||
+        r.paymentStatus == 'WALLET_CREDITED' ||
+        r.accountabilityStatus == 'EVIDENCE_SUBMITTED' ||
+        r.accountabilityStatus == 'CLOSED' ||
+        r.accountabilityStatus == 'VERIFIED';
+  }
+
+  String _formatHistoryTimestamp(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    try {
+      final dt = DateTime.parse(trimmed).toLocal();
+      return DateFormat('dd MMM yyyy · hh:mm a').format(dt);
+    } catch (_) {
+      return trimmed;
+    }
+  }
+
   Widget _buildTimelineStep({
     required String stepNum,
     required String title,
     required String subtitle,
     required bool isDone,
     bool isCurrent = false,
+    bool isRejected = false,
     bool isLast = false,
+    String? timestamp,
   }) {
-    Color circleColor = isDone
-        ? const Color(0xFF10B981)
-        : isCurrent
-            ? SubsidiaryTheme.current.color
-            : const Color(0xFFCBD5E1);
+    final Color circleColor = isRejected
+        ? const Color(0xFFDC2626)
+        : isDone
+            ? const Color(0xFF10B981)
+            : isCurrent
+                ? SubsidiaryTheme.current.color
+                : const Color(0xFFCBD5E1);
 
     return IntrinsicHeight(
       child: Row(
@@ -2057,16 +2139,22 @@ class _StaffMainScreenState extends State<StaffMainScreen> {
                   shape: BoxShape.circle,
                 ),
                 child: Center(
-                  child: isDone
-                      ? const Icon(Icons.check, size: 14, color: Colors.white)
-                      : Text(stepNum, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Colors.white)),
+                  child: isRejected
+                      ? const Icon(Icons.close, size: 14, color: Colors.white)
+                      : isDone
+                          ? const Icon(Icons.check, size: 14, color: Colors.white)
+                          : Text(stepNum, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Colors.white)),
                 ),
               ),
               if (!isLast)
                 Expanded(
                   child: Container(
                     width: 2,
-                    color: isDone ? const Color(0xFF10B981) : const Color(0xFFE2E8F0),
+                    color: isRejected
+                        ? const Color(0xFFFCA5A5)
+                        : isDone
+                            ? const Color(0xFF10B981)
+                            : const Color(0xFFE2E8F0),
                     margin: const EdgeInsets.symmetric(vertical: 4),
                   ),
                 ),
@@ -2084,14 +2172,30 @@ class _StaffMainScreenState extends State<StaffMainScreen> {
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w800,
-                      color: isDone || isCurrent ? const Color(0xFF0F172A) : const Color(0xFF94A3B8),
+                      color: isRejected
+                          ? const Color(0xFFDC2626)
+                          : (isDone || isCurrent ? const Color(0xFF0F172A) : const Color(0xFF94A3B8)),
                     ),
                   ),
                   const SizedBox(height: 2),
                   Text(
                     subtitle,
-                    style: TextStyle(fontSize: 11, color: isCurrent ? SubsidiaryTheme.current.color : const Color(0xFF64748B)),
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: isRejected
+                          ? const Color(0xFF991B1B)
+                          : isCurrent
+                              ? SubsidiaryTheme.current.color
+                              : const Color(0xFF64748B),
+                    ),
                   ),
+                  if (timestamp != null && timestamp.isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      timestamp,
+                      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF94A3B8)),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -4244,17 +4348,49 @@ class _StaffMainScreenState extends State<StaffMainScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('Recent Requisitions', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
+              Text(
+                'Requisition History (${_requests.length})',
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: Color(0xFF0F172A)),
+              ),
               GestureDetector(
                 onTap: () => _navigateToTab(1),
-                child: Text('See More', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: SubsidiaryTheme.current.color)),
+                child: Text(
+                  'View Full History →',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: SubsidiaryTheme.current.color),
+                ),
               ),
             ],
           ),
 
           const SizedBox(height: 12),
 
-          ..._requests.take(3).map((req) => _buildTransactionCard(req, formatter)),
+          if (_requests.isEmpty)
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: const Column(
+                children: [
+                  Icon(Icons.receipt_long_outlined, size: 28, color: Color(0xFF94A3B8)),
+                  SizedBox(height: 8),
+                  Text(
+                    'No requisitions submitted yet',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Color(0xFF334155)),
+                  ),
+                  SizedBox(height: 3),
+                  Text(
+                    'Tap the + button below to submit a fund request. All past and active requisitions will appear here.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                  ),
+                ],
+              ),
+            )
+          else
+            ..._requests.take(3).map((req) => _buildTransactionCard(req, formatter)),
         ],
       ),
     );
@@ -4908,23 +5044,38 @@ class _StaffMainScreenState extends State<StaffMainScreen> {
     );
   }
 
-  // TAB 1: REQUISITIONS DESK (DEEP IMPLEMENTATION)
+  // TAB 1: REQUISITION HISTORY DESK (DEEP IMPLEMENTATION)
   Widget _buildRequestsTab(NumberFormat formatter) {
+    final pendingCount = _requests
+        .where((r) =>
+            r.approvalStatus == 'SUBMITTED' ||
+            r.approvalStatus == 'IN_REVIEW' ||
+            r.approvalStatus == 'CLARIFICATION_REQUESTED')
+        .length;
+    final disbursedCount = _requests.where(_isRequestCreditedOrDisbursed).length;
+    final approvedAwaitingCount = _requests
+        .where((r) => r.approvalStatus == 'APPROVED' && !_isRequestCreditedOrDisbursed(r))
+        .length;
+    final rejectedCount = _requests.where((r) => r.approvalStatus == 'REJECTED').length;
+    final totalRequestedAmount = _requests.fold<double>(0.0, (sum, r) => sum + r.amountNaira);
+
     var filtered = _requests.where((r) {
       if (_searchQuery.isNotEmpty) {
         final q = _searchQuery.toLowerCase();
         final matchCode = r.requestNumber.toLowerCase().contains(q);
         final matchTitle = r.title.toLowerCase().contains(q);
         final matchPayee = r.payeeName.toLowerCase().contains(q);
-        if (!matchCode && !matchTitle && !matchPayee) return false;
+        final matchSub = r.subsidiary.toLowerCase().contains(q);
+        final matchCat = r.category.toLowerCase().contains(q);
+        if (!matchCode && !matchTitle && !matchPayee && !matchSub && !matchCat) return false;
       }
-      final isDisbursed = r.paymentStatus == 'PAID' ||
-          r.paymentStatus == 'RECIPIENT_CONFIRMED' ||
-          r.accountabilityStatus == 'EVIDENCE_SUBMITTED' ||
-          r.accountabilityStatus == 'CLOSED' ||
-          r.accountabilityStatus == 'VERIFIED';
+      final isDisbursed = _isRequestCreditedOrDisbursed(r);
 
-      if (_selectedStatusFilter == 'PENDING') return r.approvalStatus == 'SUBMITTED' || r.approvalStatus == 'IN_REVIEW';
+      if (_selectedStatusFilter == 'PENDING') {
+        return r.approvalStatus == 'SUBMITTED' ||
+            r.approvalStatus == 'IN_REVIEW' ||
+            r.approvalStatus == 'CLARIFICATION_REQUESTED';
+      }
       if (_selectedStatusFilter == 'APPROVED') return r.approvalStatus == 'APPROVED' && !isDisbursed;
       if (_selectedStatusFilter == 'PAID') return isDisbursed;
       if (_selectedStatusFilter == 'REJECTED') return r.approvalStatus == 'REJECTED';
@@ -4932,100 +5083,151 @@ class _StaffMainScreenState extends State<StaffMainScreen> {
       return true;
     }).toList();
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 30),
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('Expenditure Requisitions', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
-                Text('Manage & inspect your procurement requests (${_requests.length})', style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
-              ],
-            ),
-            ElevatedButton.icon(
-              onPressed: _openNewRequestModal,
-              icon: const Icon(Icons.add_rounded, size: 16),
-              label: const Text('New', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: SubsidiaryTheme.current.color,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                elevation: 0,
-              ),
-            ),
-          ],
-        ),
-
-        const SizedBox(height: 16),
-
-        // Search Bar
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: const Color(0xFFE2E8F0)),
-          ),
-          child: Row(
+    return RefreshIndicator(
+      onRefresh: _loadData,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 30),
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Icon(Icons.search_rounded, color: Color(0xFF94A3B8), size: 20),
-              const SizedBox(width: 10),
               Expanded(
-                child: TextField(
-                  onChanged: (val) => setState(() => _searchQuery = val.trim()),
-                  style: const TextStyle(fontSize: 13, color: Color(0xFF0F172A), fontWeight: FontWeight.w600),
-                  decoration: const InputDecoration(
-                    hintText: 'Search by REQ code, vendor, or item...',
-                    hintStyle: TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
-                    border: InputBorder.none,
-                    contentPadding: EdgeInsets.symmetric(vertical: 12),
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Requisition History', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
+                    Text(
+                      'All past & active fund requests across subsidiaries (${_requests.length})',
+                      style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              ElevatedButton.icon(
+                onPressed: _openNewRequestModal,
+                icon: const Icon(Icons.add_rounded, size: 16),
+                label: const Text('New', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: SubsidiaryTheme.current.color,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  elevation: 0,
                 ),
               ),
             ],
           ),
-        ),
 
-        const SizedBox(height: 12),
+          const SizedBox(height: 14),
 
-        // Status Filter Chips
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
+          // Lifetime Requisition History Summary Strip (Enterprise Light Theme)
+          Row(
             children: [
-              _buildFilterChip('ALL', 'All Requests (${_requests.length})'),
-              _buildFilterChip('PENDING', 'In Review'),
-              _buildFilterChip('APPROVED', 'Approved'),
-              _buildFilterChip('PAID', 'Disbursed'),
-              _buildFilterChip('RECURRING', '🔁 Recurring'),
+              _buildReqSummaryTile('TOTAL FILED', '${_requests.length}', formatter.format(totalRequestedAmount), const Color(0xFF0F172A)),
+              const SizedBox(width: 8),
+              _buildReqSummaryTile('IN REVIEW', '$pendingCount', 'Awaiting GMD', const Color(0xFFEA580C)),
+              const SizedBox(width: 8),
+              _buildReqSummaryTile('CREDITED / PAID', '$disbursedCount', rejectedCount > 0 ? '$rejectedCount declined' : 'Settled', const Color(0xFF059669)),
             ],
           ),
-        ),
 
-        const SizedBox(height: 16),
+          const SizedBox(height: 14),
 
-        // Donut / Pie Chart Analytics Card
-        _buildRequisitionsAnalyticsCard(formatter),
-
-        if (filtered.isEmpty)
+          // Search Bar
           Container(
-            padding: const EdgeInsets.all(32),
+            padding: const EdgeInsets.symmetric(horizontal: 14),
             decoration: BoxDecoration(
               color: Colors.white,
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(14),
               border: Border.all(color: const Color(0xFFE2E8F0)),
             ),
-            child: const Center(
-              child: Text('No requisitions match your filter.', style: TextStyle(color: Color(0xFF64748B), fontSize: 13)),
+            child: Row(
+              children: [
+                const Icon(Icons.search_rounded, color: Color(0xFF94A3B8), size: 20),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    onChanged: (val) => setState(() => _searchQuery = val.trim()),
+                    style: const TextStyle(fontSize: 13, color: Color(0xFF0F172A), fontWeight: FontWeight.w600),
+                    decoration: const InputDecoration(
+                      hintText: 'Search REQ code, title, subsidiary, vendor...',
+                      hintStyle: TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                      border: InputBorder.none,
+                      contentPadding: EdgeInsets.symmetric(vertical: 12),
+                    ),
+                  ),
+                ),
+              ],
             ),
-          )
-        else
-          ...filtered.map((req) => _buildTransactionCard(req, formatter)),
-      ],
+          ),
+
+          const SizedBox(height: 12),
+
+          // Status Filter Chips
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                _buildFilterChip('ALL', 'All History (${_requests.length})'),
+                _buildFilterChip('PENDING', 'In Review ($pendingCount)'),
+                _buildFilterChip('APPROVED', 'Approved ($approvedAwaitingCount)'),
+                _buildFilterChip('PAID', 'Wallet / Disbursed ($disbursedCount)'),
+                _buildFilterChip('REJECTED', 'Declined ($rejectedCount)'),
+                _buildFilterChip('RECURRING', '🔁 Recurring'),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 16),
+
+          // Donut / Pie Chart Analytics Card
+          _buildRequisitionsAnalyticsCard(formatter),
+
+          if (filtered.isEmpty)
+            Container(
+              padding: const EdgeInsets.all(32),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: Center(
+                child: Text(
+                  _requests.isEmpty
+                      ? 'You have not submitted any fund requisitions yet.'
+                      : 'No requisitions match your current filter.',
+                  style: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
+                ),
+              ),
+            )
+          else
+            ...filtered.map((req) => _buildTransactionCard(req, formatter)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildReqSummaryTile(String label, String value, String sub, Color accent) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label, style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: Color(0xFF64748B), letterSpacing: 0.4)),
+            const SizedBox(height: 3),
+            Text(value, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: accent)),
+            const SizedBox(height: 1),
+            Text(sub, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF64748B)), maxLines: 1, overflow: TextOverflow.ellipsis),
+          ],
+        ),
+      ),
     );
   }
 
@@ -5260,13 +5462,15 @@ class _StaffMainScreenState extends State<StaffMainScreen> {
     Color statusTextColor;
     String statusLabel;
 
-    final isDisbursed = req.paymentStatus == 'PAID' ||
-        req.paymentStatus == 'RECIPIENT_CONFIRMED' ||
-        req.accountabilityStatus == 'EVIDENCE_SUBMITTED' ||
-        req.accountabilityStatus == 'CLOSED' ||
-        req.accountabilityStatus == 'VERIFIED';
+    final isWalletAwaiting =
+        req.paymentStatus == 'WALLET_CREDITED' && req.accountabilityStatus == 'AWAITING_WITHDRAWAL';
+    final isDisbursed = _isRequestCreditedOrDisbursed(req);
 
-    if (isDisbursed) {
+    if (isWalletAwaiting) {
+      statusBg = const Color(0xFFECFDF5);
+      statusTextColor = const Color(0xFF047857);
+      statusLabel = 'IN WALLET';
+    } else if (isDisbursed) {
       statusBg = const Color(0xFFECFDF5);
       statusTextColor = const Color(0xFF059669);
       statusLabel = 'DISBURSED';
@@ -5278,6 +5482,10 @@ class _StaffMainScreenState extends State<StaffMainScreen> {
       statusBg = const Color(0xFFFEF2F2);
       statusTextColor = const Color(0xFFDC2626);
       statusLabel = 'Declined';
+    } else if (req.approvalStatus == 'CLARIFICATION_REQUESTED') {
+      statusBg = const Color(0xFFFEF3C7);
+      statusTextColor = const Color(0xFFB45309);
+      statusLabel = 'Clarification';
     } else {
       statusBg = const Color(0xFFFFF7ED);
       statusTextColor = SubsidiaryTheme.current.color;
@@ -5366,7 +5574,8 @@ class _StaffMainScreenState extends State<StaffMainScreen> {
                         [
                           req.requestNumber,
                           if (req.subsidiary.isNotEmpty) req.subsidiary,
-                          if (req.dueDate.isNotEmpty && req.dueDate.trim() != 'Due:')
+                          if (req.submittedDate.isNotEmpty) req.submittedDate,
+                          if (req.submittedDate.isEmpty && req.dueDate.isNotEmpty && req.dueDate.trim() != 'Due:')
                             'Due: ${req.dueDate.split(",").first.replaceAll("Due:", "").trim()}',
                         ].where((s) => s.isNotEmpty).join(' · '),
                         style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600),

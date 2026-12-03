@@ -246,6 +246,32 @@ class StaffUser {
       };
 }
 
+class RequisitionHistoryEvent {
+  final String key;
+  final String title;
+  final String subtitle;
+  final String status; // DONE | CURRENT | REJECTED | PENDING
+  final String timestamp;
+
+  const RequisitionHistoryEvent({
+    required this.key,
+    required this.title,
+    required this.subtitle,
+    required this.status,
+    this.timestamp = '',
+  });
+
+  factory RequisitionHistoryEvent.fromJson(Map<String, dynamic> json) {
+    return RequisitionHistoryEvent(
+      key: json['key']?.toString() ?? '',
+      title: json['title']?.toString() ?? '',
+      subtitle: json['subtitle']?.toString() ?? '',
+      status: json['status']?.toString().toUpperCase() ?? 'PENDING',
+      timestamp: json['timestamp']?.toString() ?? '',
+    );
+  }
+}
+
 class FundRequestItem {
   final String id;
   final String requestNumber;
@@ -265,11 +291,14 @@ class FundRequestItem {
   final String paymentStatus;
   final String accountabilityStatus;
   final String createdAt;
+  final String submittedDate;
   final String neededBy;
   final String payeeName;
   final String avatarUrl;
   final List<String> lineItems;
   final String currentApproverStage;
+  final String statusLabel;
+  final String rejectionReason;
   final String dueDate;
   final bool isRecurring;
   final String? recurringInterval;
@@ -277,6 +306,7 @@ class FundRequestItem {
   final String? vendorName;
   final bool isIntercompany;
   final List<String> attachments;
+  final List<RequisitionHistoryEvent> historyEvents;
 
   const FundRequestItem({
     required this.id,
@@ -297,11 +327,14 @@ class FundRequestItem {
     required this.paymentStatus,
     required this.accountabilityStatus,
     required this.createdAt,
+    this.submittedDate = '',
     required this.neededBy,
     this.payeeName = '',
     this.avatarUrl = '',
     this.lineItems = const [],
     this.currentApproverStage = '',
+    this.statusLabel = '',
+    this.rejectionReason = '',
     this.dueDate = '',
     this.isRecurring = false,
     this.recurringInterval,
@@ -309,6 +342,7 @@ class FundRequestItem {
     this.vendorName = '',
     this.isIntercompany = false,
     this.attachments = const [],
+    this.historyEvents = const [],
   });
 
   factory FundRequestItem.fromJson(Map<String, dynamic> json) {
@@ -323,39 +357,54 @@ class FundRequestItem {
       parsedAmount = (num.tryParse(json['amountNaira']?.toString() ?? json['amount']?.toString() ?? '0') ?? 0).toDouble();
     }
 
+    final rawEvents = json['historyEvents'];
+    final parsedEvents = rawEvents is List
+        ? rawEvents
+            .whereType<Map>()
+            .map((e) => RequisitionHistoryEvent.fromJson(Map<String, dynamic>.from(e)))
+            .toList()
+        : const <RequisitionHistoryEvent>[];
+
     return FundRequestItem(
       id: json['id']?.toString() ?? '',
-      requestNumber: json['requestNumber'] ?? json['code'] ?? '',
-      title: json['title'] ?? json['description'] ?? json['purpose'] ?? 'Expenditure Request',
+      requestNumber: json['requestNumber']?.toString() ?? json['code']?.toString() ?? '',
+      title: json['title']?.toString() ?? json['description']?.toString() ?? json['purpose']?.toString() ?? 'Expenditure Request',
       description: json['description']?.toString() ?? '',
-      purpose: json['purpose'] ?? json['description'] ?? json['title'] ?? 'Requisition',
-      justification: json['justification'] ?? json['businessJustification'] ?? '',
-      deliverable: json['deliverable'] ?? json['retirementProofRequired'] ?? '',
+      purpose: json['purpose']?.toString() ?? json['description']?.toString() ?? json['title']?.toString() ?? 'Requisition',
+      justification: json['justification']?.toString() ?? json['businessJustification']?.toString() ?? '',
+      deliverable: json['deliverable']?.toString() ?? json['retirementProofRequired']?.toString() ?? '',
       seniorStaffId: json['seniorStaffId']?.toString() ?? '',
       seniorStaffName: json['seniorStaffName']?.toString() ?? '',
-      category: json['category'] ?? 'OPERATIONAL',
+      category: json['category']?.toString() ?? 'OPERATIONAL',
       subsidiary: json['subsidiary'] is Map
-          ? (json['subsidiary']['legalName'] ?? '')
-          : (json['subsidiaryName'] ?? json['subsidiary'] ?? ''),
-      department: json['department'] ?? json['departmentName'] ?? '',
+          ? (json['subsidiary']['legalName']?.toString() ?? '')
+          : (json['subsidiaryName']?.toString() ?? json['subsidiary']?.toString() ?? ''),
+      department: json['department']?.toString() ?? json['departmentName']?.toString() ?? '',
       amountNaira: parsedAmount,
-      urgency: json['urgency'] ?? 'NORMAL',
-      approvalStatus: json['approvalStatus'] ?? json['status'] ?? 'SUBMITTED',
-      paymentStatus: json['paymentStatus'] ?? 'PENDING',
-      accountabilityStatus: json['accountabilityStatus'] ?? 'PENDING',
-      createdAt: json['createdAt'] ?? json['submittedDate'] ?? '',
-      neededBy: json['neededBy'] ?? '',
-      payeeName: json['beneficiary'] ?? json['payeeName'] ?? (json['vendor'] is Map ? json['vendor']['name'] : json['vendor']) ?? '',
-      avatarUrl: json['avatarUrl'] ?? '',
+      urgency: json['urgency']?.toString() ?? 'NORMAL',
+      approvalStatus: json['approvalStatus']?.toString() ?? json['status']?.toString() ?? 'SUBMITTED',
+      paymentStatus: json['paymentStatus']?.toString() ?? 'PENDING',
+      accountabilityStatus: json['accountabilityStatus']?.toString() ?? 'PENDING',
+      createdAt: json['createdAt']?.toString() ?? json['submittedDate']?.toString() ?? '',
+      submittedDate: json['submittedDate']?.toString() ?? '',
+      neededBy: json['neededBy']?.toString() ?? '',
+      payeeName: json['beneficiary']?.toString() ??
+          json['payeeName']?.toString() ??
+          (json['vendor'] is Map ? json['vendor']['name']?.toString() : json['vendor']?.toString()) ??
+          '',
+      avatarUrl: json['avatarUrl']?.toString() ?? '',
       lineItems: (json['lineItems'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? const [],
-      currentApproverStage: json['currentApproverStage'] ?? json['statusLabel'] ?? '',
-      dueDate: json['dueDate'] ?? json['neededBy'] ?? '',
+      currentApproverStage: json['currentApproverStage']?.toString() ?? json['statusLabel']?.toString() ?? '',
+      statusLabel: json['statusLabel']?.toString() ?? '',
+      rejectionReason: json['rejectionReason']?.toString() ?? '',
+      dueDate: json['dueDate']?.toString() ?? json['neededBy']?.toString() ?? '',
       isRecurring: json['isRecurring'] == true,
       recurringInterval: json['recurringInterval']?.toString(),
-      nextRecurringDate: json['nextRecurringDate']?.toString(),
+      nextRecurringDate: json['nextRecurringDate']?.toString() ?? json['recurringNextDueAt']?.toString(),
       vendorName: json['vendorName']?.toString() ?? (json['vendor'] is Map ? json['vendor']['name']?.toString() : json['vendor']?.toString()) ?? '',
       isIntercompany: json['isIntercompany'] == true,
       attachments: (json['attachments'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? const [],
+      historyEvents: parsedEvents,
     );
   }
 }
