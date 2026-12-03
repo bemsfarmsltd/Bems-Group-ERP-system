@@ -9,6 +9,8 @@ interface ProjectInboxTriageViewProps {
   workItems: any[];
   sprints: any[];
   staffOptions: any[];
+  canAccept?: boolean;
+  canDismiss?: boolean;
   onPatchWorkItem: (id: string, patch: Record<string, any>) => Promise<void>;
   onSelectWorkItem: (item: any) => void;
 }
@@ -18,6 +20,8 @@ export default function ProjectInboxTriageView({
   workItems,
   sprints,
   staffOptions,
+  canAccept = true,
+  canDismiss = true,
   onPatchWorkItem,
   onSelectWorkItem,
 }: ProjectInboxTriageViewProps) {
@@ -119,46 +123,54 @@ export default function ProjectInboxTriageView({
             </p>
 
             {/* 1-Click Triage Action Strip */}
-            <div className="space-y-2">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">1-Click Triage Actions</div>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => onPatchWorkItem(selectedItem.id, { status: 'TODO', assigneeId: actorId })}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700"
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5" /> Accept &amp; Assign to Me
-                </button>
+            {(canAccept || canDismiss) && (
+              <div className="space-y-2">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">1-Click Triage Actions</div>
+                <div className="flex flex-wrap gap-2">
+                  {canAccept && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onPatchWorkItem(selectedItem.id, { status: 'TODO', assigneeId: actorId })}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" /> Accept &amp; Assign to Me
+                      </button>
 
-                {activeSprint && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onPatchWorkItem(selectedItem.id, { status: 'TODO', sprintId: activeSprint.id })
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-slate-800"
-                  >
-                    <ArrowRightCircle className="h-3.5 w-3.5 text-orange-400" /> Route to {activeSprint.name}
-                  </button>
-                )}
+                      {activeSprint && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onPatchWorkItem(selectedItem.id, { status: 'TODO', sprintId: activeSprint.id })
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-slate-800"
+                        >
+                          <ArrowRightCircle className="h-3.5 w-3.5 text-orange-400" /> Route to {activeSprint.name}
+                        </button>
+                      )}
 
-                <button
-                  type="button"
-                  onClick={() => onPatchWorkItem(selectedItem.id, { priority: 'URGENT', status: 'TODO' })}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700 hover:bg-red-100"
-                >
-                  <AlertTriangle className="h-3.5 w-3.5" /> Escalate Urgent
-                </button>
+                      <button
+                        type="button"
+                        onClick={() => onPatchWorkItem(selectedItem.id, { priority: 'URGENT', status: 'TODO' })}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700 hover:bg-red-100"
+                      >
+                        <AlertTriangle className="h-3.5 w-3.5" /> Escalate Urgent
+                      </button>
+                    </>
+                  )}
 
-                <button
-                  type="button"
-                  onClick={() => onPatchWorkItem(selectedItem.id, { status: 'ARCHIVED' })}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50"
-                >
-                  <Archive className="h-3.5 w-3.5" /> Decline / Archive
-                </button>
+                  {canDismiss && (
+                    <button
+                      type="button"
+                      onClick={() => onPatchWorkItem(selectedItem.id, { status: 'ARCHIVED' })}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50"
+                    >
+                      <Archive className="h-3.5 w-3.5" /> Decline / Archive
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
+            )}
 
             {/* Direct Reassign & Due Date */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100 text-xs">
@@ -168,13 +180,14 @@ export default function ProjectInboxTriageView({
                   <AssigneeAvatarChip name={selectedItem.assignee?.legalName} size={24} />
                   <select
                     value={selectedItem.assigneeId || ''}
+                    disabled={!canAccept}
                     onChange={(e) =>
                       onPatchWorkItem(selectedItem.id, {
                         assigneeId: e.target.value || null,
                         status: selectedItem.status === 'BACKLOG' ? 'TODO' : selectedItem.status,
                       })
                     }
-                    className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-semibold"
+                    className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-semibold disabled:opacity-60"
                   >
                     <option value="">Unassigned</option>
                     {staffOptions.map((s) => (
@@ -190,8 +203,9 @@ export default function ProjectInboxTriageView({
                 <input
                   type="date"
                   value={selectedItem.dueDate || ''}
+                  disabled={!canAccept}
                   onChange={(e) => onPatchWorkItem(selectedItem.id, { dueDate: e.target.value || null })}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-semibold"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-semibold disabled:opacity-60"
                 />
               </div>
             </div>

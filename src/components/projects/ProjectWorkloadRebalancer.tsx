@@ -8,6 +8,7 @@ interface ProjectWorkloadRebalancerProps {
   staffOptions: any[];
   workItems: any[];
   ecosystem: any;
+  canRebalance?: boolean;
   onPatchWorkItem: (id: string, patch: Record<string, any>) => Promise<void>;
   onSelectWorkItem: (item: any) => void;
 }
@@ -16,6 +17,7 @@ export default function ProjectWorkloadRebalancer({
   staffOptions,
   workItems,
   ecosystem,
+  canRebalance = true,
   onPatchWorkItem,
   onSelectWorkItem,
 }: ProjectWorkloadRebalancerProps) {
@@ -28,7 +30,7 @@ export default function ProjectWorkloadRebalancer({
   );
 
   const handleDropOnEmployee = async (employeeId: string | null) => {
-    if (!draggedId) return;
+    if (!canRebalance || !draggedId) return;
     const id = draggedId;
     setDraggedId(null);
     await onPatchWorkItem(id, { assigneeId: employeeId });
@@ -59,10 +61,10 @@ export default function ProjectWorkloadRebalancer({
           {unassigned.map((w) => (
             <div
               key={w.id}
-              draggable
-              onDragStart={() => setDraggedId(w.id)}
+              draggable={canRebalance}
+              onDragStart={() => canRebalance && setDraggedId(w.id)}
               onClick={() => onSelectWorkItem(w)}
-              className="cursor-grab rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 shadow-sm hover:border-orange-300 inline-flex items-center gap-1.5"
+              className={`${canRebalance ? 'cursor-grab' : 'cursor-pointer'} rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 shadow-sm hover:border-orange-300 inline-flex items-center gap-1.5`}
             >
               <IssueStatusIcon status={w.status} size={12} />
               <span className="font-mono text-slate-500">{w.itemKey}</span>
@@ -131,10 +133,10 @@ export default function ProjectWorkloadRebalancer({
                   {items.map((w) => (
                     <div
                       key={w.id}
-                      draggable
-                      onDragStart={() => setDraggedId(w.id)}
+                      draggable={canRebalance}
+                      onDragStart={() => canRebalance && setDraggedId(w.id)}
                       onClick={() => onSelectWorkItem(w)}
-                      className="cursor-grab rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:border-orange-300 inline-flex items-center gap-1.5"
+                      className={`${canRebalance ? 'cursor-grab' : 'cursor-pointer'} rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:border-orange-300 inline-flex items-center gap-1.5`}
                     >
                       <IssueStatusIcon status={w.status} size={12} />
                       <PriorityBars priority={w.priority} />

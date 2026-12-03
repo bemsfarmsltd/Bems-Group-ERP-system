@@ -23,6 +23,8 @@ interface ProjectPortfoliosOkrViewProps {
   projects: any[];
   subsidiaries?: any[];
   staffOptions?: any[];
+  canManagePortfolios?: boolean;
+  canManageGoals?: boolean;
   onOpenNewPortfolio: () => void;
   onOpenNewGoal: (portfolioId?: string) => void;
   onOpenNewProject?: (portfolioId?: string) => void;
@@ -53,6 +55,8 @@ export default function ProjectPortfoliosOkrView({
   projects,
   subsidiaries = [],
   staffOptions = [],
+  canManagePortfolios = true,
+  canManageGoals = true,
   onOpenNewPortfolio,
   onOpenNewGoal,
   onOpenNewProject,
@@ -228,15 +232,17 @@ export default function ProjectPortfoliosOkrView({
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onOpenNewPortfolio}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-orange-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-orange-700"
-          >
-            <Plus className="h-3.5 w-3.5" /> New Portfolio
-          </button>
-        </div>
+        {canManagePortfolios && (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onOpenNewPortfolio}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-orange-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-orange-700"
+            >
+              <Plus className="h-3.5 w-3.5" /> New Portfolio
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Executive Operational Telemetry Strip */}
@@ -338,13 +344,15 @@ export default function ProjectPortfoliosOkrView({
                         {pfAvgProgress}% <span className="text-[11px] font-bold text-emerald-700">({fmtNaira(pfBudget)})</span>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => onOpenNewGoal(pf.id)}
-                      className="inline-flex items-center gap-1 rounded-xl bg-orange-600 px-3 py-2 text-xs font-bold text-white hover:bg-orange-700"
-                    >
-                      <Plus className="h-3.5 w-3.5" /> Add Goal / OKR
-                    </button>
+                    {canManageGoals && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenNewGoal(pf.id)}
+                        className="inline-flex items-center gap-1 rounded-xl bg-orange-600 px-3 py-2 text-xs font-bold text-white hover:bg-orange-700"
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Add Goal / OKR
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -542,13 +550,15 @@ export default function ProjectPortfoliosOkrView({
                     {portfolioGoals.length === 0 ? (
                       <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-5 text-center text-xs text-slate-500 space-y-2">
                         <div>No operational goals inside this portfolio yet.</div>
-                        <button
-                          type="button"
-                          onClick={() => onOpenNewGoal(pf.id)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-white border border-slate-200 px-3 py-1.5 text-[11px] font-bold text-orange-700 hover:border-orange-300"
-                        >
-                          <Plus className="h-3 w-3" /> Add Goal / OKR to {pf.name}
-                        </button>
+                        {canManageGoals && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenNewGoal(pf.id)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-white border border-slate-200 px-3 py-1.5 text-[11px] font-bold text-orange-700 hover:border-orange-300"
+                          >
+                            <Plus className="h-3 w-3" /> Add Goal / OKR to {pf.name}
+                          </button>
+                        )}
                       </div>
                     ) : (
                       <div className="space-y-3">
