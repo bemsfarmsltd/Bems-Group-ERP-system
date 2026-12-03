@@ -12,6 +12,10 @@ import {
   FolderGit2,
   FolderTree,
   ChevronDown,
+  ChevronRight,
+  CheckCircle2,
+  Circle,
+  ListChecks,
   BookOpen,
   Rocket,
   ShieldAlert,
@@ -20,6 +24,11 @@ import {
 } from 'lucide-react';
 import { AssigneeAvatarChip } from './pmUiPrimitives';
 import ProjectMethodologyWorkspace, { getMethodologyTabs } from './ProjectMethodologyViews';
+import {
+  collectProjectSubtree,
+  getProjectRollupStats,
+  isCompletedWorkItemStatus,
+} from '@/lib/projects/project-tree';
 import ProductDocsStudio from './methodology/ProductDocsStudio';
 import ProductionAndIntegrationsHub from './methodology/ProductionAndIntegrationsHub';
 import ProjectResourceTimesheetHub from './methodology/ProjectResourceTimesheetHub';
@@ -106,6 +115,7 @@ export default function ProjectHubView({
   };
   const [showFundModal, setShowFundModal] = useState(false);
   const [myTasksOnly, setMyTasksOnly] = useState(false);
+  const [includeSubProjects, setIncludeSubProjects] = useState(true);
   const [showSubProjectModal, setShowSubProjectModal] = useState(false);
   const [savingTemplate, setSavingTemplate] = useState(false);
   const [templateSavedToast, setTemplateSavedToast] = useState<string | null>(null);
@@ -170,19 +180,51 @@ export default function ProjectHubView({
     setTabState('primary');
   }, [project.id, project.methodology]);
 
-  const projItems = useMemo(
+  useEffect(() => {
+    setIncludeSubProjects(true);
+  }, [project.id]);
+
+  const subtreeEntries = useMemo(
+    () => collectProjectSubtree(project.id, allProjects.length > 0 ? allProjects : [project]),
+    [project, allProjects]
+  );
+
+  const hasSubProjects = subtreeEntries.length > 1;
+  const descendantProjectCount = Math.max(0, subtreeEntries.length - 1);
+
+  const subtreeIdSet = useMemo(
+    () => new Set(subtreeEntries.map((entry) => entry.project.id)),
+    [subtreeEntries]
+  );
+
+  const directProjItems = useMemo(
     () => workItems.filter((w) => w.projectId === project.id),
     [workItems, project.id]
   );
 
+  const subtreeProjItems = useMemo(
+    () => workItems.filter((w) => subtreeIdSet.has(w.projectId)),
+    [workItems, subtreeIdSet]
+  );
+
+  const projItems = useMemo(
+    () => (includeSubProjects && hasSubProjects ? subtreeProjItems : directProjItems),
+    [includeSubProjects, hasSubProjects, subtreeProjItems, directProjItems]
+  );
+
+  const activeScopeIdSet = useMemo(
+    () => (includeSubProjects && hasSubProjects ? subtreeIdSet : new Set<string>([project.id])),
+    [includeSubProjects, hasSubProjects, subtreeIdSet, project.id]
+  );
+
   const projMilestones = useMemo(
-    () => milestones.filter((m) => m.projectId === project.id),
-    [milestones, project.id]
+    () => milestones.filter((m) => activeScopeIdSet.has(m.projectId)),
+    [milestones, activeScopeIdSet]
   );
 
   const projSprints = useMemo(
-    () => sprints.filter((s) => !s.projectId || s.projectId === project.id),
-    [sprints, project.id]
+    () => sprints.filter((s) => !s.projectId || activeScopeIdSet.has(s.projectId)),
+    [sprints, activeScopeIdSet]
   );
 
   const subProjects = useMemo(
@@ -207,36 +249,152 @@ export default function ProjectHubView({
   }, [allProjects, project.id, project.parentProjectId]);
 
   const currentDepth = ancestorChain.length; // 0 = Main Project, 1 = Sub-Project, 2 = Sub-Sub-Project...
-  const [subViewMode, setSubViewMode] = useState<'cards' | 'tree'>('cards');
+  const [subViewMode, setSubViewMode] = useState<'cards' | 'tree'>('tree');
   const [subSearch, setSubSearch] = useState('');
+  const [showTreeTasks, setShowTreeTasks] = useState(true);
+
+  const renderGroupedTaskList = (nodeProject: any) => {
+    const q = subSearch.trim().toLowerCase();
+    const directTasks = workItems.filter((w) => {
+      if (w.projectId !== nodeProject.id) return false;
+      if (!q) return true;
+      return (
+        String(w.title || '').toLowerCase().includes(q) ||
+        String(w.itemKey || '').toLowerCase().includes(q) ||
+        String(nodeProject.title || '').toLowerCase().includes(q) ||
+        String(nodeProject.projectCode || '').toLowerCase().includes(q)
+      );
+    });
+    if (!showTreeTasks) return null;
+    if (directTasks.length === 0) {
+      return (
+        <div className="mt-2 rounded-lg border border-dashed border-slate-200 bg-slate-50/70 px-3 py-2 text-[11px] text-slate-400">
+          No direct tasks under {nodeProject.title}.
+        </div>
+      );
+    }
+    return (
+      <div className="mt-2 rounded-xl border border-slate-200/80 bg-slate-50/60 overflow-hidden">
+        <div className="px-3 py-1.5 bg-slate-100/70 border-b border-slate-200/70 flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+          <span className="inline-flex items-center gap-1.5">
+            <ListChecks className="h-3 w-3 text-orange-600" />
+            Direct Tasks ({directTasks.length})
+          </span>
+          {onOpenNewIssue && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenNewIssue(nodeProject.id);
+              }}
+              className="inline-flex items-center gap-0.5 text-[10px] font-bold text-orange-700 hover:underline normal-case tracking-normal"
+            >
+              <Plus className="h-3 w-3" /> Add Task
+            </button>
+          )}
+        </div>
+        <div className="divide-y divide-slate-200/60">
+          {directTasks.map((item) => {
+            const done = isCompletedWorkItemStatus(item.status);
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSelectWorkItem(item)}
+                className="w-full text-left px-3 py-2 bg-white hover:bg-orange-50/50 transition flex items-center justify-between gap-2 text-xs"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  {done ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                  ) : (
+                    <Circle className="h-3.5 w-3.5 text-slate-300 shrink-0" />
+                  )}
+                  <span className="font-mono text-[10px] font-bold text-orange-700 shrink-0">
+                    {item.itemKey}
+                  </span>
+                  <span className={`font-semibold truncate ${done ? 'line-through text-slate-400' : 'text-slate-800'}`}>
+                    {item.title}
+                  </span>
+                </span>
+                <span className="flex items-center gap-1.5 shrink-0">
+                  {item.assignee?.legalName && (
+                    <span className="hidden sm:inline text-[10px] text-slate-500 truncate max-w-[120px]">
+                      {item.assignee.legalName}
+                    </span>
+                  )}
+                  <span className="rounded bg-slate-100 border border-slate-200 px-1.5 py-0.5 text-[9px] font-bold text-slate-600">
+                    {String(item.status || 'TODO').replace(/_/g, ' ')}
+                  </span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
 
   const renderTreeBranch = (parentId: string, level = 1): React.ReactNode => {
     if (level > 100) return null;
     const kids = allProjects.filter((p) => p.parentProjectId === parentId);
     if (kids.length === 0) return null;
     return (
-      <div className="space-y-1 pl-4 border-l border-slate-200 ml-2 mt-1">
+      <div className="space-y-3 pl-4 border-l-2 border-orange-100 ml-2.5 mt-3">
         {kids.map((kid) => {
-          const grandKidsCount = allProjects.filter((p) => p.parentProjectId === kid.id).length;
+          const kidRollup = getProjectRollupStats(kid.id, allProjects, workItems);
+          const hasChildren = kidRollup.directSubCount > 0;
           return (
-            <div key={kid.id}>
-              <button
-                type="button"
-                onClick={() => onOpenProjectHub?.(kid)}
-                className="w-full text-left flex items-center justify-between gap-2 rounded-lg border border-transparent hover:border-orange-200 hover:bg-orange-50/40 px-2.5 py-1.5 text-xs transition"
-              >
-                <span className="flex items-center gap-2 min-w-0">
-                  <span className="font-mono text-[10px] font-bold text-orange-700 shrink-0">{kid.projectCode}</span>
-                  <span className="font-bold text-slate-800 truncate">{kid.title}</span>
-                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-500">
+            <div
+              key={kid.id}
+              className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <span className="font-mono text-[10px] font-extrabold text-orange-700 shrink-0">
+                    {kid.projectCode}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onOpenProjectHub?.(kid)}
+                    className="text-sm font-black text-slate-900 hover:text-orange-700 truncate text-left"
+                  >
+                    {kid.title}
+                  </button>
+                  <span
+                    className={`rounded-md border px-1.5 py-0.5 text-[9px] font-extrabold uppercase ${
+                      METHODOLOGY_BADGE[String(kid.methodology || 'SCRUM').toUpperCase()] || METHODOLOGY_BADGE.SCRUM
+                    }`}
+                  >
                     L{currentDepth + level + 1} · {kid.methodology}
                   </span>
-                </span>
-                {grandKidsCount > 0 && (
-                  <span className="text-[10px] font-semibold text-slate-400 shrink-0">{grandKidsCount} sub</span>
-                )}
-              </button>
-              {grandKidsCount > 0 && renderTreeBranch(kid.id, level + 1)}
+                  <span className="rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                    {kidRollup.totalDoneCount}/{kidRollup.totalTaskCount} tasks
+                    {kidRollup.totalDescendantCount > 0
+                      ? ` (${kidRollup.directTaskCount} direct · ${kidRollup.totalDescendantCount} nested)`
+                      : ''}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {onOpenNewIssue && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenNewIssue(kid.id)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-bold text-slate-700 hover:border-orange-300 hover:bg-orange-50/40"
+                    >
+                      <Plus className="h-3 w-3" /> Task
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onOpenProjectHub?.(kid)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-slate-800"
+                  >
+                    Open Hub <ChevronRight className="h-3 w-3" />
+                  </button>
+                </div>
+              </div>
+              {renderGroupedTaskList(kid)}
+              {hasChildren && renderTreeBranch(kid.id, level + 1)}
             </div>
           );
         })}
@@ -584,6 +742,50 @@ export default function ProjectHubView({
       {/* Methodology-Specific Workspace Views */}
       {(tab === 'primary' || tab === 'secondary' || tab === 'tertiary') && (
         <>
+          {hasSubProjects && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-2xs">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setIncludeSubProjects(true)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                    includeSubProjects
+                      ? 'bg-orange-600 text-white shadow-2xs'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  <FolderTree className="h-3.5 w-3.5" />
+                  All in Tree ({subtreeProjItems.length} tasks · {descendantProjectCount} sub-project{descendantProjectCount === 1 ? '' : 's'})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIncludeSubProjects(false)}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                    !includeSubProjects
+                      ? 'bg-slate-900 text-white shadow-2xs'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  Direct Only ({directProjItems.length})
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-semibold text-slate-500">
+                  Grouped cleanly by project &amp; sub-project
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSubViewMode('tree');
+                    setTab('subprojects');
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1 text-[11px] font-bold text-orange-700 hover:bg-orange-100 transition"
+                >
+                  <FolderTree className="h-3 w-3" /> Task Tree View
+                </button>
+              </div>
+            </div>
+          )}
           {staffMode && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 shadow-2xs">
               <div className="flex items-center gap-1.5">
@@ -615,6 +817,7 @@ export default function ProjectHubView({
           )}
           <ProjectMethodologyWorkspace
             project={project}
+            subtreeProjects={includeSubProjects ? subtreeEntries : [{ project, depth: 0 }]}
             workItems={
               staffMode && myTasksOnly
                 ? projItems.filter((w: any) => w.assigneeId === actorId)
@@ -689,34 +892,47 @@ export default function ProjectHubView({
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm flex flex-wrap items-center justify-between gap-3">
             <div>
               <span className="inline-flex items-center gap-1 rounded-full bg-orange-50 border border-orange-200 px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-orange-700">
-                <FolderTree className="h-3 w-3" /> Level {currentDepth + 1} · {subProjects.length}/100 Direct Sub-Projects
+                <FolderTree className="h-3 w-3" /> Level {currentDepth + 1} · {subProjects.length} Direct ({descendantProjectCount} Total in Tree) · {subtreeProjItems.length} Tasks
               </span>
-              <h3 className="text-base font-black text-slate-900 mt-1">Sub-Projects under {project.title}</h3>
+              <h3 className="text-base font-black text-slate-900 mt-1">Project Tree &amp; Grouped Tasks under {project.title}</h3>
               <p className="text-xs text-slate-500">
-                Create up to 100 sub-projects per level and nest up to 100 layers deep (each with its own methodology &amp; repo).
+                Every project and sub-project displays its own direct tasks and nested sub-projects cleanly grouped without mixing them up.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <input
                 value={subSearch}
                 onChange={(e) => setSubSearch(e.target.value)}
-                placeholder="Search sub-projects..."
+                placeholder="Filter sub-projects or tasks..."
                 className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs"
               />
-              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
+              {subViewMode === 'tree' && (
                 <button
                   type="button"
-                  onClick={() => setSubViewMode('cards')}
-                  className={`rounded-md px-2.5 py-1 ${subViewMode === 'cards' ? 'bg-slate-900 text-white' : 'text-slate-600'}`}
+                  onClick={() => setShowTreeTasks((v) => !v)}
+                  className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${
+                    showTreeTasks
+                      ? 'border-orange-200 bg-orange-50 text-orange-700'
+                      : 'border-slate-200 bg-white text-slate-600'
+                  }`}
                 >
-                  Cards
+                  {showTreeTasks ? 'Tasks Visible' : 'Show Tasks'}
                 </button>
+              )}
+              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
                 <button
                   type="button"
                   onClick={() => setSubViewMode('tree')}
                   className={`rounded-md px-2.5 py-1 ${subViewMode === 'tree' ? 'bg-slate-900 text-white' : 'text-slate-600'}`}
                 >
                   Tree
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSubViewMode('cards')}
+                  className={`rounded-md px-2.5 py-1 ${subViewMode === 'cards' ? 'bg-slate-900 text-white' : 'text-slate-600'}`}
+                >
+                  Cards
                 </button>
               </div>
               {currentDepth < 99 && subProjects.length < 100 && (
@@ -749,10 +965,26 @@ export default function ProjectHubView({
               )}
             </div>
           ) : subViewMode === 'tree' ? (
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-              <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 mb-2">
-                Recursive Project Tree · {project.projectCode} {project.title}
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-xs font-extrabold text-orange-700">{project.projectCode}</span>
+                  <span className="text-sm font-black text-slate-900">{project.title}</span>
+                  <span className="rounded-full bg-orange-50 border border-orange-200 px-2 py-0.5 text-[10px] font-bold text-orange-700">
+                    {subtreeProjItems.filter((w) => isCompletedWorkItemStatus(w.status)).length}/{subtreeProjItems.length} total tasks
+                  </span>
+                </div>
+                {onOpenNewIssue && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenNewIssue(project.id)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:border-orange-300"
+                  >
+                    <Plus className="h-3 w-3" /> Add Direct Task
+                  </button>
+                )}
               </div>
+              {renderGroupedTaskList(project)}
               {renderTreeBranch(project.id, 1)}
             </div>
           ) : (
@@ -764,10 +996,9 @@ export default function ProjectHubView({
                   String(sp.projectCode || '').toLowerCase().includes(subSearch.toLowerCase())
                 )
                 .map((sp) => {
-                  const spItems = workItems.filter((w) => w.projectId === sp.id);
-                  const spDone = spItems.filter((w) => w.status === 'DONE').length;
-                  const spPct = spItems.length > 0 ? Math.round((spDone / spItems.length) * 100) : 0;
-                  const nestedCount = allProjects.filter((p) => p.parentProjectId === sp.id).length;
+                  const spRollup = getProjectRollupStats(sp.id, allProjects, workItems);
+                  const spPct = spRollup.progressPct;
+                  const nestedCount = spRollup.totalDescendantCount;
                   return (
                     <div
                       key={sp.id}
@@ -800,7 +1031,10 @@ export default function ProjectHubView({
                         )}
                         <div>
                           <div className="flex justify-between text-[10px] font-bold text-slate-500 mb-1">
-                            <span>Delivery ({spDone}/{spItems.length} issues)</span>
+                            <span>
+                              Delivery ({spRollup.totalDoneCount}/{spRollup.totalTaskCount} issues
+                              {nestedCount > 0 ? ` · ${spRollup.directTaskCount} direct` : ''})
+                            </span>
                             <span>{spPct}%</span>
                           </div>
                           <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
@@ -1026,7 +1260,7 @@ export default function ProjectHubView({
                   count: (timeEntries || []).filter((t: any) => t.projectId === project.id || t.project?.id === project.id).length,
                   icon: Clock,
                 },
-                { id: 'subprojects', label: 'Sub-Projects', count: subProjects.length, icon: FolderTree },
+                { id: 'subprojects', label: 'Sub-Projects', count: descendantProjectCount, icon: FolderTree },
                 ...(!staffMode ? [{ id: 'finance', label: 'Finance & Burn', count: projExpenditures.length, icon: DollarSign }] : []),
                 ...(!isRegularStaff ? [{ id: 'staff', label: 'Staff & Leave', count: (project.members || []).length, icon: Users }] : []),
                 ...(!staffMode ? [{ id: 'kpi', label: 'Strategic KPIs', icon: Award }] : []),

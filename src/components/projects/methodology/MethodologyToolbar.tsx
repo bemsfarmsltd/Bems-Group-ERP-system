@@ -324,6 +324,7 @@ export default function MethodologyToolbar({
               className="appearance-none bg-transparent font-semibold text-slate-800 outline-none cursor-pointer pr-1"
             >
               <option value="NONE">None</option>
+              <option value="PROJECT">Sub-Project</option>
               <option value="ASSIGNEE">Assignee</option>
               <option value="PRIORITY">Priority</option>
               <option value="TYPE">Issue Type</option>

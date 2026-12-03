@@ -14,11 +14,13 @@ import {
 } from './methodology/types';
 import MethodologyToolbar from './methodology/MethodologyToolbar';
 import JiraIssueSidePanel from './methodology/JiraIssueSidePanel';
+import JiraBoardEngine from './methodology/JiraBoardEngine';
 import ScrumWorkspace from './methodology/ScrumWorkspace';
 import KanbanWorkspace from './methodology/KanbanWorkspace';
 import AgileWorkspace from './methodology/AgileWorkspace';
 import WaterfallWorkspace from './methodology/WaterfallWorkspace';
 import HybridWorkspace from './methodology/HybridWorkspace';
+import type { OrderedSubtreeEntry } from '@/lib/projects/project-tree';
 import {
   ProjectInteractiveCalendarView,
   ProjectDraggableTimelineView,
@@ -29,6 +31,7 @@ export type UniversalViewOverride = 'METHODOLOGY' | 'CALENDAR' | 'TIMELINE' | 'C
 
 export interface MethodologyWorkspaceProps {
   project: any;
+  subtreeProjects?: OrderedSubtreeEntry[];
   workItems: any[];
   milestones: any[];
   sprints: any[];
@@ -87,10 +90,11 @@ export function getMethodologyTabs(methodology: string, counts: { issues: number
 }
 
 export default function ProjectMethodologyWorkspace(props: MethodologyWorkspaceProps) {
-  const { project, workItems, milestones, sprints, releases, staffOptions, timeEntries, savedViews, automationRules, projFinance, depEdges, subView, onPatchWorkItem, onOpenNewIssue, onRefresh } = props;
+  const { project, subtreeProjects = [], workItems, milestones, sprints, releases, staffOptions, timeEntries, savedViews, automationRules, projFinance, depEdges, subView, onPatchWorkItem, onOpenNewIssue, onRefresh } = props;
 
+  const hasSubProjects = subtreeProjects.length > 1;
   const [filters, setFilters] = useState<BoardFilterState>(DEFAULT_FILTERS);
-  const [swimlane, setSwimlane] = useState<SwimlaneMode>('NONE');
+  const [swimlane, setSwimlane] = useState<SwimlaneMode>(() => (hasSubProjects ? 'PROJECT' : 'NONE'));
   const [cardPrefs, setCardPrefs] = useState<CardDisplayPrefs>(DEFAULT_CARD_PREFS);
   const [inspectedItemId, setInspectedItemId] = useState<string | null>(null);
   const [viewOverride, setViewOverride] = useState<UniversalViewOverride>('METHODOLOGY');
@@ -98,6 +102,15 @@ export default function ProjectMethodologyWorkspace(props: MethodologyWorkspaceP
   React.useEffect(() => {
     setViewOverride('METHODOLOGY');
   }, [subView, project?.id]);
+
+  React.useEffect(() => {
+    setSwimlane(hasSubProjects ? 'PROJECT' : 'NONE');
+  }, [project?.id, hasSubProjects]);
+
+  const subtreeIdSet = useMemo(
+    () => new Set(subtreeProjects.length > 0 ? subtreeProjects.map((e) => e.project.id) : [project.id]),
+    [subtreeProjects, project.id]
+  );
 
   const columns = useMemo(() => parseWorkflowColumns(project), [project]);
   const filteredItems = useMemo(() => applyBoardFilters(workItems, filters), [workItems, filters]);
@@ -107,16 +120,17 @@ export default function ProjectMethodologyWorkspace(props: MethodologyWorkspaceP
   );
 
   const projSprints = useMemo(
-    () => sprints.filter((s) => !s.projectId || s.projectId === project.id),
-    [sprints, project.id]
+    () => sprints.filter((s) => !s.projectId || subtreeIdSet.has(s.projectId)),
+    [sprints, subtreeIdSet]
   );
   const projMilestones = useMemo(
-    () => milestones.filter((m) => m.projectId === project.id),
-    [milestones, project.id]
+    () => milestones.filter((m) => subtreeIdSet.has(m.projectId)),
+    [milestones, subtreeIdSet]
   );
 
   const handleQuickCreateInline = async (payload: {
     title: string;
+    projectId?: string;
     status?: string;
     itemType?: string;
     sprintId?: string;
@@ -128,7 +142,7 @@ export default function ProjectMethodologyWorkspace(props: MethodologyWorkspaceP
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'CREATE_WORK_ITEM',
-        projectId: project.id,
+        projectId: payload.projectId || project.id,
         title: payload.title,
         status: payload.status || 'TODO',
         itemType: payload.itemType || 'TASK',
@@ -152,6 +166,7 @@ export default function ProjectMethodologyWorkspace(props: MethodologyWorkspaceP
 
   const sharedProps = {
     project,
+    subtreeProjects,
     workItems: filteredItems,
     milestones,
     sprints,
@@ -229,6 +244,33 @@ export default function ProjectMethodologyWorkspace(props: MethodologyWorkspaceP
           onPatchWorkItem={onPatchWorkItem}
           onRefresh={onRefresh}
         />
+      ) : swimlane === 'PROJECT' && subView === 'primary' && m !== 'SCRUM' && hasSubProjects ? (
+        <div className="space-y-3">
+          <div className="rounded-xl border border-orange-200 bg-orange-50/60 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-bold text-slate-800">
+              Grouped Sub-Project Board · Showing all tasks under <strong className="text-orange-700">{project.title}</strong> and its {subtreeProjects.length - 1} nested sub-project{subtreeProjects.length - 1 === 1 ? '' : 's'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setSwimlane('NONE')}
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:border-orange-300"
+            >
+              Switch to {m} View
+            </button>
+          </div>
+          <JiraBoardEngine
+            items={filteredItems}
+            columns={columns}
+            swimlane="PROJECT"
+            milestones={projMilestones}
+            subtreeProjects={subtreeProjects}
+            rootProjectId={project.id}
+            cardPrefs={cardPrefs}
+            onSelectWorkItem={(item: any) => setInspectedItemId(item.id)}
+            onPatchWorkItem={sharedProps.onPatchWorkItem}
+            onQuickCreateInline={handleQuickCreateInline}
+          />
+        </div>
       ) : (
         <>
           {m === 'SCRUM' && <ScrumWorkspace {...sharedProps} />}

@@ -729,6 +729,12 @@ export default function StaffProjectsPortalClient() {
                   workItems={filteredWorkItems}
                   ecosystem={null}
                   onOpenProjectHub={(proj) => setSelectedProjectHubId(proj.id)}
+                  onSelectWorkItem={(item) => setSelectedWorkItemId(item.id)}
+                  onOpenNewIssue={(projectId) => {
+                    if (!isTeamLead) return;
+                    setCreateDefaults({ projectId });
+                    setShowCreateModal(true);
+                  }}
                   onOpenNewProject={() => { if (isTeamLead) setShowCreateModal(true); }}
                   onPatchProject={async () => {}}
                 />

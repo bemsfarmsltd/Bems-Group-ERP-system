@@ -38,14 +38,36 @@ export default function ScrumWorkspace(props: DeepMethodologyProps) {
     onRefresh,
   } = props;
 
+  const subtreeEntries = props.subtreeProjects || [];
+  const hasSubProjects = subtreeEntries.length > 1;
+  const subtreeIdSet = useMemo(() => {
+    const ids = new Set<string>([project.id]);
+    subtreeEntries.forEach((entry) => ids.add(entry.project.id));
+    return ids;
+  }, [project.id, subtreeEntries]);
+
+  const projectCodeById = useMemo(() => {
+    const map = new Map<string, string>();
+    subtreeEntries.forEach((entry) => {
+      if (entry.project?.id) map.set(entry.project.id, entry.project.projectCode || entry.project.title || '');
+    });
+    return map;
+  }, [subtreeEntries]);
+
   const projSprints = useMemo(
-    () => sprints.filter((s) => !s.projectId || s.projectId === project.id),
-    [sprints, project.id]
+    () => sprints.filter((s) => !s.projectId || subtreeIdSet.has(s.projectId)),
+    [sprints, subtreeIdSet]
   );
   const defaultSprint =
     projSprints.find((s) => s.status === 'ACTIVE') || projSprints.find((s) => s.status === 'PLANNED') || null;
 
-  const [selectedSprintId, setSelectedSprintId] = useState<string>(defaultSprint?.id || '');
+  const [selectedSprintId, setSelectedSprintId] = useState<string>(
+    hasSubProjects ? '__ALL__' : defaultSprint?.id || ''
+  );
+
+  React.useEffect(() => {
+    setSelectedSprintId(hasSubProjects ? '__ALL__' : defaultSprint?.id || '');
+  }, [project.id, hasSubProjects]);
   const [selectedEpicId, setSelectedEpicId] = useState<string>('');
   const [standupMode, setStandupMode] = useState(false);
   const [standupMemberIdx, setStandupMemberIdx] = useState(0);
@@ -82,12 +104,13 @@ export default function ScrumWorkspace(props: DeepMethodologyProps) {
   const [saving, setSaving] = useState(false);
 
   const currentSprint = useMemo(() => {
+    if (selectedSprintId === '__ALL__') return null;
     if (selectedSprintId) {
       const f = projSprints.find((s) => s.id === selectedSprintId);
       if (f) return f;
     }
-    return defaultSprint;
-  }, [projSprints, selectedSprintId, defaultSprint]);
+    return hasSubProjects ? null : defaultSprint;
+  }, [projSprints, selectedSprintId, defaultSprint, hasSubProjects]);
 
   const epics = useMemo(
     () => workItems.filter((w) => String(w.itemType || '').toUpperCase() === 'EPIC'),
@@ -100,8 +123,11 @@ export default function ScrumWorkspace(props: DeepMethodologyProps) {
   }, [workItems, selectedEpicId]);
 
   const sprintItems = useMemo(
-    () => (currentSprint ? epicFilteredItems.filter((w) => w.sprintId === currentSprint.id) : epicFilteredItems),
-    [epicFilteredItems, currentSprint]
+    () =>
+      selectedSprintId === '__ALL__' || !currentSprint
+        ? epicFilteredItems
+        : epicFilteredItems.filter((w) => w.sprintId === currentSprint.id),
+    [epicFilteredItems, currentSprint, selectedSprintId]
   );
   const backlogItems = useMemo(
     () => epicFilteredItems.filter((w) => !w.sprintId),
@@ -130,7 +156,10 @@ export default function ScrumWorkspace(props: DeepMethodologyProps) {
     return sprintItems;
   }, [sprintItems, standupMode, currentSpeaker]);
 
-  const sprintColumns = useMemo(() => columns.filter((c) => c.key !== 'BACKLOG'), [columns]);
+  const sprintColumns = useMemo(() => {
+    const hasBacklogItems = boardItems.some((w) => w.status === 'BACKLOG');
+    return hasBacklogItems ? columns : columns.filter((c) => c.key !== 'BACKLOG');
+  }, [columns, boardItems]);
   const committedPts = sprintItems.reduce((s, w) => s + Number(w.storyPoints || 0), 0);
   const completedPts = sprintItems.filter((w) => w.status === 'DONE').reduce((s, w) => s + Number(w.storyPoints || 0), 0);
   const pct = committedPts > 0 ? Math.round((completedPts / committedPts) * 100) : 0;
@@ -203,42 +232,61 @@ export default function ScrumWorkspace(props: DeepMethodologyProps) {
             <span className="inline-flex items-center gap-1 rounded-md bg-orange-50 border border-orange-200 px-2 py-0.5 text-[10px] font-bold text-orange-700 shrink-0">
               <Flame className="h-3 w-3" /> SCRUM SPRINT
             </span>
-            {currentSprint ? (
+            {projSprints.length > 0 ? (
               <>
                 <select
-                  value={currentSprint.id}
+                  value={currentSprint ? currentSprint.id : '__ALL__'}
                   onChange={(e) => setSelectedSprintId(e.target.value)}
                   className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-bold text-slate-800 outline-none"
                 >
-                  {projSprints.map((sp) => (
-                    <option key={sp.id} value={sp.id}>{sp.name} ({sp.status})</option>
-                  ))}
+                  <option value="__ALL__">
+                    All {hasSubProjects ? 'Tree ' : ''}Tasks ({epicFilteredItems.length})
+                  </option>
+                  {projSprints.map((sp) => {
+                    const pCode = sp.projectId && sp.projectId !== project.id ? projectCodeById.get(sp.projectId) : '';
+                    return (
+                      <option key={sp.id} value={sp.id}>
+                        {pCode ? `[${pCode}] ` : ''}{sp.name} ({sp.status})
+                      </option>
+                    );
+                  })}
                 </select>
-                <span className="text-xs font-semibold text-slate-600">
-                  {completedPts}/{committedPts} pts ({pct}%) ·{' '}
-                  {daysLeft === null ? '—' : daysLeft < 0 ? `${Math.abs(daysLeft)}d overdue` : `${daysLeft}d left`}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingSprint(currentSprint);
-                    setSprintForm({
-                      name: currentSprint.name,
-                      goal: currentSprint.goal || '',
-                      startDate: String(currentSprint.startDate || '').slice(0, 10),
-                      endDate: String(currentSprint.endDate || '').slice(0, 10),
-                      capacityPoints: String(currentSprint.capacityPoints || 40),
-                    });
-                    setShowSprintModal(true);
-                  }}
-                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-600 hover:text-orange-700"
-                >
-                  <Edit3 className="h-3 w-3" /> Edit
-                </button>
+                {currentSprint ? (
+                  <>
+                    <span className="text-xs font-semibold text-slate-600">
+                      {completedPts}/{committedPts} pts ({pct}%) ·{' '}
+                      {daysLeft === null ? '—' : daysLeft < 0 ? `${Math.abs(daysLeft)}d overdue` : `${daysLeft}d left`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingSprint(currentSprint);
+                        setSprintForm({
+                          name: currentSprint.name,
+                          goal: currentSprint.goal || '',
+                          startDate: String(currentSprint.startDate || '').slice(0, 10),
+                          endDate: String(currentSprint.endDate || '').slice(0, 10),
+                          capacityPoints: String(currentSprint.capacityPoints || 40),
+                        });
+                        setShowSprintModal(true);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-600 hover:text-orange-700"
+                    >
+                      <Edit3 className="h-3 w-3" /> Edit
+                    </button>
+                  </>
+                ) : (
+                  <span className="text-xs font-semibold text-slate-600">
+                    Showing all {sprintItems.length} task{sprintItems.length === 1 ? '' : 's'}
+                    {hasSubProjects ? ` across ${subtreeEntries.length} grouped projects` : ''}
+                  </span>
+                )}
               </>
             ) : (
               <span className="text-xs font-semibold text-slate-600">
-                {props.canManage !== false ? (
+                {hasSubProjects ? (
+                  <>Showing all <strong>{sprintItems.length}</strong> tasks across <strong>{subtreeEntries.length}</strong> grouped projects.</>
+                ) : props.canManage !== false ? (
                   <>No active sprint — click <strong>+ New Sprint</strong> to timebox stories &amp; track velocity.</>
                 ) : (
                   <>No active sprint yet.</>
@@ -348,6 +396,8 @@ export default function ScrumWorkspace(props: DeepMethodologyProps) {
           columns={sprintColumns}
           swimlane={swimlane}
           milestones={milestones}
+          subtreeProjects={props.subtreeProjects}
+          rootProjectId={project.id}
           cardPrefs={cardPrefs}
           defaultSprintId={currentSprint?.id}
           onSelectWorkItem={onSelectWorkItem}

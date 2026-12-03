@@ -1,6 +1,8 @@
+import { formatTreeLaneLabel, type OrderedSubtreeEntry } from '@/lib/projects/project-tree';
+
 export type MethodologyKey = 'SCRUM' | 'KANBAN' | 'AGILE' | 'WATERFALL' | 'HYBRID';
 
-export type SwimlaneMode = 'NONE' | 'ASSIGNEE' | 'PRIORITY' | 'TYPE' | 'MILESTONE';
+export type SwimlaneMode = 'NONE' | 'PROJECT' | 'ASSIGNEE' | 'PRIORITY' | 'TYPE' | 'MILESTONE';
 export type CardDensity = 'COMPACT' | 'DETAILED';
 
 export interface WorkflowColumn {
@@ -153,12 +155,38 @@ export function applyBoardFilters(items: any[], filters: BoardFilterState): any[
 export function groupItemsBySwimlane(
   items: any[],
   mode: SwimlaneMode,
-  milestones: any[]
-): Array<{ key: string; label: string; badge?: string; items: any[] }> {
+  milestones: any[],
+  subtreeProjects: OrderedSubtreeEntry[] = []
+): Array<{ key: string; label: string; badge?: string; projectId?: string; depth?: number; items: any[] }> {
   if (mode === 'NONE') {
     return [{ key: 'ALL', label: 'All Work Items', items }];
   }
-  const map = new Map<string, { label: string; badge?: string; items: any[] }>();
+  const map = new Map<string, { label: string; badge?: string; projectId?: string; depth?: number; items: any[] }>();
+  if (mode === 'PROJECT') {
+    if (subtreeProjects.length > 0) {
+      subtreeProjects.forEach((entry) => {
+        map.set(entry.project.id, {
+          label: formatTreeLaneLabel(entry),
+          badge: entry.depth === 0 ? 'MAIN' : `L${entry.depth + 1}`,
+          projectId: entry.project.id,
+          depth: entry.depth,
+          items: [],
+        });
+      });
+    }
+    items.forEach((w) => {
+      const k = w.projectId || 'UNASSIGNED_PROJECT';
+      if (!map.has(k)) {
+        const projCode = w.project?.projectCode ? `${w.project.projectCode} · ` : '';
+        const projTitle = w.project?.title || 'Project';
+        map.set(k, { label: `${projCode}${projTitle}`, projectId: w.projectId || undefined, depth: 0, items: [] });
+      }
+      map.get(k)!.items.push(w);
+    });
+    return Array.from(map.entries())
+      .map(([key, val]) => ({ key, ...val }))
+      .filter((g) => g.items.length > 0 || subtreeProjects.length > 0);
+  }
   if (mode === 'PRIORITY') {
     ['URGENT', 'HIGH', 'MEDIUM', 'LOW'].forEach((pr) =>
       map.set(pr, { label: pr === 'URGENT' ? 'Expedite · Urgent' : `${pr} Priority`, badge: pr, items: [] })
@@ -196,6 +224,7 @@ export function groupItemsBySwimlane(
 
 export interface DeepMethodologyProps {
   project: any;
+  subtreeProjects?: OrderedSubtreeEntry[];
   workItems: any[];
   milestones: any[];
   sprints: any[];
@@ -215,6 +244,7 @@ export interface DeepMethodologyProps {
   onPatchWorkItem: (id: string, patch: Record<string, any>) => Promise<void>;
   onQuickCreateInline: (payload: {
     title: string;
+    projectId?: string;
     status?: string;
     itemType?: string;
     sprintId?: string;

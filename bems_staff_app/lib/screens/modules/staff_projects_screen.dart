@@ -27,6 +27,7 @@ class _StaffProjectsScreenState extends State<StaffProjectsScreen> {
   // Project Hub Drill-Down
   Map<String, dynamic>? _activeHubProject;
   int _hubSubTab = 0; // 0: Board, 1: Milestones & Sprints, 2: Timesheets, 3: BEMS Slack
+  bool _includeSubProjects = true;
 
   // Board & Task Filters
   bool _boardView = true;
@@ -718,11 +719,134 @@ class _StaffProjectsScreenState extends State<StaffProjectsScreen> {
     );
   }
 
+  bool _isCompletedStatus(dynamic status) {
+    final s = (status ?? '').toString().toUpperCase();
+    return s == 'DONE' || s == 'ACCEPTED' || s == 'CLOSED' || s == 'COMPLETED' || s == 'DEPLOYED';
+  }
+
+  Map<String, dynamic>? _findProjectById(String? id) {
+    if (id == null || id.isEmpty) return null;
+    for (final raw in _projects) {
+      final p = raw as Map<String, dynamic>;
+      if (p['id']?.toString() == id) return p;
+    }
+    return null;
+  }
+
+  List<Map<String, dynamic>> _collectSubtreeProjects(String rootId) {
+    final byId = <String, Map<String, dynamic>>{};
+    final childrenByParent = <String, List<Map<String, dynamic>>>{};
+    for (final raw in _projects) {
+      final p = raw as Map<String, dynamic>;
+      final id = p['id']?.toString();
+      if (id == null || id.isEmpty) continue;
+      byId[id] = p;
+      final parentId = p['parentProjectId']?.toString();
+      if (parentId != null && parentId.isNotEmpty) {
+        childrenByParent.putIfAbsent(parentId, () => []).add(p);
+      }
+    }
+    for (final list in childrenByParent.values) {
+      list.sort((a, b) => (a['projectCode'] ?? a['title'] ?? '')
+          .toString()
+          .compareTo((b['projectCode'] ?? b['title'] ?? '').toString()));
+    }
+    final root = byId[rootId];
+    if (root == null) return [];
+    final visited = <String>{};
+    final result = <Map<String, dynamic>>[];
+
+    void visit(Map<String, dynamic> node, int depth) {
+      final id = node['id']?.toString() ?? '';
+      if (id.isEmpty || visited.contains(id) || depth > 100) return;
+      visited.add(id);
+      result.add({'project': node, 'depth': depth});
+      for (final child in childrenByParent[id] ?? const <Map<String, dynamic>>[]) {
+        visit(child, depth + 1);
+      }
+    }
+
+    visit(root, 0);
+    return result;
+  }
+
+  List<Map<String, dynamic>> _buildOrderedProjectForest() {
+    final ids = _projects
+        .map((raw) => (raw as Map<String, dynamic>)['id']?.toString() ?? '')
+        .where((id) => id.isNotEmpty)
+        .toSet();
+    final roots = _projects.cast<Map<String, dynamic>>().where((p) {
+      final parentId = p['parentProjectId']?.toString();
+      return parentId == null || parentId.isEmpty || !ids.contains(parentId);
+    }).toList()
+      ..sort((a, b) => (a['projectCode'] ?? a['title'] ?? '')
+          .toString()
+          .compareTo((b['projectCode'] ?? b['title'] ?? '').toString()));
+
+    final seen = <String>{};
+    final ordered = <Map<String, dynamic>>[];
+    for (final r in roots) {
+      final rid = r['id']?.toString() ?? '';
+      for (final entry in _collectSubtreeProjects(rid)) {
+        final eid = (entry['project'] as Map<String, dynamic>)['id']?.toString() ?? '';
+        if (eid.isNotEmpty && seen.add(eid)) {
+          ordered.add(entry);
+        }
+      }
+    }
+    for (final raw in _projects.cast<Map<String, dynamic>>()) {
+      final eid = raw['id']?.toString() ?? '';
+      if (eid.isNotEmpty && seen.add(eid)) {
+        ordered.add({'project': raw, 'depth': 0});
+      }
+    }
+    return ordered;
+  }
+
   Widget _buildProjectHubView(Map<String, dynamic> proj) {
     final pid = proj['id'].toString();
     final methodology = (proj['methodology'] ?? 'SCRUM').toString().toUpperCase();
+    final subtreeEntries = _collectSubtreeProjects(pid);
+    final hasSubProjects = subtreeEntries.length > 1;
+    final subtreeIds = subtreeEntries
+        .map((e) => (e['project'] as Map<String, dynamic>)['id']?.toString() ?? '')
+        .where((id) => id.isNotEmpty)
+        .toSet();
+    final directCount = _workItems.where((w) => w['projectId']?.toString() == pid).length;
+    final subtreeCount = _workItems.where((w) => subtreeIds.contains(w['projectId']?.toString())).length;
+    final parentProj = _findProjectById(proj['parentProjectId']?.toString());
+
     return Column(
       children: [
+        if (parentProj != null)
+          Container(
+            width: double.infinity,
+            color: const Color(0xFFF8FAFC),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            child: InkWell(
+              onTap: () {
+                setState(() {
+                  _activeHubProject = parentProj;
+                  _hubSubTab = 0;
+                  _includeSubProjects = true;
+                  _selectedChatProjectId = parentProj['id'].toString();
+                });
+              },
+              child: Row(
+                children: [
+                  const Icon(Icons.subdirectory_arrow_left, size: 14, color: Color(0xFFEA580C)),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Parent: ${parentProj['projectCode'] ?? ''} · ${parentProj['title'] ?? ''}',
+                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF334155)),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         Container(
           color: Colors.white,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -751,6 +875,50 @@ class _StaffProjectsScreenState extends State<StaffProjectsScreen> {
             ),
           ),
         ),
+        if (hasSubProjects)
+          Container(
+            width: double.infinity,
+            color: const Color(0xFFF8FAFC),
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  ChoiceChip(
+                    label: Text(
+                      'All in Tree ($subtreeCount tasks · ${subtreeEntries.length - 1} sub)',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: _includeSubProjects ? Colors.white : const Color(0xFF334155),
+                      ),
+                    ),
+                    selected: _includeSubProjects,
+                    selectedColor: _brandColor,
+                    backgroundColor: Colors.white,
+                    side: const BorderSide(color: Color(0xFFE2E8F0)),
+                    onSelected: (_) => setState(() => _includeSubProjects = true),
+                  ),
+                  const SizedBox(width: 8),
+                  ChoiceChip(
+                    label: Text(
+                      'Direct Only ($directCount)',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: !_includeSubProjects ? Colors.white : const Color(0xFF334155),
+                      ),
+                    ),
+                    selected: !_includeSubProjects,
+                    selectedColor: const Color(0xFF0F172A),
+                    backgroundColor: Colors.white,
+                    side: const BorderSide(color: Color(0xFFE2E8F0)),
+                    onSelected: (_) => setState(() => _includeSubProjects = false),
+                  ),
+                ],
+              ),
+            ),
+          ),
         const Divider(height: 1),
         Expanded(
           child: IndexedStack(
@@ -849,30 +1017,61 @@ class _StaffProjectsScreenState extends State<StaffProjectsScreen> {
     if (_projects.isEmpty) {
       return const Center(child: Text('No projects assigned to you yet.'));
     }
+    final orderedForest = _buildOrderedProjectForest();
     return RefreshIndicator(
       onRefresh: _loadData,
       child: ListView.builder(
         padding: const EdgeInsets.all(16),
-        itemCount: _projects.length,
+        itemCount: orderedForest.length,
         itemBuilder: (_, i) {
-          final p = _projects[i] as Map<String, dynamic>;
+          final entry = orderedForest[i];
+          final p = entry['project'] as Map<String, dynamic>;
+          final depth = (entry['depth'] as int?) ?? 0;
+          final pid = p['id']?.toString() ?? '';
           final members = (p['members'] as List?) ?? [];
           final me = members.cast<Map<String, dynamic>?>().firstWhere((m) => m?['employeeId'] == widget.user.id, orElse: () => null);
-          final pItems = _workItems.where((w) => w['projectId'] == p['id']).toList();
-          final doneCount = pItems.where((w) => w['status'] == 'DONE' || w['status'] == 'ACCEPTED').length;
+          final subtreeEntries = _collectSubtreeProjects(pid);
+          final subtreeIds = subtreeEntries
+              .map((e) => (e['project'] as Map<String, dynamic>)['id']?.toString() ?? '')
+              .where((id) => id.isNotEmpty)
+              .toSet();
+          final descendantCount = subtreeEntries.length > 1 ? subtreeEntries.length - 1 : 0;
+          final directItems = _workItems.where((w) => w['projectId']?.toString() == pid).toList();
+          final pItems = _workItems.where((w) => subtreeIds.contains(w['projectId']?.toString())).toList();
+          final doneCount = pItems.where((w) => _isCompletedStatus(w['status'])).length;
           final pct = pItems.isNotEmpty ? (doneCount / pItems.length) : 0.0;
+          final parentProj = _findProjectById(p['parentProjectId']?.toString());
 
           return Container(
-            margin: const EdgeInsets.only(bottom: 12),
+            margin: EdgeInsets.only(bottom: 12, left: (depth.clamp(0, 3) * 12).toDouble()),
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: const Color(0xFFE2E8F0)),
+              border: Border.all(
+                color: depth > 0 ? const Color(0xFFFED7AA) : const Color(0xFFE2E8F0),
+              ),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (parentProj != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.subdirectory_arrow_right, size: 13, color: Color(0xFFEA580C)),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            'Sub-Project (L${depth + 1}) under ${parentProj['projectCode'] ?? ''} · ${parentProj['title'] ?? ''}',
+                            style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFFEA580C)),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 Row(
                   children: [
                     Text(
@@ -888,8 +1087,28 @@ class _StaffProjectsScreenState extends State<StaffProjectsScreen> {
                         style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFF334155)),
                       ),
                     ),
+                    if (descendantCount > 0) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEEF2FF),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: const Color(0xFFC7D2FE)),
+                        ),
+                        child: Text(
+                          '$descendantCount sub-project${descendantCount == 1 ? '' : 's'}',
+                          style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: Color(0xFF4338CA)),
+                        ),
+                      ),
+                    ],
                     const Spacer(),
-                    Text('$doneCount/${pItems.length} issues done', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF64748B))),
+                    Text(
+                      descendantCount > 0
+                          ? '$doneCount/${pItems.length} in tree (${directItems.length} direct)'
+                          : '$doneCount/${pItems.length} issues done',
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF64748B)),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 6),
@@ -938,11 +1157,17 @@ class _StaffProjectsScreenState extends State<StaffProjectsScreen> {
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                     ),
                     icon: const Icon(Icons.open_in_new, size: 15),
-                    label: const Text('Open Full Project Hub (Board, Sprints, Slack & Timesheets)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                    label: Text(
+                      descendantCount > 0
+                          ? 'Open Project Hub & Grouped Tree (${pItems.length} Tasks)'
+                          : 'Open Full Project Hub (Board, Sprints, Slack & Timesheets)',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
                     onPressed: () {
                       setState(() {
                         _activeHubProject = p;
                         _hubSubTab = 0;
+                        _includeSubProjects = true;
                         _selectedChatProjectId = p['id'].toString();
                       });
                     },
@@ -957,13 +1182,29 @@ class _StaffProjectsScreenState extends State<StaffProjectsScreen> {
   }
 
   Widget _buildBoardAndTasksTab({String? scopeProjectId}) {
+    final subtreeEntries = scopeProjectId != null
+        ? _collectSubtreeProjects(scopeProjectId)
+        : const <Map<String, dynamic>>[];
+    final hasSubtreeGroups = scopeProjectId != null && _includeSubProjects && subtreeEntries.length > 1;
+    final activeScopeIds = scopeProjectId == null
+        ? null
+        : hasSubtreeGroups
+            ? subtreeEntries
+                .map((e) => (e['project'] as Map<String, dynamic>)['id']?.toString() ?? '')
+                .where((id) => id.isNotEmpty)
+                .toSet()
+            : <String>{scopeProjectId};
+
     final scoped = _workItems.where((w) {
-      if (scopeProjectId != null && w['projectId'] != scopeProjectId) return false;
+      if (activeScopeIds != null && !activeScopeIds.contains(w['projectId']?.toString())) return false;
       if (_taskStatusFilter != 'ALL' && w['status'] != _taskStatusFilter) return false;
       if (_taskSearch.trim().isNotEmpty) {
         final q = _taskSearch.trim().toLowerCase();
+        final proj = _findProjectById(w['projectId']?.toString());
         final match = (w['title'] ?? '').toString().toLowerCase().contains(q) ||
-            (w['itemKey'] ?? '').toString().toLowerCase().contains(q);
+            (w['itemKey'] ?? '').toString().toLowerCase().contains(q) ||
+            (proj?['title'] ?? '').toString().toLowerCase().contains(q) ||
+            (proj?['projectCode'] ?? '').toString().toLowerCase().contains(q);
         if (!match) return false;
       }
       return true;
@@ -979,7 +1220,7 @@ class _StaffProjectsScreenState extends State<StaffProjectsScreen> {
                 child: TextField(
                   onChanged: (v) => setState(() => _taskSearch = v),
                   decoration: InputDecoration(
-                    hintText: 'Search BEMS-XXX, title...',
+                    hintText: 'Search BEMS-XXX, title, sub-project...',
                     prefixIcon: const Icon(Icons.search, size: 18),
                     filled: true,
                     fillColor: Colors.white,
@@ -993,7 +1234,7 @@ class _StaffProjectsScreenState extends State<StaffProjectsScreen> {
               SegmentedButton<bool>(
                 segments: const [
                   ButtonSegment(value: true, icon: Icon(Icons.view_kanban, size: 16), label: Text('Board', style: TextStyle(fontSize: 11))),
-                  ButtonSegment(value: false, icon: Icon(Icons.list, size: 16), label: Text('List', style: TextStyle(fontSize: 11))),
+                  ButtonSegment(value: false, icon: Icon(Icons.list, size: 16), label: Text('Tree List', style: TextStyle(fontSize: 11))),
                 ],
                 selected: {_boardView},
                 onSelectionChanged: (s) => setState(() => _boardView = s.first),
@@ -1037,30 +1278,188 @@ class _StaffProjectsScreenState extends State<StaffProjectsScreen> {
                           Expanded(
                             child: colItems.isEmpty
                                 ? const Center(child: Text('No issues', style: TextStyle(fontSize: 11.5, color: Color(0xFF94A3B8))))
-                                : ListView.builder(
-                                    itemCount: colItems.length,
-                                    itemBuilder: (_, idx) => _buildRichIssueCard(colItems[idx]),
-                                  ),
+                                : hasSubtreeGroups
+                                    ? ListView(
+                                        children: [
+                                          for (final entry in subtreeEntries)
+                                            ..._buildGroupedColumnSlice(entry, colItems, scopeProjectId),
+                                        ],
+                                      )
+                                    : ListView.builder(
+                                        itemCount: colItems.length,
+                                        itemBuilder: (_, idx) => _buildRichIssueCard(colItems[idx], rootProjectId: scopeProjectId),
+                                      ),
                           ),
                         ],
                       ),
                     );
                   },
                 )
-              : ListView.builder(
-                  padding: const EdgeInsets.all(16),
-                  itemCount: scoped.length,
-                  itemBuilder: (_, idx) => _buildRichIssueCard(scoped[idx]),
-                ),
+              : hasSubtreeGroups
+                  ? ListView(
+                      padding: const EdgeInsets.all(16),
+                      children: [
+                        for (final entry in subtreeEntries)
+                          _buildGroupedSubtreeSection(entry, scoped, scopeProjectId),
+                      ],
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsets.all(16),
+                      itemCount: scoped.length,
+                      itemBuilder: (_, idx) => _buildRichIssueCard(scoped[idx], rootProjectId: scopeProjectId),
+                    ),
         ),
       ],
     );
   }
 
-  Widget _buildRichIssueCard(dynamic w) {
+  List<Widget> _buildGroupedColumnSlice(
+    Map<String, dynamic> entry,
+    List<dynamic> colItems,
+    String? rootProjectId,
+  ) {
+    final proj = entry['project'] as Map<String, dynamic>;
+    final depth = (entry['depth'] as int?) ?? 0;
+    final pid = proj['id']?.toString() ?? '';
+    final slice = colItems.where((w) => w['projectId']?.toString() == pid).toList();
+    if (slice.isEmpty) return const [];
+    return [
+      Container(
+        margin: const EdgeInsets.only(top: 4, bottom: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        decoration: BoxDecoration(
+          color: depth == 0 ? const Color(0xFFFFF7ED) : const Color(0xFFEEF2FF),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: depth == 0 ? const Color(0xFFFED7AA) : const Color(0xFFC7D2FE)),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                '${depth > 0 ? '↳ ' : ''}${proj['projectCode'] ?? ''} · ${proj['title'] ?? ''}',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                  color: depth == 0 ? const Color(0xFFC2410C) : const Color(0xFF3730A3),
+                ),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            Text(
+              '${slice.length}',
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w800,
+                color: depth == 0 ? const Color(0xFFEA580C) : const Color(0xFF4338CA),
+              ),
+            ),
+          ],
+        ),
+      ),
+      ...slice.map((w) => _buildRichIssueCard(w, rootProjectId: rootProjectId, hideOriginBadge: true)),
+    ];
+  }
+
+  Widget _buildGroupedSubtreeSection(
+    Map<String, dynamic> entry,
+    List<dynamic> scoped,
+    String? rootProjectId,
+  ) {
+    final proj = entry['project'] as Map<String, dynamic>;
+    final depth = (entry['depth'] as int?) ?? 0;
+    final pid = proj['id']?.toString() ?? '';
+    final slice = scoped.where((w) => w['projectId']?.toString() == pid).toList();
+    final doneCount = slice.where((w) => _isCompletedStatus(w['status'])).length;
+
+    return Container(
+      margin: EdgeInsets.only(bottom: 14, left: (depth.clamp(0, 3) * 10).toDouble()),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: depth == 0 ? const Color(0xFFFED7AA) : const Color(0xFFE2E8F0),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: depth == 0 ? const Color(0xFFFFF7ED) : const Color(0xFFEEF2FF),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  depth == 0 ? 'MAIN PROJECT' : 'SUB-PROJECT · L${depth + 1}',
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w800,
+                    color: depth == 0 ? const Color(0xFFEA580C) : const Color(0xFF4338CA),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '${proj['projectCode'] ?? ''} · ${proj['title'] ?? ''}',
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              Text(
+                '$doneCount/${slice.length}',
+                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF64748B)),
+              ),
+              if (pid != rootProjectId) ...[
+                const SizedBox(width: 6),
+                InkWell(
+                  onTap: () {
+                    setState(() {
+                      _activeHubProject = proj;
+                      _hubSubTab = 0;
+                      _includeSubProjects = true;
+                      _selectedChatProjectId = pid;
+                    });
+                  },
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                    child: Text(
+                      'Open →',
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFFEA580C)),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (slice.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 6),
+              child: Text(
+                'No matching direct tasks in this project.',
+                style: TextStyle(fontSize: 11.5, color: Color(0xFF94A3B8)),
+              ),
+            )
+          else
+            ...slice.map((w) => _buildRichIssueCard(w, rootProjectId: rootProjectId, hideOriginBadge: true)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRichIssueCard(dynamic w, {String? rootProjectId, bool hideOriginBadge = false}) {
     final cf = _parseCustomFields(w);
     final prio = (w['priority'] ?? 'MEDIUM').toString().toUpperCase();
     final pColor = _priorityColor(prio);
+    final originProject = !hideOriginBadge &&
+            rootProjectId != null &&
+            w['projectId']?.toString() != rootProjectId
+        ? _findProjectById(w['projectId']?.toString())
+        : null;
     return InkWell(
       onTap: () => _openIssueDetailSheet(w),
       borderRadius: BorderRadius.circular(12),
@@ -1075,6 +1474,23 @@ class _StaffProjectsScreenState extends State<StaffProjectsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (originProject != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEEF2FF),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: const Color(0xFFC7D2FE)),
+                  ),
+                  child: Text(
+                    '↳ ${originProject['projectCode'] ?? ''} · ${originProject['title'] ?? ''}',
+                    style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: Color(0xFF4338CA)),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
             Row(
               children: [
                 Text((w['itemKey'] ?? '').toString(), style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: _brandColor)),
@@ -1151,8 +1567,15 @@ class _StaffProjectsScreenState extends State<StaffProjectsScreen> {
   }
 
   Widget _buildMilestonesAndSprintsTab(String projectId) {
-    final pMilestones = _milestones.where((m) => m['projectId'] == projectId).toList();
-    final pSprints = _sprints.where((s) => s['projectId'] == projectId).toList();
+    final subtreeEntries = _collectSubtreeProjects(projectId);
+    final scopeIds = _includeSubProjects && subtreeEntries.length > 1
+        ? subtreeEntries
+            .map((e) => (e['project'] as Map<String, dynamic>)['id']?.toString() ?? '')
+            .where((id) => id.isNotEmpty)
+            .toSet()
+        : <String>{projectId};
+    final pMilestones = _milestones.where((m) => scopeIds.contains(m['projectId']?.toString())).toList();
+    final pSprints = _sprints.where((s) => scopeIds.contains(s['projectId']?.toString())).toList();
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -1161,24 +1584,36 @@ class _StaffProjectsScreenState extends State<StaffProjectsScreen> {
         if (pSprints.isEmpty)
           const Text('No sprints created for this project yet.', style: TextStyle(fontSize: 12, color: Color(0xFF64748B)))
         else
-          ...pSprints.map((s) => Card(
-                child: ListTile(
-                  title: Text('${s['name']} (${s['status']})', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                  subtitle: Text('${s['startDate'] ?? ''} → ${s['endDate'] ?? ''} · Capacity: ${s['capacityPoints'] ?? 40} pts', style: const TextStyle(fontSize: 11.5)),
+          ...pSprints.map((s) {
+            final spProj = s['projectId']?.toString() != projectId ? _findProjectById(s['projectId']?.toString()) : null;
+            return Card(
+              child: ListTile(
+                title: Text(
+                  '${spProj != null ? '[${spProj['projectCode'] ?? spProj['title']}] ' : ''}${s['name']} (${s['status']})',
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
                 ),
-              )),
+                subtitle: Text('${s['startDate'] ?? ''} → ${s['endDate'] ?? ''} · Capacity: ${s['capacityPoints'] ?? 40} pts', style: const TextStyle(fontSize: 11.5)),
+              ),
+            );
+          }),
         const SizedBox(height: 16),
         const Text('Milestones & Stage Gates', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
         const SizedBox(height: 8),
         if (pMilestones.isEmpty)
           const Text('No milestones defined yet.', style: TextStyle(fontSize: 12, color: Color(0xFF64748B)))
         else
-          ...pMilestones.map((m) => Card(
-                child: ListTile(
-                  title: Text('${m['title']} (${m['status']})', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                  subtitle: Text('Weight: ${m['weightPercent'] ?? 0}% · Due: ${m['dueDate'] ?? '—'}', style: const TextStyle(fontSize: 11.5)),
+          ...pMilestones.map((m) {
+            final msProj = m['projectId']?.toString() != projectId ? _findProjectById(m['projectId']?.toString()) : null;
+            return Card(
+              child: ListTile(
+                title: Text(
+                  '${msProj != null ? '[${msProj['projectCode'] ?? msProj['title']}] ' : ''}${m['title']} (${m['status']})',
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
                 ),
-              )),
+                subtitle: Text('Weight: ${m['weightPercent'] ?? 0}% · Due: ${m['dueDate'] ?? '—'}', style: const TextStyle(fontSize: 11.5)),
+              ),
+            );
+          }),
       ],
     );
   }

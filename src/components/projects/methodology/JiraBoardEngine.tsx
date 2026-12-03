@@ -21,17 +21,22 @@ import {
   groupItemsBySwimlane,
 } from './types';
 
+import type { OrderedSubtreeEntry } from '@/lib/projects/project-tree';
+
 interface JiraBoardEngineProps {
   items: any[];
   columns: WorkflowColumn[];
   swimlane: SwimlaneMode;
   milestones: any[];
+  subtreeProjects?: OrderedSubtreeEntry[];
+  rootProjectId?: string;
   cardPrefs: CardDisplayPrefs;
   defaultSprintId?: string;
   onSelectWorkItem: (item: any) => void;
   onPatchWorkItem: (id: string, patch: Record<string, any>) => Promise<void>;
   onQuickCreateInline: (payload: {
     title: string;
+    projectId?: string;
     status?: string;
     sprintId?: string;
   }) => Promise<void>;
@@ -41,12 +46,14 @@ export function JiraCard({
   item,
   cardPrefs,
   columns,
+  projectOriginLabel,
   onSelect,
   onPatch,
 }: {
   item: any;
   cardPrefs: CardDisplayPrefs;
   columns: WorkflowColumn[];
+  projectOriginLabel?: string | null;
   onSelect: (item: any) => void;
   onPatch: (id: string, patch: Record<string, any>) => Promise<void>;
 }) {
@@ -149,6 +156,14 @@ export function JiraCard({
       >
         {item.title}
       </p>
+
+      {projectOriginLabel && (
+        <div className="mt-1.5">
+          <span className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[9.5px] font-bold text-indigo-700 max-w-full truncate">
+            {projectOriginLabel}
+          </span>
+        </div>
+      )}
 
       {/* Structured User Story Box (Always visible in Detailed mode when enabled) */}
       {isDetailed && cardPrefs.showUserStory !== false && (
@@ -283,6 +298,8 @@ export default function JiraBoardEngine({
   columns,
   swimlane,
   milestones,
+  subtreeProjects = [],
+  rootProjectId,
   cardPrefs,
   defaultSprintId,
   onSelectWorkItem,
@@ -295,20 +312,32 @@ export default function JiraBoardEngine({
   const [inlineDrafts, setInlineDrafts] = useState<Record<string, string>>({});
   const [creatingCol, setCreatingCol] = useState<string | null>(null);
 
-  const lanes = groupItemsBySwimlane(items, swimlane, milestones);
+  const projectLookup = React.useMemo(() => {
+    const map = new Map<string, { code: string; title: string }>();
+    subtreeProjects.forEach((entry) => {
+      map.set(entry.project.id, {
+        code: String(entry.project.projectCode || ''),
+        title: String(entry.project.title || 'Sub-Project'),
+      });
+    });
+    return map;
+  }, [subtreeProjects]);
 
-  const handleInlineSubmit = async (colKey: string, e: React.FormEvent) => {
+  const lanes = groupItemsBySwimlane(items, swimlane, milestones, subtreeProjects);
+
+  const handleInlineSubmit = async (draftKey: string, colKey: string, targetProjectId: string | undefined, e: React.FormEvent) => {
     e.preventDefault();
-    const title = (inlineDrafts[colKey] || '').trim();
+    const title = (inlineDrafts[draftKey] || '').trim();
     if (!title) return;
-    setCreatingCol(colKey);
+    setCreatingCol(draftKey);
     try {
       await onQuickCreateInline({
         title,
+        ...(targetProjectId ? { projectId: targetProjectId } : {}),
         status: colKey,
         ...(defaultSprintId ? { sprintId: defaultSprintId } : {}),
       });
-      setInlineDrafts((p) => ({ ...p, [colKey]: '' }));
+      setInlineDrafts((p) => ({ ...p, [draftKey]: '' }));
     } finally {
       setCreatingCol(null);
     }
@@ -324,20 +353,30 @@ export default function JiraBoardEngine({
               <button
                 type="button"
                 onClick={() => setCollapsedLanes((p) => ({ ...p, [lane.key]: !p[lane.key] }))}
-                className="w-full flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-black text-slate-800 shadow-xs hover:bg-slate-50"
+                className={`w-full flex items-center justify-between rounded-xl border px-4 py-2 text-xs font-black shadow-xs transition ${
+                  swimlane === 'PROJECT'
+                    ? (lane.depth || 0) === 0
+                      ? 'border-orange-200 bg-orange-50/70 text-slate-900 hover:bg-orange-50'
+                      : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
+                    : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
+                }`}
               >
-                <span className="inline-flex items-center gap-2">
-                  {laneCollapsed ? <ChevronRight className="h-4 w-4 text-slate-400" /> : <ChevronDown className="h-4 w-4 text-slate-400" />}
-                  {lane.label}
-                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
-                    {lane.items.length}
+                <span className="inline-flex items-center gap-2 min-w-0">
+                  {laneCollapsed ? <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" /> : <ChevronDown className="h-4 w-4 text-slate-400 shrink-0" />}
+                  <span className="truncate">{lane.label}</span>
+                  <span className="rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-600 shrink-0">
+                    {lane.items.length} task{lane.items.length === 1 ? '' : 's'}
                   </span>
                 </span>
-                {lane.badge === 'URGENT' && (
-                  <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-extrabold text-red-700">
+                {lane.badge === 'URGENT' ? (
+                  <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-extrabold text-red-700 shrink-0">
                     EXPEDITE LANE
                   </span>
-                )}
+                ) : swimlane === 'PROJECT' && lane.badge ? (
+                  <span className="rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[10px] font-extrabold text-indigo-700 shrink-0">
+                    {lane.badge === 'MAIN' ? 'MAIN PROJECT' : `SUB-PROJECT · ${lane.badge}`}
+                  </span>
+                ) : null}
               </button>
             )}
 
@@ -445,16 +484,28 @@ export default function JiraBoardEngine({
                       )}
 
                       <div className="space-y-2 flex-1">
-                        {colItems.map((item) => (
-                          <JiraCard
-                            key={item.id}
-                            item={item}
-                            cardPrefs={cardPrefs}
-                            columns={columns}
-                            onSelect={onSelectWorkItem}
-                            onPatch={onPatchWorkItem}
-                          />
-                        ))}
+                        {colItems.map((item) => {
+                          const projInfo = item.projectId ? projectLookup.get(item.projectId) : null;
+                          const originLabel =
+                            swimlane !== 'PROJECT' &&
+                            rootProjectId &&
+                            item.projectId &&
+                            item.projectId !== rootProjectId &&
+                            projInfo
+                              ? `${projInfo.code ? `${projInfo.code} · ` : ''}${projInfo.title}`
+                              : null;
+                          return (
+                            <JiraCard
+                              key={item.id}
+                              item={item}
+                              cardPrefs={cardPrefs}
+                              columns={columns}
+                              projectOriginLabel={originLabel}
+                              onSelect={onSelectWorkItem}
+                              onPatch={onPatchWorkItem}
+                            />
+                          );
+                        })}
                         {colItems.length === 0 && (
                           <div className="rounded-xl border border-dashed border-slate-200 py-6 text-center text-[11px] text-slate-400">
                             Drop card here
@@ -463,25 +514,28 @@ export default function JiraBoardEngine({
                       </div>
 
                       {/* Inline Quick-Create Input */}
-                      {swimlane === 'NONE' && (
-                        <form onSubmit={(e) => void handleInlineSubmit(col.key, e)} className="mt-2.5 flex gap-1">
-                          <input
-                            value={inlineDrafts[col.key] || ''}
-                            onChange={(e) => setInlineDrafts((p) => ({ ...p, [col.key]: e.target.value }))}
-                            placeholder={`+ Quick add to ${col.label}...`}
-                            className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] focus:border-orange-300 outline-none"
-                          />
-                          {(inlineDrafts[col.key] || '').trim() && (
-                            <button
-                              type="submit"
-                              disabled={creatingCol === col.key}
-                              className="rounded-lg bg-orange-600 px-2 py-1.5 text-white hover:bg-orange-700"
-                            >
-                              <Plus className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                        </form>
-                      )}
+                      {(swimlane === 'NONE' || swimlane === 'PROJECT') && (() => {
+                        const draftKey = `${lane.key}::${col.key}`;
+                        return (
+                          <form onSubmit={(e) => void handleInlineSubmit(draftKey, col.key, lane.projectId, e)} className="mt-2.5 flex gap-1">
+                            <input
+                              value={inlineDrafts[draftKey] || ''}
+                              onChange={(e) => setInlineDrafts((p) => ({ ...p, [draftKey]: e.target.value }))}
+                              placeholder={`+ Quick add to ${col.label}...`}
+                              className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] focus:border-orange-300 outline-none"
+                            />
+                            {(inlineDrafts[draftKey] || '').trim() && (
+                              <button
+                                type="submit"
+                                disabled={creatingCol === draftKey}
+                                className="rounded-lg bg-orange-600 px-2 py-1.5 text-white hover:bg-orange-700"
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </form>
+                        );
+                      })()}
                     </div>
                   );
                 })}

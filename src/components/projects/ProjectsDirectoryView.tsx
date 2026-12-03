@@ -14,19 +14,37 @@ import {
   ChevronRight,
   ChevronDown,
   Network,
+  CheckCircle2,
+  Circle,
+  Clock,
+  ListChecks,
 } from 'lucide-react';
 import { AssigneeAvatarChip, PriorityBars } from './pmUiPrimitives';
+import { getProjectRollupStats, isCompletedWorkItemStatus } from '@/lib/projects/project-tree';
 
 interface ProjectsDirectoryViewProps {
   projects: any[];
   workItems: any[];
   ecosystem: any;
   onOpenProjectHub: (project: any) => void;
+  onSelectWorkItem?: (item: any) => void;
+  onOpenNewIssue?: (projectId: string) => void;
   onPatchProject: (id: string, patch: Record<string, any>) => Promise<void>;
   onOpenNewProject: (parentProjectId?: string) => void;
   onSeedStarter?: () => Promise<void>;
   seeding?: boolean;
 }
+
+const TASK_STATUS_STYLE: Record<string, string> = {
+  BACKLOG: 'bg-slate-100 text-slate-600 border-slate-200',
+  TODO: 'bg-slate-100 text-slate-700 border-slate-200',
+  IN_PROGRESS: 'bg-blue-50 text-blue-700 border-blue-200',
+  IN_REVIEW: 'bg-amber-50 text-amber-700 border-amber-200',
+  QA_TESTING: 'bg-purple-50 text-purple-700 border-purple-200',
+  BLOCKED: 'bg-red-50 text-red-700 border-red-200',
+  DONE: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  ACCEPTED: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+};
 
 const HEALTH_STYLE: Record<string, string> = {
   ON_TRACK: 'bg-emerald-50 border-emerald-200 text-emerald-700',
@@ -51,6 +69,8 @@ export default function ProjectsDirectoryView({
   workItems,
   ecosystem,
   onOpenProjectHub,
+  onSelectWorkItem,
+  onOpenNewIssue,
   onPatchProject,
   onOpenNewProject,
   onSeedStarter,
@@ -60,6 +80,7 @@ export default function ProjectsDirectoryView({
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [currentParentId, setCurrentParentId] = useState<string | null>(null);
   const [collapsedNodes, setCollapsedNodes] = useState<Record<string, boolean>>({});
+  const [showTasksInTree, setShowTasksInTree] = useState<boolean>(true);
 
   const financeMap = useMemo(
     () => new Map<string, any>((ecosystem?.projectFinance || []).map((f: any) => [f.projectId, f])),
@@ -115,31 +136,31 @@ export default function ProjectsDirectoryView({
     [projects, statusFilter]
   );
 
-  // Recursive Visual Tree Board Branch Renderer
+  // Recursive Visual Tree Board Branch Renderer (Projects + Grouped Tasks + Nested Sub-Projects)
   const renderTreeNode = (p: any, depth = 0): React.ReactNode => {
     if (depth > 100) return null;
     const kids = (childrenMap.get(p.id) || []).filter((k) => statusFilter === 'ALL' || k.status === statusFilter);
-    const totalSub = countDescendants(p.id);
+    const rollup = getProjectRollupStats(p.id, projects, workItems);
     const collapsed = Boolean(collapsedNodes[p.id]);
-    const pItems = workItems.filter((w) => w.projectId === p.id);
-    const doneCount = pItems.filter((w) => ['DONE', 'ACCEPTED'].includes(w.status)).length;
+    const directTasks = workItems.filter((w) => w.projectId === p.id);
+    const hasExpandableContent = kids.length > 0 || (showTasksInTree && directTasks.length > 0);
     const mStyle = METHODOLOGY_STYLE[String(p.methodology || 'SCRUM').toUpperCase()] || METHODOLOGY_STYLE.SCRUM;
 
     return (
       <div key={p.id} className="relative">
         <div className="flex items-start gap-2">
           {depth > 0 && (
-            <div className="mt-5 h-px w-5 shrink-0 bg-slate-300" />
+            <div className="mt-5 h-px w-5 shrink-0 bg-orange-200" />
           )}
-          <div className="flex-1 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm hover:border-orange-300 transition">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex-1 rounded-2xl border border-slate-200 bg-white shadow-sm hover:border-orange-300 transition overflow-hidden">
+            <div className="p-4 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
-                {kids.length > 0 ? (
+                {hasExpandableContent ? (
                   <button
                     type="button"
                     onClick={() => setCollapsedNodes((prev) => ({ ...prev, [p.id]: !collapsed }))}
-                    className="rounded-lg border border-slate-200 bg-slate-50 p-1 text-slate-600 hover:bg-slate-100"
-                    title={collapsed ? 'Expand branch' : 'Collapse branch'}
+                    className="rounded-lg border border-slate-200 bg-slate-50 p-1 text-slate-600 hover:bg-orange-50 hover:border-orange-200 hover:text-orange-700"
+                    title={collapsed ? 'Expand project & tasks' : 'Collapse project & tasks'}
                   >
                     {collapsed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                   </button>
@@ -150,16 +171,19 @@ export default function ProjectsDirectoryView({
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-mono text-[11px] font-bold text-orange-700">{p.projectCode}</span>
                     <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-extrabold text-slate-600">
-                      Layer {depth + 1}
+                      {depth === 0 && !p.parentProjectId ? 'Main Project' : `Sub-Project · L${depth + 1}`}
                     </span>
                     <span className={`rounded-full border px-2 py-0.5 text-[10px] font-extrabold ${mStyle}`}>
                       {p.methodology || 'SCRUM'}
                     </span>
-                    {totalSub > 0 && (
+                    {rollup.totalDescendantCount > 0 && (
                       <span className="rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
-                        {kids.length} direct{totalSub > kids.length ? ` · ${totalSub} total` : ''}
+                        {kids.length} direct sub{rollup.totalDescendantCount > kids.length ? ` · ${rollup.totalDescendantCount} nested` : ''}
                       </span>
                     )}
+                    <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                      {rollup.totalDoneCount}/{rollup.totalTaskCount} tasks ({rollup.progressPct}%)
+                    </span>
                   </div>
                   <h4
                     onClick={() => onOpenProjectHub(p)}
@@ -170,12 +194,24 @@ export default function ProjectsDirectoryView({
                   <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-slate-500">
                     <span>Lead: <strong className="text-slate-700">{p.teamLead?.legalName || p.manager?.legalName || 'Unassigned'}</strong></span>
                     <span>·</span>
-                    <span>Delivery: <strong className="text-slate-700">{doneCount}/{pItems.length}</strong> ({p.progressPercent || 0}%)</span>
+                    <span>
+                      Direct: <strong className="text-slate-700">{directTasks.length}</strong>
+                      {rollup.subTaskCount > 0 ? ` · In Sub-Projects: ${rollup.subTaskCount}` : ''}
+                    </span>
                   </div>
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {onOpenNewIssue && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenNewIssue(p.id)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:border-orange-300 hover:text-orange-700"
+                  >
+                    <Plus className="h-3 w-3" /> Task
+                  </button>
+                )}
                 {depth < 99 && (
                   <button
                     type="button"
@@ -185,33 +221,84 @@ export default function ProjectsDirectoryView({
                     <Plus className="h-3 w-3" /> Sub-project
                   </button>
                 )}
-                {kids.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCurrentParentId(p.id);
-                      setView('cards');
-                    }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
-                  >
-                    Peel Layer <ChevronRight className="h-3 w-3" />
-                  </button>
-                )}
                 <button
                   type="button"
                   onClick={() => onOpenProjectHub(p)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-orange-600 transition"
+                  className="inline-flex items-center gap-1 rounded-lg bg-orange-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-orange-700 transition"
                 >
                   Open Hub <ArrowRight className="h-3 w-3" />
                 </button>
               </div>
             </div>
+
+            {/* Grouped Direct Tasks belonging directly to this project / sub-project */}
+            {!collapsed && showTasksInTree && (
+              <div className="border-t border-slate-100 bg-slate-50/70 px-4 py-2.5">
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                    <ListChecks className="h-3 w-3 text-orange-600" />
+                    Direct Tasks in {p.title} ({directTasks.length})
+                  </span>
+                </div>
+                {directTasks.length === 0 ? (
+                  <div className="text-[11px] text-slate-400 italic py-1">
+                    No direct tasks on this node{rollup.subTaskCount > 0 ? ` — ${rollup.subTaskCount} task${rollup.subTaskCount === 1 ? '' : 's'} organized in sub-projects below.` : '.'}
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {directTasks.map((task) => {
+                      const done = isCompletedWorkItemStatus(task.status);
+                      const statusStyle = TASK_STATUS_STYLE[String(task.status || 'TODO').toUpperCase()] || TASK_STATUS_STYLE.TODO;
+                      return (
+                        <div
+                          key={task.id}
+                          onClick={() => onSelectWorkItem?.(task)}
+                          className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs transition ${
+                            onSelectWorkItem ? 'cursor-pointer hover:border-orange-300 hover:bg-orange-50/30' : ''
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                            {done ? (
+                              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                            ) : (
+                              <Circle className="h-3.5 w-3.5 text-slate-300 shrink-0" />
+                            )}
+                            <PriorityBars priority={task.priority} />
+                            {task.issueKey && (
+                              <span className="font-mono text-[10.5px] font-bold text-slate-500 shrink-0">
+                                {task.issueKey}
+                              </span>
+                            )}
+                            <span className={`font-semibold truncate ${done ? 'line-through text-slate-400' : 'text-slate-900'}`}>
+                              {task.title}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {task.dueDate && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500">
+                                <Clock className="h-3 w-3" /> {String(task.dueDate).slice(0, 10)}
+                              </span>
+                            )}
+                            {task.assignee?.legalName && (
+                              <AssigneeAvatarChip name={task.assignee.legalName} size={20} />
+                            )}
+                            <span className={`rounded-full border px-2 py-0.5 text-[9.5px] font-extrabold uppercase ${statusStyle}`}>
+                              {String(task.status || 'TODO').replace(/_/g, ' ')}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Recursive Child Branches */}
+        {/* Recursive Child Branches (each with its own grouped tasks & nested sub-projects) */}
         {!collapsed && kids.length > 0 && (
-          <div className="ml-6 mt-2.5 pl-4 border-l-2 border-slate-200 space-y-2.5">
+          <div className="ml-6 mt-2.5 pl-4 border-l-2 border-orange-200/80 space-y-2.5">
             {kids.map((kid) => renderTreeNode(kid, depth + 1))}
           </div>
         )}
@@ -280,8 +367,8 @@ export default function ProjectsDirectoryView({
         </div>
       </div>
 
-      {/* Onion Layer Breadcrumb Bar (when drilled inside a Project or Sub-Project) */}
-      {view === 'cards' && activeParent && (
+      {/* Onion Layer Breadcrumb Bar (when drilled inside a Project or Sub-Project in Cards or Tree view) */}
+      {(view === 'cards' || view === 'tree') && activeParent && (
         <div className="rounded-2xl border border-orange-200 bg-orange-50/50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <button
@@ -363,24 +450,57 @@ export default function ProjectsDirectoryView({
           </div>
         </div>
       ) : view === 'tree' ? (
-        /* Visual Tree Board View */
+        /* Visual Tree Board View (Grouped Projects, Sub-Projects & Tasks) */
         <div className="space-y-4">
-          <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-5 space-y-4">
+          <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
-                  <Network className="h-4 w-4 text-orange-600" /> Interactive Project Tree Board
+                  <Network className="h-4 w-4 text-orange-600" />
+                  {activeParent ? `${activeParent.title} — Project & Task Tree` : 'Interactive Project & Task Tree Board'}
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Full parent → sub-project → nested hierarchy across all layers (up to 100 levels deep).
+                  Every project lists its direct tasks cleanly grouped alongside each nested sub-project and its tasks.
                 </p>
               </div>
-              <span className="text-[11px] font-bold text-slate-500">
-                {rootProjects.length} Main · {projects.length - rootProjects.length} Nested Sub-Projects
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowTasksInTree((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                    showTasksInTree
+                      ? 'border-orange-300 bg-orange-50 text-orange-700'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <ListChecks className="h-3.5 w-3.5" />
+                  {showTasksInTree ? 'Tasks Visible' : 'Show Tasks'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCollapsedNodes({})}
+                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-600 hover:bg-slate-100"
+                >
+                  Expand All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next: Record<string, boolean> = {};
+                    projects.forEach((proj) => { next[proj.id] = true; });
+                    setCollapsedNodes(next);
+                  }}
+                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-600 hover:bg-slate-100"
+                >
+                  Collapse All
+                </button>
+                <span className="text-[11px] font-bold text-slate-500">
+                  {rootProjects.length} Main · {projects.length - rootProjects.length} Sub-Projects
+                </span>
+              </div>
             </div>
             <div className="space-y-3">
-              {rootProjects.map((root) => renderTreeNode(root, 0))}
+              {activeParent ? renderTreeNode(activeParent, 0) : rootProjects.map((root) => renderTreeNode(root, 0))}
             </div>
           </div>
         </div>
@@ -406,12 +526,11 @@ export default function ProjectsDirectoryView({
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
             {currentLayerProjects.map((p) => {
-              const pItems = workItems.filter((w) => w.projectId === p.id);
-              const doneCount = pItems.filter((w) => ['DONE', 'ACCEPTED'].includes(w.status)).length;
+              const rollup = getProjectRollupStats(p.id, projects, workItems);
               const fin = financeMap.get(p.id);
               const hStyle = HEALTH_STYLE[p.healthStatus] || HEALTH_STYLE.ON_TRACK;
               const directSubs = childrenMap.get(p.id) || [];
-              const totalNested = countDescendants(p.id);
+              const totalNested = rollup.totalDescendantCount;
               const mStyle = METHODOLOGY_STYLE[String(p.methodology || 'SCRUM').toUpperCase()] || METHODOLOGY_STYLE.SCRUM;
 
               return (
@@ -489,18 +608,23 @@ export default function ProjectsDirectoryView({
                       </div>
                     </div>
 
-                    {/* Delivery & Budget Burn Progress */}
+                    {/* Delivery & Budget Burn Progress (Rolled up across sub-projects) */}
                     <div className="space-y-1.5 pt-1">
                       <div className="flex justify-between text-[11px] font-semibold">
                         <span className="text-slate-600">
-                          Delivery ({doneCount}/{pItems.length} issues)
+                          Delivery ({rollup.totalDoneCount}/{rollup.totalTaskCount} issues)
+                          {rollup.subTaskCount > 0 && (
+                            <span className="ml-1 text-[10px] font-medium text-slate-400">
+                              ({rollup.directTaskCount} direct · {rollup.subTaskCount} in sub-projects)
+                            </span>
+                          )}
                         </span>
-                        <span className="font-bold text-slate-900">{p.progressPercent || 0}%</span>
+                        <span className="font-bold text-slate-900">{rollup.progressPct}%</span>
                       </div>
                       <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
                         <div
                           className="h-full rounded-full bg-emerald-500"
-                          style={{ width: `${Math.min(100, p.progressPercent || 0)}%` }}
+                          style={{ width: `${Math.min(100, rollup.progressPct)}%` }}
                         />
                       </div>
                       {fin && fin.budgetNgn > 0 && (
@@ -523,7 +647,11 @@ export default function ProjectsDirectoryView({
                       {directSubs.length > 0 && (
                         <button
                           type="button"
-                          onClick={() => setCurrentParentId(p.id)}
+                          onClick={() => {
+                            setCurrentParentId(p.id);
+                            setCollapsedNodes((prev) => ({ ...prev, [p.id]: false }));
+                            setView('tree');
+                          }}
                           className="inline-flex items-center gap-1 rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1.5 text-xs font-bold text-orange-700 hover:bg-orange-100"
                         >
                           Open Tree <ChevronRight className="h-3.5 w-3.5" />
@@ -559,7 +687,9 @@ export default function ProjectsDirectoryView({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {allFiltered.map((p) => (
+              {allFiltered.map((p) => {
+                const rollup = getProjectRollupStats(p.id, projects, workItems);
+                return (
                 <tr key={p.id} className="hover:bg-slate-50">
                   <td className="py-2.5 px-4 font-bold text-slate-900">
                     <span className="font-mono text-orange-700 mr-2">{p.projectCode}</span>
@@ -580,7 +710,10 @@ export default function ProjectsDirectoryView({
                     </select>
                   </td>
                   <td className="py-2.5 px-4 font-semibold text-slate-700">{p.status}</td>
-                  <td className="py-2.5 px-4 font-bold text-slate-900">{p.progressPercent || 0}%</td>
+                  <td className="py-2.5 px-4 font-bold text-slate-900">
+                    {rollup.progressPct}%{' '}
+                    <span className="font-normal text-slate-500">({rollup.totalDoneCount}/{rollup.totalTaskCount})</span>
+                  </td>
                   <td className="py-2.5 px-4">
                     <input
                       type="date"
@@ -593,13 +726,14 @@ export default function ProjectsDirectoryView({
                     <button
                       type="button"
                       onClick={() => onOpenProjectHub(p)}
-                      className="rounded-lg bg-slate-900 px-2.5 py-1 text-xs font-bold text-white hover:bg-orange-600"
+                      className="rounded-lg bg-orange-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-orange-700"
                     >
                       Open Hub
                     </button>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

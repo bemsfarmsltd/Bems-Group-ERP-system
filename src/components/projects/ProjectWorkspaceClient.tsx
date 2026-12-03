@@ -1391,6 +1391,11 @@ export default function ProjectWorkspaceClient() {
                   workItems={filteredWorkItems}
                   ecosystem={ecosystemData}
                   onOpenProjectHub={(proj) => openProjectHubByObj(proj)}
+                  onSelectWorkItem={(item) => setSelectedWorkItem(item)}
+                  onOpenNewIssue={(projectId) => {
+                    setTaskForm((prev) => ({ ...prev, projectId }));
+                    setShowCreateTaskModal(true);
+                  }}
                   onPatchProject={patchProject}
                   onOpenNewProject={(parentId) => {
                     const parent = parentId ? projects.find((pr) => pr.id === parentId) : null;
