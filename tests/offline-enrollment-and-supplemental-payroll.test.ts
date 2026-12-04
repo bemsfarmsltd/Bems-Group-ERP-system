@@ -104,6 +104,7 @@ vi.mock('@/lib/prisma', () => {
 import { GET as getOrganizations } from '../backend/api/organizations/route';
 import { POST as postOfflineStaff } from '../backend/api/staff/offline/route';
 import { POST as postPayroll } from '../backend/api/payroll/route';
+import { applyCanonicalCompensationChange } from '@/lib/services/compensation';
 
 describe('Offline staff dropdowns, Monnify bank verification, and Supplemental Payroll', () => {
   beforeEach(() => {
@@ -423,6 +424,110 @@ describe('Offline staff dropdowns, Monnify bank verification, and Supplemental P
       const body = await res.json();
       expect(body.error).toMatch(/already included in a payroll batch.*cannot be double-paid/i);
       expect(mockState.payrollBatchCreate).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('applyCanonicalCompensationChange on SUPPLEMENTAL batch', () => {
+    it('applies full updated gross (₦80,000) to open SUPPLEMENTAL batch even when resumptionDate is after cycle end', async () => {
+      const payrollItemUpdate = vi.fn(async () => ({}));
+      const payrollItemAllocationDeleteMany = vi.fn(async () => ({ count: 1 }));
+      const payrollItemAllocationCreate = vi.fn(async () => ({ id: 'alloc-new' }));
+      const payrollBatchUpdate = vi.fn(async () => ({}));
+
+      let payrollItemFindManyCalls = 0;
+      const fakeTx: any = {
+        employee: {
+          findUnique: vi.fn(async () => ({
+            id: 'emp-ijeoma',
+            employeeNumber: 'BEMS-GRO-2026-7367',
+            legalName: 'IJEOMA FAVOUR KELECHI',
+            status: 'ACTIVE',
+            role: 'STAFF',
+            resumptionDate: new Date('2026-12-04T15:00:00Z'), // after Nov 3 - Dec 3 cycle
+            assignments: [{ subsidiaryId: 'org-group', departmentId: null }],
+          })),
+        },
+        employmentAgreement: {
+          findFirst: vi.fn(async () => ({
+            id: 'agr-ijeoma',
+            employerEntityId: 'org-group',
+            compensations: [{ id: 'comp-v1', version: 1, grossMinor: BigInt(6_000_000), currency: 'NGN' }],
+          })),
+        },
+        compensationAgreement: {
+          updateMany: vi.fn(async () => ({ count: 1 })),
+          create: vi.fn(async () => ({
+            id: 'comp-v2',
+            version: 2,
+            grossMinor: BigInt(8_000_000),
+            effectiveFrom: new Date('2026-12-04T19:00:00Z'),
+            changeType: 'SET_EXACT',
+            changeReason: 'Salary review to ₦80,000',
+          })),
+        },
+        costAllocation: {
+          create: vi.fn(async () => ({ id: 'ca-2' })),
+        },
+        payrollItem: {
+          findMany: vi.fn(async () => {
+            payrollItemFindManyCalls += 1;
+            if (payrollItemFindManyCalls === 1) {
+              return [
+                {
+                  id: 'item-ijeoma',
+                  batchId: 'batch-v8-sup',
+                  employeeId: 'emp-ijeoma',
+                  grossMinor: BigInt(6_000_000),
+                  employeeDeductionsMinor: BigInt(0),
+                  netMinor: BigInt(6_000_000),
+                  batch: {
+                    id: 'batch-v8-sup',
+                    payrollType: 'SUPPLEMENTAL',
+                    status: 'SUBMITTED',
+                    period: { year: 2026, month: 12 },
+                  },
+                  allocations: [{ id: 'alloc-old', subsidiaryId: 'org-group', percentage: 100 }],
+                },
+              ];
+            }
+            return [{ grossMinor: BigInt(8_000_000), netMinor: BigInt(8_000_000) }];
+          }),
+          update: payrollItemUpdate,
+        },
+        payrollItemAllocation: {
+          deleteMany: payrollItemAllocationDeleteMany,
+          create: payrollItemAllocationCreate,
+        },
+        payrollBatch: {
+          update: payrollBatchUpdate,
+        },
+      };
+
+      const res = await applyCanonicalCompensationChange(fakeTx, {
+        employeeId: 'emp-ijeoma',
+        changeType: 'SET_EXACT',
+        amountNaira: 80_000,
+        reason: 'Salary review to ₦80,000',
+        actorId: 'gmd-1',
+      });
+
+      expect(res.newGrossMinor).toBe(BigInt(8_000_000));
+      expect(payrollItemUpdate).toHaveBeenCalledWith({
+        where: { id: 'item-ijeoma' },
+        data: { grossMinor: BigInt(8_000_000), netMinor: BigInt(8_000_000) },
+      });
+      expect(payrollItemAllocationCreate).toHaveBeenCalledWith({
+        data: {
+          itemId: 'item-ijeoma',
+          subsidiaryId: 'org-group',
+          allocableCostMinor: BigInt(8_000_000),
+          percentage: 100,
+        },
+      });
+      expect(payrollBatchUpdate).toHaveBeenCalledWith({
+        where: { id: 'batch-v8-sup' },
+        data: { totalGrossMinor: BigInt(8_000_000), totalNetMinor: BigInt(8_000_000) },
+      });
     });
   });
 });

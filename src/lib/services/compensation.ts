@@ -435,7 +435,7 @@ export async function applyCanonicalCompensationChange(
       where: {
         employeeId,
         status: { notIn: ['PAID', 'WALLET_CREDITED'] },
-        batch: { status: { not: 'PAID' } },
+        batch: { status: { notIn: ['PAID', 'WALLET_CREDITED'] } },
       },
       include: {
         batch: { include: { period: true } },
@@ -450,13 +450,15 @@ export async function applyCanonicalCompensationChange(
       );
       affectedPeriodsSet.add(`${monthName} ${p.year}`);
 
-      const prorated = computeProratedGrossMinor(
-        newGrossMinor,
-        employee.resumptionDate,
-        p.year,
-        p.month
-      );
-      const itemGrossMinor = prorated.grossMinor;
+      const isSupplemental = it.batch.payrollType === 'SUPPLEMENTAL';
+      const itemGrossMinor = isSupplemental
+        ? newGrossMinor
+        : computeProratedGrossMinor(
+            newGrossMinor,
+            employee.resumptionDate,
+            p.year,
+            p.month
+          ).grossMinor;
 
       const newNet =
         itemGrossMinor > it.employeeDeductionsMinor
@@ -499,10 +501,11 @@ export async function applyCanonicalCompensationChange(
       });
     }
 
-    // If employee had no PayrollItem in the latest open/unpaid batch (e.g. previously exempt/no salary set), insert them
+    // If employee had no PayrollItem in the latest open/unpaid REGULAR batch (e.g. previously exempt/no salary set), insert them
     if (openUnpaidItems.length === 0 && newGrossMinor > BigInt(0)) {
       const openBatches = await tx.payrollBatch.findMany({
         where: {
+          payrollType: 'REGULAR',
           status: { in: ['DRAFT', 'SUBMITTED'] },
           period: { lockStatus: 'OPEN' },
         },

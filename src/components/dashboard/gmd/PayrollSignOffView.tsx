@@ -395,7 +395,7 @@ export function PayrollSignOffView({
       setSalaryEditorOpen(false);
       setSalaryChangeAmount('');
       setSalaryChangeReason('');
-      await fetchPayroll(data?.period?.year, data?.period?.month);
+      await fetchPayroll(data?.period?.year, data?.period?.month, selectedBatchId || undefined);
       if (staffDetail) {
         await openStaffDetail(selectedStaff);
       }
