@@ -11,6 +11,66 @@ export type SalaryWithdrawalStatus =
 
 export const SALARY_REMINDER_COOLDOWN_MINUTES = 30;
 
+export interface SalaryBatchCandidate {
+  id: string;
+  periodId: string;
+  version: number;
+  payrollType: string;
+  status: string;
+  approvedAt: Date | null;
+  createdAt: Date;
+  period: { id: string; year: number; month: number };
+}
+
+/**
+ * Keeps the latest REGULAR batch per payroll period PLUS every non-canceled SUPPLEMENTAL batch
+ * in that period so supplemental runs merge cleanly with the regular register instead of shadowing it.
+ */
+export function selectActiveSalaryBatchesPerPeriod<T extends SalaryBatchCandidate>(allBatches: T[]): {
+  primaryByPeriod: T[];
+  includedBatches: T[];
+  batchesByPeriodId: Map<string, T[]>;
+} {
+  const regularByPeriod = new Map<string, T>();
+  const fallbackByPeriod = new Map<string, T>();
+  const supplementalsByPeriod = new Map<string, T[]>();
+
+  for (const b of allBatches) {
+    if (!fallbackByPeriod.has(b.periodId)) {
+      fallbackByPeriod.set(b.periodId, b);
+    }
+    if (b.payrollType === 'SUPPLEMENTAL') {
+      const list = supplementalsByPeriod.get(b.periodId) || [];
+      list.push(b);
+      supplementalsByPeriod.set(b.periodId, list);
+    } else if (!regularByPeriod.has(b.periodId)) {
+      regularByPeriod.set(b.periodId, b);
+    }
+  }
+
+  const periodIds = [...new Set(allBatches.map((b) => b.periodId))];
+  const primaryByPeriod: T[] = [];
+  const includedBatches: T[] = [];
+  const batchesByPeriodId = new Map<string, T[]>();
+
+  for (const periodId of periodIds) {
+    const primary = regularByPeriod.get(periodId) || fallbackByPeriod.get(periodId);
+    if (!primary) continue;
+    primaryByPeriod.push(primary);
+    const periodGroup: T[] = [primary];
+    const sups = supplementalsByPeriod.get(periodId) || [];
+    for (const s of sups) {
+      if (s.id !== primary.id) {
+        periodGroup.push(s);
+      }
+    }
+    batchesByPeriodId.set(periodId, periodGroup);
+    includedBatches.push(...periodGroup);
+  }
+
+  return { primaryByPeriod, includedBatches, batchesByPeriodId };
+}
+
 export interface SalaryWithdrawalTransferDetail {
   id: string;
   reference: string;

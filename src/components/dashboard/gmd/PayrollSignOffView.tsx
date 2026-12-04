@@ -701,9 +701,35 @@ export function PayrollSignOffView({
     }
   };
 
+  const didAutoOpenSupplemental = React.useRef(false);
+
   useEffect(() => {
-    fetchPayroll();
+    if (typeof window !== 'undefined') {
+      const qs = new URLSearchParams(window.location.search);
+      const y = Number(qs.get('year'));
+      const m = Number(qs.get('month'));
+      const b = qs.get('batchId')?.trim() || undefined;
+      if (Number.isInteger(y) && y > 0 && Number.isInteger(m) && m >= 1 && m <= 12) {
+        void fetchPayroll(y, m, b);
+        return;
+      }
+      if (b) {
+        void fetchPayroll(undefined, undefined, b);
+        return;
+      }
+    }
+    void fetchPayroll();
   }, []);
+
+  useEffect(() => {
+    if (didAutoOpenSupplemental.current || !data?.period || !data?.permissions?.canCreateSupplemental) return;
+    if (typeof window === 'undefined') return;
+    const qs = new URLSearchParams(window.location.search);
+    if (qs.get('openSupplemental') === '1') {
+      didAutoOpenSupplemental.current = true;
+      openSupplementalModal();
+    }
+  }, [data]);
 
   const handleRecordPayment = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();

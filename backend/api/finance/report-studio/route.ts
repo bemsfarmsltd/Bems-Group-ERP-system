@@ -8,6 +8,7 @@ import { formatPayrollPeriodLabel } from '@/lib/payroll-proration';
 import { parseOfflinePayrollIdempotencyKey } from '@/lib/wallet/transfer-authorization';
 import {
   classifySalaryWithdrawalState,
+  selectActiveSalaryBatchesPerPeriod,
   summarizeSalaryReportRows,
   type SalaryReportRow,
   type SalaryWithdrawalStatus,
@@ -242,6 +243,7 @@ export async function GET(request: Request) {
           id: true,
           periodId: true,
           version: true,
+          payrollType: true,
           status: true,
           approvedAt: true,
           createdAt: true,
@@ -256,16 +258,9 @@ export async function GET(request: Request) {
         ],
       });
 
-      // Keep the latest active batch version per payroll period
-      const latestBatchByPeriod = new Map<string, (typeof allBatches)[number]>();
-      for (const b of allBatches) {
-        if (!latestBatchByPeriod.has(b.periodId)) {
-          latestBatchByPeriod.set(b.periodId, b);
-        }
-      }
-
-      const dedupedBatches = Array.from(latestBatchByPeriod.values());
-      const availablePayrollPeriods = dedupedBatches.map((b) => ({
+      // Keep the latest REGULAR batch per period PLUS all non-canceled SUPPLEMENTAL batches for that period
+      const { primaryByPeriod, includedBatches, batchesByPeriodId } = selectActiveSalaryBatchesPerPeriod(allBatches);
+      const availablePayrollPeriods = primaryByPeriod.map((b) => ({
         id: b.period.id,
         year: b.period.year,
         month: b.period.month,
@@ -273,27 +268,34 @@ export async function GET(request: Request) {
         batchStatus: b.status,
       }));
 
-      let selectedBatches = dedupedBatches;
+      let selectedBatches = includedBatches;
       let selectedPayrollPeriodId = 'ALL';
 
       if (requestedPayrollPeriodId && requestedPayrollPeriodId !== 'ALL') {
-        selectedBatches = dedupedBatches.filter((b) => b.period.id === requestedPayrollPeriodId);
+        selectedBatches = batchesByPeriodId.get(requestedPayrollPeriodId) || [];
         selectedPayrollPeriodId = requestedPayrollPeriodId;
       } else if (period.key !== 'ALL_TIME') {
-        const matchedByRange = dedupedBatches.filter((b) => {
-          const anchor = b.approvedAt ?? new Date(Date.UTC(b.period.year, b.period.month - 1, 3, 12, 0, 0));
-          return (
-            (anchor >= period.start && anchor <= period.end) ||
-            (b.createdAt >= period.start && b.createdAt <= period.end)
-          );
-        });
-        if (matchedByRange.length > 0) {
-          selectedBatches = matchedByRange;
-          if (matchedByRange.length === 1) selectedPayrollPeriodId = matchedByRange[0].period.id;
-        } else if (period.key === 'THIS_MONTH' && dedupedBatches.length > 0) {
-          // Default to latest active/credited payroll period when opening This Month before payday
-          selectedBatches = [dedupedBatches[0]];
-          selectedPayrollPeriodId = dedupedBatches[0].period.id;
+        const matchedPeriodIds = primaryByPeriod
+          .filter((b) => {
+            const periodBatches = batchesByPeriodId.get(b.period.id) || [b];
+            return periodBatches.some((pb) => {
+              const anchor = pb.approvedAt ?? new Date(Date.UTC(pb.period.year, pb.period.month - 1, 3, 12, 0, 0));
+              return (
+                (anchor >= period.start && anchor <= period.end) ||
+                (pb.createdAt >= period.start && pb.createdAt <= period.end)
+              );
+            });
+          })
+          .map((b) => b.period.id);
+
+        if (matchedPeriodIds.length > 0) {
+          selectedBatches = matchedPeriodIds.flatMap((pid) => batchesByPeriodId.get(pid) || []);
+          if (matchedPeriodIds.length === 1) selectedPayrollPeriodId = matchedPeriodIds[0];
+        } else if (period.key === 'THIS_MONTH' && primaryByPeriod.length > 0) {
+          // Default to latest active/credited payroll period (Regular + any Supplemental runs) when opening This Month before payday
+          const latestPeriodId = primaryByPeriod[0].period.id;
+          selectedBatches = batchesByPeriodId.get(latestPeriodId) || [primaryByPeriod[0]];
+          selectedPayrollPeriodId = latestPeriodId;
         } else {
           selectedBatches = [];
         }

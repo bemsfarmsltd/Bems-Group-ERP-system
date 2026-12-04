@@ -47,6 +47,7 @@ vi.mock('@/lib/notifications/service', () => ({
 
 import {
   classifySalaryWithdrawalState,
+  selectActiveSalaryBatchesPerPeriod,
   summarizeSalaryReportRows,
   type SalaryReportRow,
 } from '@/lib/finance/salary-report';
@@ -442,5 +443,61 @@ describe('Report Studio — Salary Withdrawal Reminder Service', () => {
       })
     );
     expect(mockState.dispatchNotification).toHaveBeenCalledTimes(1);
+  });
+
+  it('merges the latest REGULAR batch with all SUPPLEMENTAL batches in a payroll period without shadowing', () => {
+    const novPeriod = { id: 'p-nov', year: 2026, month: 12 };
+    const octPeriod = { id: 'p-oct', year: 2026, month: 11 };
+
+    const result = selectActiveSalaryBatchesPerPeriod([
+      // Ordered period desc, version desc (exact Prisma order)
+      {
+        id: 'nov-v8-sup',
+        periodId: 'p-nov',
+        version: 8,
+        payrollType: 'SUPPLEMENTAL',
+        status: 'SUBMITTED',
+        approvedAt: null,
+        createdAt: new Date('2026-12-04T14:00:00Z'),
+        period: novPeriod,
+      },
+      {
+        id: 'nov-v7-reg',
+        periodId: 'p-nov',
+        version: 7,
+        payrollType: 'REGULAR',
+        status: 'WALLET_CREDITED',
+        approvedAt: new Date('2026-12-02T16:14:41Z'),
+        createdAt: new Date('2026-12-01T10:00:00Z'),
+        period: novPeriod,
+      },
+      {
+        id: 'nov-v6-reg-old',
+        periodId: 'p-nov',
+        version: 6,
+        payrollType: 'REGULAR',
+        status: 'DRAFT',
+        approvedAt: null,
+        createdAt: new Date('2026-11-30T10:00:00Z'),
+        period: novPeriod,
+      },
+      {
+        id: 'oct-v2-reg',
+        periodId: 'p-oct',
+        version: 2,
+        payrollType: 'REGULAR',
+        status: 'PAID',
+        approvedAt: new Date('2026-11-03T12:00:00Z'),
+        createdAt: new Date('2026-11-01T10:00:00Z'),
+        period: octPeriod,
+      },
+    ]);
+
+    // One primary period option per month using the latest REGULAR batch
+    expect(result.primaryByPeriod.map((b) => b.id)).toEqual(['nov-v7-reg', 'oct-v2-reg']);
+    // November includes BOTH Regular v7 AND Supplemental v8, excluding stale Regular v6
+    expect(result.batchesByPeriodId.get('p-nov')?.map((b) => b.id)).toEqual(['nov-v7-reg', 'nov-v8-sup']);
+    expect(result.batchesByPeriodId.get('p-oct')?.map((b) => b.id)).toEqual(['oct-v2-reg']);
+    expect(result.includedBatches.map((b) => b.id)).toEqual(['nov-v7-reg', 'nov-v8-sup', 'oct-v2-reg']);
   });
 });

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Download, Printer, RefreshCw, Search, ShieldCheck, Wallet, Clock, CheckCircle2, X, ExternalLink, Eye, Layers, ArrowRight, Bell, Send, AlertTriangle } from 'lucide-react';
+import { Download, Printer, RefreshCw, Search, ShieldCheck, Wallet, Clock, CheckCircle2, X, ExternalLink, Eye, Layers, ArrowRight, Bell, Send, AlertTriangle, UserPlus } from 'lucide-react';
 import { resolveApiUrl } from '@/lib/api-client';
 import { walletMoney } from '@/components/wallet/WalletView';
 import type { SalaryReportRow, SalaryReportSummary, SalaryWithdrawalStatus } from '@/lib/finance/salary-report';
@@ -767,33 +767,65 @@ export function ReportStudioView({
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             {isSalaryView && (
-              <button
-                type="button"
-                disabled={bulkNotifying || notifiableNowRows.length === 0}
-                onClick={() => setConfirmBulkOpen(true)}
-                style={{
-                  padding: '6px 12px',
-                  borderRadius: 7,
-                  border: '1px solid #ea580c',
-                  background: notifiableNowRows.length > 0 ? '#ea580c' : '#f1f5f9',
-                  color: notifiableNowRows.length > 0 ? '#ffffff' : '#94a3b8',
-                  borderColor: notifiableNowRows.length > 0 ? '#ea580c' : '#cbd5e1',
-                  fontSize: 11.5,
-                  fontWeight: 700,
-                  cursor: bulkNotifying || notifiableNowRows.length === 0 ? 'not-allowed' : 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                <Send size={12} />
-                <span>
-                  {bulkNotifying
-                    ? 'Sending Reminders…'
-                    : `Notify All Unwithdrawn (${notifiableNowRows.length})`}
-                </span>
-              </button>
+              <>
+                {(() => {
+                  const activePeriodMeta = (data?.availablePayrollPeriods || []).find(
+                    (p) => p.id === (data?.selectedPayrollPeriodId || payrollPeriodId)
+                  ) || data?.availablePayrollPeriods?.[0];
+                  const supplementalHref = activePeriodMeta
+                    ? `/payroll?year=${activePeriodMeta.year}&month=${activePeriodMeta.month}&openSupplemental=1`
+                    : '/payroll?openSupplemental=1';
+                  return (
+                    <Link
+                      href={supplementalHref}
+                      style={{
+                        padding: '6px 12px',
+                        borderRadius: 7,
+                        border: '1px solid #0d9488',
+                        background: '#f0fdfa',
+                        color: '#0f766e',
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        textDecoration: 'none',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      <UserPlus size={12} />
+                      <span>Add Missed Staff (Payroll)</span>
+                    </Link>
+                  );
+                })()}
+                <button
+                  type="button"
+                  disabled={bulkNotifying || notifiableNowRows.length === 0}
+                  onClick={() => setConfirmBulkOpen(true)}
+                  style={{
+                    padding: '6px 12px',
+                    borderRadius: 7,
+                    border: '1px solid #ea580c',
+                    background: notifiableNowRows.length > 0 ? '#ea580c' : '#f1f5f9',
+                    color: notifiableNowRows.length > 0 ? '#ffffff' : '#94a3b8',
+                    borderColor: notifiableNowRows.length > 0 ? '#ea580c' : '#cbd5e1',
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    cursor: bulkNotifying || notifiableNowRows.length === 0 ? 'not-allowed' : 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  <Send size={12} />
+                  <span>
+                    {bulkNotifying
+                      ? 'Sending Reminders…'
+                      : `Notify All Unwithdrawn (${notifiableNowRows.length})`}
+                  </span>
+                </button>
+              </>
             )}
             <div style={{ position: 'relative' }}>
               <Search size={13} color="#94a3b8" style={{ position: 'absolute', left: 9, top: '50%', transform: 'translateY(-50%)' }} />
@@ -1059,7 +1091,7 @@ export function ReportStudioView({
                             )}
                             {row.withdrawalStatus === 'DIRECT_FAILED' && (
                               <Link
-                                href="/payroll"
+                                href={`/payroll?year=${row.paydayYear}&month=${row.paydayMonth}&batchId=${encodeURIComponent(row.batchId)}`}
                                 onClick={(e) => e.stopPropagation()}
                                 style={{
                                   padding: '4px 9px',
@@ -1077,6 +1109,28 @@ export function ReportStudioView({
                               >
                                 <AlertTriangle size={11} />
                                 <span>Retry on Payroll</span>
+                              </Link>
+                            )}
+                            {row.withdrawalStatus === 'AWAITING_RELEASE' && (
+                              <Link
+                                href={`/payroll?year=${row.paydayYear}&month=${row.paydayMonth}&batchId=${encodeURIComponent(row.batchId)}`}
+                                onClick={(e) => e.stopPropagation()}
+                                style={{
+                                  padding: '4px 9px',
+                                  borderRadius: 6,
+                                  border: '1px solid #99f6e4',
+                                  background: '#f0fdfa',
+                                  color: '#0f766e',
+                                  fontSize: 10.5,
+                                  fontWeight: 800,
+                                  textDecoration: 'none',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 4,
+                                }}
+                              >
+                                <ArrowRight size={11} />
+                                <span>Release on Payroll</span>
                               </Link>
                             )}
                             <button
