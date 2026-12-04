@@ -22,6 +22,7 @@ import {
   Download,
   Calendar,
   UserX,
+  UserPlus,
   Trash2,
   AlertTriangle,
 } from 'lucide-react';
@@ -128,8 +129,41 @@ interface PayrollPeriodOption {
   lockStatus: string;
   batchStatus: string;
   batchVersion: number;
+  batchCount?: number;
+  pendingSupplementalCount?: number;
   totalNetMinor?: number;
   totalNetFormatted?: string | null;
+}
+
+interface PeriodBatchSummary {
+  id: string;
+  version: number;
+  payrollType: string;
+  status: string;
+  employeeCount: number;
+  totalGrossMinor: number;
+  totalNetMinor: number;
+  totalNetFormatted: string;
+  submissionNote?: string | null;
+  failedOfflineCount: number;
+  createdAt: string;
+  approvedAt: string | null;
+}
+
+interface EligibleMissedStaff {
+  employeeId: string;
+  employeeNumber: string;
+  legalName: string;
+  jobTitle: string | null;
+  isOfflineStaff: boolean;
+  primarySubsidiaryId: string;
+  primarySubsidiaryName: string;
+  grossMinor: number;
+  grossFormatted: string;
+  bankVerified: boolean;
+  bankName: string | null;
+  accountNumber: string | null;
+  accountName: string | null;
 }
 
 interface PaydayRadarInfo {
@@ -154,7 +188,9 @@ interface PayrollBatchData {
   batch: {
     id: string;
     version: number;
+    payrollType?: string;
     status: string;
+    submissionNote?: string | null;
     approvedAt: string | null;
     disbursementAssignee: { id: string; legalName: string; role: string } | null;
     totalGrossMinor: number;
@@ -171,6 +207,8 @@ interface PayrollBatchData {
     payrollCostFormatted: string;
   };
   items: PayrollItem[];
+  periodBatches?: PeriodBatchSummary[];
+  eligibleMissedStaff?: EligibleMissedStaff[];
   availablePeriods?: PayrollPeriodOption[];
   radar?: PaydayRadarInfo | null;
   monnifyCoverage?: {
@@ -184,7 +222,13 @@ interface PayrollBatchData {
     shortfallFormatted: string;
     observedAt: string;
   } | null;
-  permissions: { canApprove: boolean; canRetryOfflineTransfer?: boolean; canManageItems?: boolean; canRecordPayments: boolean };
+  permissions: {
+    canApprove: boolean;
+    canRetryOfflineTransfer?: boolean;
+    canManageItems?: boolean;
+    canCreateSupplemental?: boolean;
+    canRecordPayments: boolean;
+  };
 }
 
 function PayrollStaffAvatar({ name, url }: { name: string; url?: string | null }) {
@@ -263,12 +307,21 @@ export function PayrollSignOffView({
   const [removeReason, setRemoveReason] = useState('');
   const [removingStaff, setRemovingStaff] = useState(false);
 
-  // Retry failed offline Monnify transfer modal state (GMD-only)
+  // Retry failed offline Monnify transfer modal state (GMD / Delegated Approver)
   const [retryItem, setRetryItem] = useState<PayrollItem | null>(null);
   const [retryPin, setRetryPin] = useState('');
   const [retryNote, setRetryNote] = useState('');
   const [retryingTransfer, setRetryingTransfer] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
+
+  // Supplemental Payroll Run (Add Missed Staff) modal state
+  const [supplementalModalOpen, setSupplementalModalOpen] = useState(false);
+  const [supplementalSearch, setSupplementalSearch] = useState('');
+  const [selectedMissedStaffIds, setSelectedMissedStaffIds] = useState<string[]>([]);
+  const [customGrossOverrides, setCustomGrossOverrides] = useState<Record<string, string>>({});
+  const [supplementalReason, setSupplementalReason] = useState('');
+  const [creatingSupplemental, setCreatingSupplemental] = useState(false);
+  const [supplementalError, setSupplementalError] = useState<string | null>(null);
 
   // Table filter state
   const [searchQuery, setSearchQuery] = useState('');
@@ -450,18 +503,28 @@ export function PayrollSignOffView({
   };
 
   const [selectedPeriodKey, setSelectedPeriodKey] = useState<string>('');
+  const [selectedBatchId, setSelectedBatchId] = useState<string>('');
 
-  const fetchPayroll = async (year?: number, month?: number) => {
+  const fetchPayroll = async (year?: number, month?: number, batchId?: string) => {
     try {
       setLoading(true);
-      const params = year && month ? `?year=${year}&month=${month}` : '';
-      const res = await fetch(`/api/payroll${params}`, { credentials: 'include', cache: 'no-store' });
+      const qs = new URLSearchParams();
+      if (year && month) {
+        qs.set('year', String(year));
+        qs.set('month', String(month));
+      }
+      if (batchId) {
+        qs.set('batchId', batchId);
+      }
+      const query = qs.toString() ? `?${qs.toString()}` : '';
+      const res = await fetch(`/api/payroll${query}`, { credentials: 'include', cache: 'no-store' });
       const json = await res.json();
       if (json && !json.error) {
         setData(json);
         if (json.period) {
           setSelectedPeriodKey(`${json.period.year}-${json.period.month}`);
         }
+        setSelectedBatchId(json.batch?.id || '');
       } else {
         if (json?.availablePeriods) {
           setData((prev) => ({
@@ -487,6 +550,67 @@ export function PayrollSignOffView({
       setNotice('Error loading payroll data.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const openSupplementalModal = () => {
+    const missed = data?.eligibleMissedStaff || [];
+    const initialOverrides: Record<string, string> = {};
+    for (const emp of missed) {
+      initialOverrides[emp.employeeId] = String(Math.round(emp.grossMinor / 100));
+    }
+    setCustomGrossOverrides(initialOverrides);
+    setSelectedMissedStaffIds(
+      missed.length === 1 && (!missed[0].isOfflineStaff || missed[0].bankVerified)
+        ? [missed[0].employeeId]
+        : []
+    );
+    setSupplementalSearch('');
+    setSupplementalReason('');
+    setSupplementalError(null);
+    setSupplementalModalOpen(true);
+  };
+
+  const handleCreateSupplementalBatch = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!data?.period) return;
+    if (selectedMissedStaffIds.length === 0) {
+      setSupplementalError('Select at least one missed staff member to include in the supplemental run.');
+      return;
+    }
+    setCreatingSupplemental(true);
+    setSupplementalError(null);
+    try {
+      const customGrossByEmployeeId: Record<string, number> = {};
+      for (const id of selectedMissedStaffIds) {
+        const val = Number(customGrossOverrides[id]);
+        if (Number.isFinite(val) && val > 0) {
+          customGrossByEmployeeId[id] = val;
+        }
+      }
+      const res = await fetch('/api/payroll', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          action: 'CREATE_SUPPLEMENTAL_BATCH',
+          year: data.period.year,
+          month: data.period.month,
+          employeeIds: selectedMissedStaffIds,
+          customGrossByEmployeeId,
+          reason: supplementalReason.trim() || undefined,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || 'Could not create supplemental payroll run.');
+      setSupplementalModalOpen(false);
+      setSelectedMissedStaffIds([]);
+      setNotice(`✓ ${json.message}`);
+      await fetchPayroll(data.period.year, data.period.month, json.batch?.id);
+    } catch (err: any) {
+      setSupplementalError(err?.message || 'Could not create supplemental payroll run.');
+    } finally {
+      setCreatingSupplemental(false);
     }
   };
 
@@ -757,7 +881,7 @@ export function PayrollSignOffView({
             onClick={() => {
               if (selectedPeriodKey) {
                 const [y, m] = selectedPeriodKey.split('-').map(Number);
-                fetchPayroll(y, m);
+                fetchPayroll(y, m, selectedBatchId || undefined);
               } else {
                 fetchPayroll();
               }
@@ -779,6 +903,32 @@ export function PayrollSignOffView({
             <RefreshCw size={11} className={loading ? 'animate-spin' : ''} />
             Refresh
           </button>
+
+          {data?.period && data?.permissions?.canCreateSupplemental && (
+            <button
+              type="button"
+              onClick={openSupplementalModal}
+              style={{
+                padding: '6px 11px',
+                borderRadius: '6px',
+                border: '1px solid #0d9488',
+                background: '#f0fdfa',
+                color: '#0f766e',
+                fontSize: '10px',
+                fontWeight: 700,
+                display: 'flex',
+                alignItems: 'center',
+                gap: '5px',
+                cursor: 'pointer',
+              }}
+            >
+              <UserPlus size={12} />
+              <span>
+                Add Missed Staff (Supplemental)
+                {(data?.eligibleMissedStaff?.length || 0) > 0 ? ` · ${data.eligibleMissedStaff!.length}` : ''}
+              </span>
+            </button>
+          )}
 
           <button
             onClick={handlePrepareBatch}
@@ -848,7 +998,7 @@ export function PayrollSignOffView({
               }}
             >
               <FileCheck size={12} />
-              Approve {monthName} ✍️
+              Approve {monthName}{data?.batch?.payrollType === 'SUPPLEMENTAL' ? ' Supplemental' : ''} ✍️
             </button>
           ) : (
             <span style={{
@@ -951,6 +1101,96 @@ export function PayrollSignOffView({
                         ? `✓ Credited${p.totalNetFormatted ? ` · ${p.totalNetFormatted}` : ''}`
                         : 'Active / Next Run'}
                   </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* PERIOD BATCH SWITCHER (Regular + Supplemental Runs within Selected Month) */}
+      {data?.periodBatches && data.periodBatches.length > 1 && (
+        <div
+          style={{
+            background: '#ffffff',
+            border: '1px solid #e2e8f0',
+            borderRadius: '10px',
+            padding: '10px 14px',
+            marginBottom: '14px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '10px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <FileCheck size={14} style={{ color: '#0d9488' }} />
+            <span style={{ fontSize: '10px', fontWeight: 800, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+              Batches in {monthName}:
+            </span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            {data.periodBatches.map((b) => {
+              const isSelected = data.batch?.id === b.id;
+              const isSup = b.payrollType === 'SUPPLEMENTAL';
+              const isSettled = b.status === 'PAID' || b.status === 'WALLET_CREDITED';
+              return (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => {
+                    if (data.period) {
+                      setSelectedBatchId(b.id);
+                      fetchPayroll(data.period.year, data.period.month, b.id);
+                    }
+                  }}
+                  style={{
+                    padding: '6px 12px',
+                    borderRadius: '8px',
+                    border: isSelected ? '1.5px solid #ea580c' : '1px solid #cbd5e1',
+                    background: isSelected ? '#fff7ed' : '#f8fafc',
+                    color: isSelected ? '#c2410c' : '#334155',
+                    fontSize: '10.5px',
+                    fontWeight: isSelected ? 800 : 700,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                  }}
+                >
+                  <span>
+                    {isSup ? 'Supplemental Run' : 'Regular Run'} · v{b.version}
+                  </span>
+                  <span style={{ fontSize: '9.5px', color: '#64748b', fontWeight: 600 }}>
+                    ({b.employeeCount} staff · {b.totalNetFormatted})
+                  </span>
+                  <span
+                    style={{
+                      fontSize: '9px',
+                      fontWeight: 800,
+                      padding: '1px 6px',
+                      borderRadius: '5px',
+                      background: isSettled ? '#d1fae5' : '#fef3c7',
+                      color: isSettled ? '#065f46' : '#92400e',
+                    }}
+                  >
+                    {b.status === 'PAID' ? '✓ Paid' : b.status === 'WALLET_CREDITED' ? '✓ Credited' : 'Ready to Pay'}
+                  </span>
+                  {b.failedOfflineCount > 0 && (
+                    <span
+                      style={{
+                        fontSize: '9px',
+                        fontWeight: 800,
+                        padding: '1px 6px',
+                        borderRadius: '5px',
+                        background: '#fee2e2',
+                        color: '#b91c1c',
+                      }}
+                    >
+                      {b.failedOfflineCount} Retry
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -1263,11 +1503,20 @@ export function PayrollSignOffView({
           alignItems: 'center'
         }}>
           <div>
-            <h3 style={{ fontSize: '12px', fontWeight: 700, margin: 0, color: '#0f172a' }}>
-              {monthName} Register · Version {data?.batch?.version ?? '—'}
+            <h3 style={{ fontSize: '12px', fontWeight: 700, margin: 0, color: '#0f172a', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <span>
+                {monthName} {data?.batch?.payrollType === 'SUPPLEMENTAL' ? 'Supplemental ' : ''}Register · Version {data?.batch?.version ?? '—'}
+              </span>
+              {data?.batch?.payrollType === 'SUPPLEMENTAL' && (
+                <span style={{ fontSize: '9px', fontWeight: 800, padding: '1px 7px', borderRadius: 999, background: '#ccfbf1', color: '#0f766e', border: '1px solid #99f6e4' }}>
+                  SUPPLEMENTAL RUN
+                </span>
+              )}
             </h3>
             <span style={{ fontSize: '9px', color: '#64748b' }}>
-              Individual gross-to-net amounts, attendance deductions, and intercompany allocations
+              {data?.batch?.payrollType === 'SUPPLEMENTAL' && data?.batch?.submissionNote
+                ? data.batch.submissionNote
+                : 'Individual gross-to-net amounts, attendance deductions, and intercompany allocations'}
             </span>
           </div>
           <span style={{
@@ -1455,7 +1704,7 @@ export function PayrollSignOffView({
                 </div>
               </div>
             </div>
-            {canRetryOffline && (
+            {canRetryOffline ? (
               <button
                 type="button"
                 onClick={() => openRetryOfflineModal(failedOfflineItems[0])}
@@ -1470,6 +1719,21 @@ export function PayrollSignOffView({
                 <RefreshCw size={12} />
                 Retry {failedOfflineItems.length === 1 ? failedOfflineItems[0].employeeName : 'Failed Transfer'}
               </button>
+            ) : (
+              <span
+                style={{
+                  fontSize: '10px',
+                  fontWeight: 700,
+                  color: '#991b1b',
+                  background: '#ffffff',
+                  border: '1px solid #fecaca',
+                  borderRadius: '6px',
+                  padding: '5px 9px',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                GMD or Delegated Super Admin approval required to retry
+              </span>
             )}
           </div>
         )}
@@ -1838,7 +2102,9 @@ export function PayrollSignOffView({
                   GMD EXECUTIVE SALARY DISBURSEMENT · BEMS WALLET
                 </span>
                 <h3 style={{ fontSize: '14px', fontWeight: 800, color: '#0f172a', margin: '2px 0 0' }}>
-                  Approve & Credit {monthName} to Staff Wallets
+                  {data?.batch?.payrollType === 'SUPPLEMENTAL'
+                    ? `Approve & Release ${monthName} Supplemental Run`
+                    : `Approve & Credit ${monthName} to Staff Wallets`}
                 </h3>
               </div>
               <button
@@ -2306,6 +2572,302 @@ export function PayrollSignOffView({
                 <ShieldCheck size={13} />
                 {retryingTransfer ? 'Authorizing & Submitting…' : 'Authorize & Retry Transfer'}
               </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {supplementalModalOpen && data?.period && (
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !creatingSupplemental) setSupplementalModalOpen(false);
+          }}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 1005,
+            background: 'rgba(15, 23, 42, 0.68)',
+            backdropFilter: 'blur(3px)',
+            display: 'grid',
+            placeItems: 'center',
+            padding: 16,
+          }}
+        >
+          <form
+            onSubmit={handleCreateSupplementalBatch}
+            style={{
+              width: 'min(640px, 100%)',
+              maxHeight: '88vh',
+              background: '#ffffff',
+              borderRadius: 14,
+              border: '1px solid #e2e8f0',
+              boxShadow: '0 24px 64px rgba(15, 23, 42, 0.25)',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              style={{
+                padding: '16px 20px',
+                borderBottom: '1px solid #e2e8f0',
+                background: '#f8fafc',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'flex-start',
+                gap: 12,
+              }}
+            >
+              <div>
+                <div style={{ fontSize: 10, fontWeight: 800, color: '#0d9488', letterSpacing: '0.08em', textTransform: 'uppercase' }}>
+                  SUPPLEMENTAL SALARY RUN · ZERO DOUBLE-PAY GUARD
+                </div>
+                <h3 style={{ margin: '3px 0 0', fontSize: 16, fontWeight: 800, color: '#0f172a' }}>
+                  Add Missed Staff to {monthName}
+                </h3>
+                <p style={{ margin: '3px 0 0', fontSize: 11.5, color: '#64748b' }}>
+                  Creates a separate Supplemental Batch for staff not yet included in {monthName}, leaving the existing Regular batch untouched.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={creatingSupplemental}
+                onClick={() => setSupplementalModalOpen(false)}
+                style={{ border: 0, background: 'transparent', color: '#64748b', cursor: 'pointer', padding: 4 }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div style={{ padding: '16px 20px', overflowY: 'auto', display: 'grid', gap: 12 }}>
+              <div style={{ position: 'relative' }}>
+                <Search size={13} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
+                <input
+                  type="text"
+                  placeholder="Search missed staff by name, employee ID, or subsidiary..."
+                  value={supplementalSearch}
+                  onChange={(e) => setSupplementalSearch(e.target.value)}
+                  style={{ ...payrollInputStyle, marginTop: 0, paddingLeft: 30, fontSize: 12, background: '#ffffff' }}
+                />
+              </div>
+
+              {(() => {
+                const q = supplementalSearch.trim().toLowerCase();
+                const list = (data.eligibleMissedStaff || []).filter((emp) => {
+                  if (!q) return true;
+                  return (
+                    emp.legalName.toLowerCase().includes(q) ||
+                    emp.employeeNumber.toLowerCase().includes(q) ||
+                    emp.primarySubsidiaryName.toLowerCase().includes(q) ||
+                    (emp.jobTitle || '').toLowerCase().includes(q)
+                  );
+                });
+
+                if (list.length === 0) {
+                  return (
+                    <div
+                      style={{
+                        padding: 20,
+                        borderRadius: 10,
+                        background: '#f8fafc',
+                        border: '1px solid #e2e8f0',
+                        textAlign: 'center',
+                        fontSize: 12,
+                        color: '#64748b',
+                      }}
+                    >
+                      {(data.eligibleMissedStaff || []).length === 0
+                        ? `All active approved salaried staff are already included in ${monthName}. Enroll any new staff member in Staff Profiles first, then click Refresh.`
+                        : 'No missed staff match your search filter.'}
+                    </div>
+                  );
+                }
+
+                return (
+                  <div style={{ border: '1px solid #e2e8f0', borderRadius: 10, overflow: 'hidden', background: '#ffffff' }}>
+                    {list.map((emp, idx) => {
+                      const checked = selectedMissedStaffIds.includes(emp.employeeId);
+                      const blockedUnverifiedOffline = emp.isOfflineStaff && !emp.bankVerified;
+                      return (
+                        <div
+                          key={emp.employeeId}
+                          style={{
+                            padding: '10px 12px',
+                            borderTop: idx === 0 ? 'none' : '1px solid #f1f5f9',
+                            background: checked ? '#fff7ed' : '#ffffff',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 10,
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <label
+                            style={{
+                              display: 'flex',
+                              alignItems: 'flex-start',
+                              gap: 10,
+                              cursor: blockedUnverifiedOffline ? 'not-allowed' : 'pointer',
+                              flex: 1,
+                              minWidth: 220,
+                              opacity: blockedUnverifiedOffline ? 0.65 : 1,
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              disabled={blockedUnverifiedOffline}
+                              checked={checked}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setSelectedMissedStaffIds((prev) => [...new Set([...prev, emp.employeeId])]);
+                                } else {
+                                  setSelectedMissedStaffIds((prev) => prev.filter((id) => id !== emp.employeeId));
+                                }
+                              }}
+                              style={{ marginTop: 3 }}
+                            />
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontSize: 12, fontWeight: 750, color: '#0f172a', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                <span>{emp.legalName}</span>
+                                {emp.isOfflineStaff && (
+                                  <span style={{ fontSize: 9, fontWeight: 750, padding: '1px 6px', borderRadius: 4, background: '#fef3c7', color: '#b45309', border: '1px solid #fde68a' }}>
+                                    Offline Direct-Pay
+                                  </span>
+                                )}
+                                {emp.bankVerified ? (
+                                  <span style={{ fontSize: 9, fontWeight: 750, padding: '1px 6px', borderRadius: 4, background: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0' }}>
+                                    ✓ Monnify Verified {emp.accountNumber ? `••••${emp.accountNumber.slice(-4)}` : ''}
+                                  </span>
+                                ) : emp.isOfflineStaff ? (
+                                  <span style={{ fontSize: 9, fontWeight: 750, padding: '1px 6px', borderRadius: 4, background: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca' }}>
+                                    Verify Bank Required
+                                  </span>
+                                ) : null}
+                              </div>
+                              <div style={{ fontSize: 10.5, color: '#64748b', marginTop: 2 }}>
+                                {emp.employeeNumber} · {emp.primarySubsidiaryName}
+                                {emp.jobTitle ? ` · ${emp.jobTitle}` : ''}
+                                {emp.bankName && emp.accountNumber ? ` · ${emp.bankName} (${emp.accountNumber})` : ''}
+                              </div>
+                            </div>
+                          </label>
+
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <span style={{ fontSize: 10.5, fontWeight: 700, color: '#475569' }}>₦</span>
+                            <input
+                              type="number"
+                              min="100"
+                              step="100"
+                              disabled={blockedUnverifiedOffline}
+                              aria-label={`Salary amount for ${emp.legalName}`}
+                              value={customGrossOverrides[emp.employeeId] ?? String(Math.round(emp.grossMinor / 100))}
+                              onChange={(e) =>
+                                setCustomGrossOverrides((prev) => ({
+                                  ...prev,
+                                  [emp.employeeId]: e.target.value,
+                                }))
+                              }
+                              style={{
+                                width: 108,
+                                padding: '5px 8px',
+                                borderRadius: 6,
+                                border: '1px solid #cbd5e1',
+                                fontSize: 12,
+                                fontWeight: 700,
+                                color: '#0f172a',
+                                textAlign: 'right',
+                                background: '#ffffff',
+                              }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+
+              <div>
+                <label style={{ fontSize: 11, fontWeight: 700, color: '#334155', display: 'block' }}>
+                  Audit Reason / Note (Optional)
+                  <input
+                    type="text"
+                    placeholder="e.g. Missed driver enrolled after November regular run"
+                    value={supplementalReason}
+                    onChange={(e) => setSupplementalReason(e.target.value)}
+                    style={{ ...payrollInputStyle, fontSize: 12, background: '#ffffff' }}
+                  />
+                </label>
+              </div>
+
+              {supplementalError && (
+                <div
+                  role="alert"
+                  style={{
+                    padding: '9px 11px',
+                    borderRadius: 8,
+                    background: '#fef2f2',
+                    border: '1px solid #fecaca',
+                    color: '#b91c1c',
+                    fontSize: 11.5,
+                    fontWeight: 650,
+                  }}
+                >
+                  {supplementalError}
+                </div>
+              )}
+            </div>
+
+            <div
+              style={{
+                padding: '12px 20px',
+                borderTop: '1px solid #e2e8f0',
+                background: '#f8fafc',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 10,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ fontSize: 12, color: '#334155' }}>
+                Selected: <strong>{selectedMissedStaffIds.length} staff</strong> · Total:{' '}
+                <strong style={{ color: '#059669' }}>
+                  ₦
+                  {selectedMissedStaffIds
+                    .reduce((sum, id) => {
+                      const overrideVal = Number(customGrossOverrides[id]);
+                      if (Number.isFinite(overrideVal) && overrideVal > 0) return sum + overrideVal;
+                      const match = (data.eligibleMissedStaff || []).find((e) => e.employeeId === id);
+                      return sum + (match ? Math.round(match.grossMinor / 100) : 0);
+                    }, 0)
+                    .toLocaleString('en-NG')}
+                </strong>
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  disabled={creatingSupplemental}
+                  onClick={() => setSupplementalModalOpen(false)}
+                  style={{ ...payrollButtonStyle, background: '#ffffff', color: '#475569', border: '1px solid #cbd5e1' }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={creatingSupplemental || selectedMissedStaffIds.length === 0}
+                  style={{
+                    ...payrollButtonStyle,
+                    background: '#ea580c',
+                    color: '#ffffff',
+                    border: '1px solid #ea580c',
+                    opacity: creatingSupplemental || selectedMissedStaffIds.length === 0 ? 0.55 : 1,
+                  }}
+                >
+                  <UserPlus size={13} />
+                  {creatingSupplemental ? 'Creating Supplemental Run…' : `Create ${monthName} Supplemental Run`}
+                </button>
+              </div>
             </div>
           </form>
         </div>

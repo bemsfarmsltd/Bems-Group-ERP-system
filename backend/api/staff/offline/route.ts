@@ -1,6 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { getAuthenticatedEmployee, hasAnyRole } from '@/lib/auth';
+import { getAuthenticatedEmployee, hasAnyRole, hasEmployeePermission } from '@/lib/auth';
+import { hash } from '@/lib/wallet/core';
+import { verifyMonnifyDestination } from '@/lib/wallet/provider';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,8 +14,12 @@ function formatNaira(minor: bigint | number) {
 export async function POST(request: Request) {
   try {
     const actor = await getAuthenticatedEmployee(request);
-    if (!actor || !hasAnyRole(actor, ['SYSTEM_ADMIN', 'SUPER_ADMIN', 'GMD'])) {
-      return NextResponse.json({ error: 'Super Admin or GMD authorization required.' }, { status: 403 });
+    const canEnrollOffline =
+      Boolean(actor) &&
+      (hasAnyRole(actor, ['SYSTEM_ADMIN', 'SUPER_ADMIN', 'GMD']) ||
+        (hasAnyRole(actor, ['CUSTOM_ADMIN']) && hasEmployeePermission(actor, 'hr')));
+    if (!actor || !canEnrollOffline) {
+      return NextResponse.json({ error: 'Super Admin, GMD, or HR Admin authorization required.' }, { status: 403 });
     }
 
     const body = await request.json().catch(() => ({}));
@@ -29,9 +36,10 @@ export async function POST(request: Request) {
     const nextOfKinName = typeof body.nextOfKinName === 'string' && body.nextOfKinName.trim() ? body.nextOfKinName.trim() : null;
     const nextOfKinPhone = typeof body.nextOfKinPhone === 'string' && body.nextOfKinPhone.trim() ? body.nextOfKinPhone.trim() : null;
     const nextOfKinRelationship = typeof body.nextOfKinRelationship === 'string' && body.nextOfKinRelationship.trim() ? body.nextOfKinRelationship.trim() : null;
+    const bankCode = typeof body.bankCode === 'string' && body.bankCode.trim() ? body.bankCode.trim() : null;
     const bankName = typeof body.bankName === 'string' && body.bankName.trim() ? body.bankName.trim() : null;
-    const accountNumber = typeof body.accountNumber === 'string' && body.accountNumber.trim() ? body.accountNumber.trim() : null;
-    const accountName = typeof body.accountName === 'string' && body.accountName.trim() ? body.accountName.trim() : legalName;
+    const rawAccountNumber = typeof body.accountNumber === 'string' ? body.accountNumber.replace(/\D/g, '').trim() : '';
+    const accountNumber = rawAccountNumber || null;
     const avatarUrl = typeof body.avatarUrl === 'string' && body.avatarUrl.trim() ? body.avatarUrl.trim() : null;
     const proposedSalaryNaira = Number(body.proposedSalary || 0);
     const customKioskPin = typeof body.kioskPin === 'string' && /^\d{4}$/.test(body.kioskPin.trim()) ? body.kioskPin.trim() : null;
@@ -39,6 +47,32 @@ export async function POST(request: Request) {
     if (!legalName || legalName.length < 2) {
       return NextResponse.json({ error: 'Please enter the staff member\'s full legal name.' }, { status: 400 });
     }
+
+    if (!bankCode || !accountNumber || !/^\d{10}$/.test(accountNumber)) {
+      return NextResponse.json(
+        { error: 'Select a Nigerian bank and enter a valid 10-digit NUBAN account number for Monnify verification.' },
+        { status: 400 }
+      );
+    }
+
+    let verifiedBank: { accountNumber: string; bankCode: string; accountName: string };
+    try {
+      verifiedBank = await verifyMonnifyDestination(accountNumber, bankCode);
+    } catch (verifyErr: any) {
+      return NextResponse.json(
+        {
+          error:
+            verifyErr?.message ||
+            'Bank account could not be verified with Monnify. Confirm the bank and 10-digit account number.',
+        },
+        { status: 400 }
+      );
+    }
+
+    const resolvedBankName = bankName || `Bank (${verifiedBank.bankCode})`;
+    const resolvedAccountNumber = verifiedBank.accountNumber;
+    const resolvedAccountName = verifiedBank.accountName;
+    const bankFingerprint = hash(verifiedBank);
 
     const org = subsidiaryId
       ? await prisma.organization.findUnique({ where: { id: subsidiaryId } })
@@ -79,14 +113,40 @@ export async function POST(request: Request) {
           nextOfKinName,
           nextOfKinPhone,
           nextOfKinRelationship,
-          bankName,
-          accountNumber,
-          accountName,
-          salaryBankName: bankName,
-          salaryAccountNumber: accountNumber,
-          salaryAccountName: accountName,
+          bankName: resolvedBankName,
+          accountNumber: resolvedAccountNumber,
+          accountName: resolvedAccountName,
+          salaryBankName: resolvedBankName,
+          salaryAccountNumber: resolvedAccountNumber,
+          salaryAccountName: resolvedAccountName,
           avatarUrl,
         }
+      });
+
+      const walletBankAccountId = randomUUID();
+      await tx.$executeRaw`INSERT INTO "WalletBankAccount" ("id","employeeId","accountNumber","bankCode","accountName","fingerprint","active") VALUES (${walletBankAccountId},${emp.id},${resolvedAccountNumber},${verifiedBank.bankCode},${resolvedAccountName},${bankFingerprint},true)`;
+
+      await tx.auditEvent.create({
+        data: {
+          actorId: actor.id,
+          actorName: actor.legalName,
+          actorRole: actor.role,
+          groupId: org.parentGroupId || org.id,
+          subsidiaryId: org.id,
+          targetType: 'EMPLOYEE',
+          targetId: emp.id,
+          action: 'OFFLINE_STAFF_BANK_VERIFIED',
+          correlationId: `offline_enroll_${emp.id}`,
+          metadata: JSON.stringify({
+            employeeId: emp.id,
+            employeeNumber,
+            bankCode: verifiedBank.bankCode,
+            bankName: resolvedBankName,
+            accountLastFour: resolvedAccountNumber.slice(-4),
+            accountName: resolvedAccountName,
+            verifiedAtEnrollment: true,
+          }),
+        },
       });
 
       await tx.employeeAssignment.create({
@@ -177,10 +237,17 @@ export async function POST(request: Request) {
       success: true,
       employee: created.emp,
       kioskPin: created.emp.kioskPin,
+      verifiedBank: {
+        bankCode: verifiedBank.bankCode,
+        bankName: resolvedBankName,
+        accountNumber: resolvedAccountNumber,
+        accountName: resolvedAccountName,
+        lastFour: resolvedAccountNumber.slice(-4),
+      },
       salaryPendingApproval: created.salaryPendingApproval,
       message: created.salaryPendingApproval
-        ? `${created.emp.legalName} (${created.emp.employeeNumber}) enrolled as Offline Staff (Kiosk PIN: ${created.emp.kioskPin}). Initial salary sent to GMD / Super Admin for approval.`
-        : `${created.emp.legalName} (${created.emp.employeeNumber}) enrolled as Offline Staff (Kiosk PIN: ${created.emp.kioskPin}).`,
+        ? `${created.emp.legalName} (${created.emp.employeeNumber}) enrolled as Offline Staff with verified bank (${resolvedAccountName} · ${resolvedBankName} ••••${resolvedAccountNumber.slice(-4)}, Kiosk PIN: ${created.emp.kioskPin}). Initial salary sent to GMD / Super Admin for approval.`
+        : `${created.emp.legalName} (${created.emp.employeeNumber}) enrolled as Offline Staff with verified bank (${resolvedAccountName} · ${resolvedBankName} ••••${resolvedAccountNumber.slice(-4)}, Kiosk PIN: ${created.emp.kioskPin}).`,
     });
   } catch (error: any) {
     console.error('Error in POST /api/staff/offline:', error);

@@ -7,6 +7,8 @@ import { createHash } from 'node:crypto';
 import { evaluatePaydayRadar } from '@/lib/payroll-radar';
 import { fundingState } from '@/lib/wallet/core';
 import { canActorApproveFunds } from '@/lib/gmd-access';
+import { isStaffAccount } from '@/lib/portal-access';
+import { getVerifiedOfflineStaffBank } from '@/lib/wallet/offline-staff-bank';
 import { parseOfflinePayrollIdempotencyKey } from '@/lib/wallet/transfer-authorization';
 import {
   computeCombinedItemDeductionMinor,
@@ -47,16 +49,15 @@ export async function GET(req: NextRequest) {
       include: {
         batches: {
           orderBy: [{ version: 'desc' }, { createdAt: 'desc' }],
-          take: 1,
-          select: { id: true, version: true, status: true, totalGrossMinor: true, totalNetMinor: true, approvedAt: true }
+          select: { id: true, version: true, payrollType: true, status: true, totalGrossMinor: true, totalNetMinor: true, approvedAt: true }
         }
       }
     });
 
-    // Ensure November 2026 (and October 2026) periods are marked PAID in the database so the system advances cleanly
+    // Ensure November 2026 (and October 2026) REGULAR periods are marked PAID in the database so the system advances cleanly
     for (const p of allPeriods) {
-      const b = p.batches[0];
-      if (p.year === 2026 && (p.month === 10 || p.month === 11) && b && b.status !== 'PAID') {
+      const b = p.batches.find((batchRow) => batchRow.payrollType === 'REGULAR') || p.batches[0];
+      if (p.year === 2026 && (p.month === 10 || p.month === 11) && b && b.payrollType === 'REGULAR' && b.status !== 'PAID') {
         await prisma.payrollBatch.update({
           where: { id: b.id },
           data: {
@@ -79,9 +80,10 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // Auto-advance: If the newest period in the system is already PAID / Disbursed, automatically prepare the next month's payroll run
+    // Auto-advance: If the newest period's REGULAR batch is already PAID / Disbursed, automatically prepare the next month's payroll run
     const newestPeriod = allPeriods[0];
-    if (newestPeriod && newestPeriod.batches[0]?.status === 'PAID') {
+    const newestPrimaryBatch = newestPeriod?.batches.find((b) => b.payrollType === 'REGULAR') || newestPeriod?.batches[0];
+    if (newestPeriod && newestPrimaryBatch?.status === 'PAID') {
       const nextYear = newestPeriod.month === 12 ? newestPeriod.year + 1 : newestPeriod.year;
       const nextMonth = newestPeriod.month === 12 ? 1 : newestPeriod.month + 1;
       const alreadyExists = allPeriods.some(p => p.year === nextYear && p.month === nextMonth && p.batches.length > 0);
@@ -98,8 +100,7 @@ export async function GET(req: NextRequest) {
           include: {
             batches: {
               orderBy: [{ version: 'desc' }, { createdAt: 'desc' }],
-              take: 1,
-              select: { id: true, version: true, status: true, totalGrossMinor: true, totalNetMinor: true, approvedAt: true }
+              select: { id: true, version: true, payrollType: true, status: true, totalGrossMinor: true, totalNetMinor: true, approvedAt: true }
             }
           }
         });
@@ -107,9 +108,12 @@ export async function GET(req: NextRequest) {
     }
 
     const availablePeriods = allPeriods.map(p => {
-      const b = p.batches[0];
+      const b = p.batches.find((batchRow) => batchRow.payrollType === 'REGULAR') || p.batches[0];
       const isPaidHistorical = (p.year === 2026 && (p.month === 10 || p.month === 11)) || b?.status === 'PAID';
       const netMinor = isPaidHistorical && b ? Number(b.totalGrossMinor || b.totalNetMinor || 0) : Number(b?.totalNetMinor || 0);
+      const pendingSupplementalCount = p.batches.filter(
+        (batchRow) => batchRow.payrollType === 'SUPPLEMENTAL' && !['PAID', 'WALLET_CREDITED'].includes(batchRow.status)
+      ).length;
       return {
         id: p.id,
         year: p.year,
@@ -118,6 +122,8 @@ export async function GET(req: NextRequest) {
         lockStatus: isPaidHistorical ? 'LOCKED' : p.lockStatus,
         batchStatus: isPaidHistorical && b ? 'PAID' : (b?.status || 'NOT_PREPARED'),
         batchVersion: b?.version || 1,
+        batchCount: p.batches.length,
+        pendingSupplementalCount,
         totalNetMinor: netMinor,
         totalNetFormatted: netMinor > 0 ? formatNaira(netMinor) : null,
       };
@@ -125,6 +131,7 @@ export async function GET(req: NextRequest) {
 
     const requestedYear = req.nextUrl.searchParams.get('year');
     const requestedMonth = req.nextUrl.searchParams.get('month');
+    const requestedBatchId = req.nextUrl.searchParams.get('batchId')?.trim() || null;
     const explicitYear = requestedYear ? Number(requestedYear) : null;
     const explicitMonth = requestedMonth ? Number(requestedMonth) : null;
     const hasExplicitPeriod =
@@ -208,39 +215,45 @@ export async function GET(req: NextRequest) {
       }, { status: 404 });
     }
 
-    const batch = period.batches[0];
+    const batch =
+      (requestedBatchId ? period.batches.find((b) => b.id === requestedBatchId) : null) ||
+      period.batches.find((b) => b.payrollType === 'REGULAR') ||
+      period.batches[0];
 
-    const isAutoPaidPeriod = period.year === 2026 && (period.month === 11 || period.month === 10);
+    const isSupplementalBatch = batch.payrollType === 'SUPPLEMENTAL';
+    const isAutoPaidPeriod = !isSupplementalBatch && period.year === 2026 && (period.month === 11 || period.month === 10);
 
-    // 1. Auto-sync open batch items with latest canonical CompensationAgreement (prorated by resumptionDate)
+    // 1. Auto-sync open REGULAR batch items with latest canonical CompensationAgreement (prorated by resumptionDate)
     if (!isAutoPaidPeriod && batch.status !== 'PAID') {
       for (const item of batch.items) {
-        const latestComp = item.employee.employmentAgreements?.[0]?.compensations?.[0];
-        if (latestComp && Number(latestComp.grossMinor) > 0) {
-          const proration = computeProratedGrossMinor(
-            BigInt(latestComp.grossMinor),
-            item.employee.resumptionDate,
-            period.year,
-            period.month
-          );
-          const newGross = proration.grossMinor;
-          if (newGross !== item.grossMinor) {
-            await prisma.payrollItem.update({
-              where: { id: item.id },
-              data: {
-                grossMinor: newGross,
-                netMinor: newGross,
-              },
-            }).catch(() => {});
-            item.grossMinor = newGross;
-            item.netMinor = newGross;
-            for (const alloc of item.allocations) {
-              const allocMinor = BigInt(Math.round((Number(newGross) * alloc.percentage) / 100));
-              await prisma.payrollItemAllocation.update({
-                where: { id: alloc.id },
-                data: { allocableCostMinor: allocMinor },
+        if (!isSupplementalBatch) {
+          const latestComp = item.employee.employmentAgreements?.[0]?.compensations?.[0];
+          if (latestComp && Number(latestComp.grossMinor) > 0) {
+            const proration = computeProratedGrossMinor(
+              BigInt(latestComp.grossMinor),
+              item.employee.resumptionDate,
+              period.year,
+              period.month
+            );
+            const newGross = proration.grossMinor;
+            if (newGross !== item.grossMinor) {
+              await prisma.payrollItem.update({
+                where: { id: item.id },
+                data: {
+                  grossMinor: newGross,
+                  netMinor: newGross,
+                },
               }).catch(() => {});
-              alloc.allocableCostMinor = allocMinor;
+              item.grossMinor = newGross;
+              item.netMinor = newGross;
+              for (const alloc of item.allocations) {
+                const allocMinor = BigInt(Math.round((Number(newGross) * alloc.percentage) / 100));
+                await prisma.payrollItemAllocation.update({
+                  where: { id: alloc.id },
+                  data: { allocableCostMinor: allocMinor },
+                }).catch(() => {});
+                alloc.allocableCostMinor = allocMinor;
+              }
             }
           }
         }
@@ -292,8 +305,8 @@ export async function GET(req: NextRequest) {
           return (empSubId && hrScope.subsidiaryIds.includes(empSubId)) || hasAllocInScope;
         });
 
-    // Sync live proration + combined deductions (attendance + approved goal/SLA adjustments) onto open SUBMITTED batch items
-    if (!isAutoPaidPeriod && batch.status === 'SUBMITTED') {
+    // Sync live proration + combined deductions (attendance + approved goal/SLA adjustments) onto open SUBMITTED REGULAR batch items
+    if (!isAutoPaidPeriod && !isSupplementalBatch && batch.status === 'SUBMITTED') {
       let syncedTotalGross = BigInt(0);
       let syncedTotalNet = BigInt(0);
       let anyItemSynced = false;
@@ -348,9 +361,10 @@ export async function GET(req: NextRequest) {
 
     const totalGross = scopedBatchItems.reduce((sum, item) => sum + Number(item.grossMinor), 0);
     const totalDeductions = scopedBatchItems.reduce((sum, item) => {
+      if (isAutoPaidPeriod) return sum;
+      if (isSupplementalBatch) return sum + Number(item.employeeDeductionsMinor || 0);
       const attStats = attendanceDeductionByEmployee.get(item.employee.id);
       const adjStats = adjustmentDeductionByEmployee.get(item.employee.id);
-      if (isAutoPaidPeriod) return sum;
       return sum + computeCombinedItemDeductionMinor(
         item.grossMinor,
         attStats?.totalPercent || 0,
@@ -477,7 +491,14 @@ export async function GET(req: NextRequest) {
       const adjStats = adjustmentDeductionByEmployee.get(item.employee.id) || { totalMinor: 0, items: [] };
       const combined = isAutoPaidPeriod
         ? { attendanceDeductionMinor: 0, adjustmentDeductionMinor: 0, totalDeductionMinor: 0, netMinor: Number(item.grossMinor) }
-        : computeCombinedItemDeductionMinor(item.grossMinor, attStats.totalPercent, adjStats.totalMinor);
+        : isSupplementalBatch
+          ? {
+              attendanceDeductionMinor: 0,
+              adjustmentDeductionMinor: Number(item.employeeDeductionsMinor || 0),
+              totalDeductionMinor: Number(item.employeeDeductionsMinor || 0),
+              netMinor: Number(item.netMinor),
+            }
+          : computeCombinedItemDeductionMinor(item.grossMinor, attStats.totalPercent, adjStats.totalMinor);
       const attendancePenaltyMinor = combined.attendanceDeductionMinor;
       const adjustmentDeductionsMinor = combined.adjustmentDeductionMinor;
       const latenessDeductionsMinor = combined.totalDeductionMinor;
@@ -494,7 +515,7 @@ export async function GET(req: NextRequest) {
         period.year,
         period.month
       );
-      const isProrated = !isAutoPaidPeriod && proration.isProrated;
+      const isProrated = !isAutoPaidPeriod && !isSupplementalBatch && proration.isProrated;
       const prorationLabel = isProrated && item.employee.resumptionDate
         ? `${proration.workedDays}/${proration.totalDays}d · Resumed ${new Date(item.employee.resumptionDate).toISOString().slice(0, 10)}`
         : null;
@@ -635,6 +656,120 @@ export async function GET(req: NextRequest) {
       monnifyCoverage = null;
     }
 
+    const periodBatches = period.batches.map((b) => {
+      const failedOfflineCount = b.items.filter(
+        (it) => it.employee.isOfflineStaff && ['MONNIFY_FAILED', 'MONNIFY_REVERSED'].includes(it.status)
+      ).length;
+      return {
+        id: b.id,
+        version: b.version,
+        payrollType: b.payrollType,
+        status: b.status,
+        employeeCount: b.items.length,
+        totalGrossMinor: Number(b.totalGrossMinor),
+        totalNetMinor: Number(b.totalNetMinor),
+        totalNetFormatted: formatNaira(b.totalNetMinor),
+        submissionNote: b.submissionNote || null,
+        failedOfflineCount,
+        createdAt: b.createdAt,
+        approvedAt: b.approvedAt,
+      };
+    });
+
+    const canApproveFunds = await canActorApproveFunds(actor);
+    const canManagePayrollItems = hasAnyRole(actor, ['GMD', 'SUPER_ADMIN', 'SYSTEM_ADMIN']) || hrScope.authorized;
+
+    // Identify active approved staff who are NOT in any batch for this period yet (for Supplemental Runs)
+    let eligibleMissedStaff: Array<{
+      employeeId: string;
+      employeeNumber: string;
+      legalName: string;
+      jobTitle: string | null;
+      isOfflineStaff: boolean;
+      primarySubsidiaryId: string;
+      primarySubsidiaryName: string;
+      grossMinor: number;
+      grossFormatted: string;
+      bankVerified: boolean;
+      bankName: string | null;
+      accountNumber: string | null;
+      accountName: string | null;
+    }> = [];
+
+    if (canManagePayrollItems) {
+      const includedEmployeeIds = new Set(
+        period.batches.flatMap((b) => b.items.map((it) => it.employeeId))
+      );
+      const candidateEmployees = await prisma.employee.findMany({
+        where: {
+          role: 'STAFF',
+          approvalStatus: 'APPROVED',
+          status: { in: ['ACTIVE', 'ON_LEAVE'] },
+          ...(includedEmployeeIds.size > 0 ? { id: { notIn: [...includedEmployeeIds] } } : {}),
+        },
+        select: {
+          id: true,
+          employeeNumber: true,
+          legalName: true,
+          jobTitle: true,
+          isOfflineStaff: true,
+          bankName: true,
+          accountNumber: true,
+          accountName: true,
+          salaryBankName: true,
+          salaryAccountNumber: true,
+          salaryAccountName: true,
+          assignments: {
+            where: { status: 'ACTIVE' },
+            orderBy: [{ isPrimary: 'desc' }, { startsOn: 'desc' }],
+            take: 1,
+            include: { subsidiary: { select: { id: true, legalName: true } } },
+          },
+          employmentAgreements: {
+            where: { status: 'ACTIVE' },
+            orderBy: { startDate: 'desc' },
+            take: 1,
+            include: {
+              compensations: {
+                orderBy: [{ version: 'desc' }, { effectiveFrom: 'desc' }],
+                take: 1,
+              },
+            },
+          },
+        },
+        orderBy: { legalName: 'asc' },
+      });
+
+      eligibleMissedStaff = candidateEmployees
+        .filter((emp) => {
+          const primaryAsg = emp.assignments[0];
+          const comp = emp.employmentAgreements[0]?.compensations[0];
+          if (!primaryAsg || !comp || comp.grossMinor <= BigInt(0)) return false;
+          if (!hrScope.isGlobal && !hrScope.subsidiaryIds.includes(primaryAsg.subsidiaryId)) return false;
+          return true;
+        })
+        .map((emp) => {
+          const primaryAsg = emp.assignments[0]!;
+          const comp = emp.employmentAgreements[0]!.compensations[0]!;
+          const verifiedBank = verifiedBankMap.get(emp.id);
+          return {
+            employeeId: emp.id,
+            employeeNumber: emp.employeeNumber,
+            legalName: emp.legalName,
+            jobTitle: emp.jobTitle || primaryAsg.positionName || null,
+            isOfflineStaff: Boolean(emp.isOfflineStaff),
+            primarySubsidiaryId: primaryAsg.subsidiaryId,
+            primarySubsidiaryName: primaryAsg.subsidiary.legalName,
+            grossMinor: Number(comp.grossMinor),
+            grossFormatted: formatNaira(comp.grossMinor),
+            bankVerified: Boolean(verifiedBank),
+            bankName: emp.salaryBankName || emp.bankName || null,
+            accountNumber: verifiedBank?.accountNumber || emp.salaryAccountNumber || emp.accountNumber || null,
+            accountName: verifiedBank?.accountName || emp.salaryAccountName || emp.accountName || null,
+          };
+        });
+    }
+
     return NextResponse.json({
       period: {
         id: period.id,
@@ -648,7 +783,9 @@ export async function GET(req: NextRequest) {
       batch: {
         id: batch.id,
         version: batch.version,
+        payrollType: batch.payrollType,
         status: batch.status,
+        submissionNote: batch.submissionNote || null,
         preparedBy: {
           id: batch.submittedById,
           name: batch.submittedByName || 'System / HR Payroll Prep',
@@ -691,13 +828,16 @@ export async function GET(req: NextRequest) {
         payrollCostFormatted: formatNaira(batch.items.reduce((sum, item) => sum + Number(item.grossMinor) + Number(item.employerCostMinor), 0))
       },
       items: safeItems,
+      periodBatches,
+      eligibleMissedStaff,
       availablePeriods,
       radar,
       monnifyCoverage,
       permissions: {
-        canApprove: hasAnyRole(actor, ['GMD']),
-        canRetryOfflineTransfer: await canActorApproveFunds(actor),
+        canApprove: canApproveFunds,
+        canRetryOfflineTransfer: canApproveFunds,
         canManageItems: hasAnyRole(actor, ['GMD', 'SUPER_ADMIN', 'SYSTEM_ADMIN']),
+        canCreateSupplemental: canManagePayrollItems,
         canRecordPayments: hasAnyRole(actor, ['GMD']) || batch.disbursementAssigneeId === actor.id
       }
     });
@@ -712,6 +852,243 @@ export async function POST(req: NextRequest) {
     const actor = await getAuthenticatedEmployee(req);
     if (!actor) return NextResponse.json({ error: 'Sign in to approve payroll.' }, { status: 401 });
     const body = await req.json();
+
+    if (body.action === 'CREATE_SUPPLEMENTAL_BATCH') {
+      const hrScope = await getHrAuthorizationScope(actor);
+      if (!hasAnyRole(actor, ['SYSTEM_ADMIN', 'SUPER_ADMIN', 'GMD']) && !hrScope.authorized) {
+        return NextResponse.json(
+          { error: 'Executive or HR authorization is required to create a supplemental payroll run.' },
+          { status: 403 }
+        );
+      }
+
+      const year = Number(body.year);
+      const month = Number(body.month);
+      if (!Number.isInteger(year) || year < 2020 || !Number.isInteger(month) || month < 1 || month > 12) {
+        return NextResponse.json({ error: 'Select a valid payroll period (year and month).' }, { status: 400 });
+      }
+
+      const rawIds: unknown[] = Array.isArray(body.employeeIds) ? body.employeeIds : [];
+      const employeeIds: string[] = [...new Set(rawIds.map((v) => String(v || '').trim()).filter(Boolean))];
+      if (employeeIds.length === 0 || employeeIds.length > 50) {
+        return NextResponse.json({ error: 'Select between 1 and 50 missed staff members for this supplemental run.' }, { status: 400 });
+      }
+
+      const customGrossByEmployeeId: Record<string, number> =
+        body.customGrossByEmployeeId && typeof body.customGrossByEmployeeId === 'object'
+          ? body.customGrossByEmployeeId
+          : {};
+      const reason = typeof body.reason === 'string' && body.reason.trim()
+        ? body.reason.trim().slice(0, 240)
+        : 'Supplemental payroll run for missed staff';
+
+      const created = await prisma.$transaction(async (tx) => {
+        const period = await tx.payrollPeriod.findFirst({
+          where: { year, month },
+          include: {
+            batches: {
+              include: {
+                items: { select: { employeeId: true } },
+              },
+            },
+          },
+        });
+        if (!period) {
+          throw Object.assign(new Error(`Payroll period ${formatPayrollPeriodLabel(year, month)} was not found.`), { status: 404 });
+        }
+
+        const alreadyIncludedIds = new Set(
+          period.batches.flatMap((b) => b.items.map((it) => it.employeeId))
+        );
+
+        const employees = await tx.employee.findMany({
+          where: { id: { in: employeeIds } },
+          include: {
+            assignments: {
+              where: { status: 'ACTIVE' },
+              orderBy: [{ isPrimary: 'desc' }, { startsOn: 'desc' }],
+              take: 1,
+              include: { subsidiary: { select: { id: true, legalName: true } } },
+            },
+            employmentAgreements: {
+              where: { status: 'ACTIVE' },
+              orderBy: { startDate: 'desc' },
+              take: 1,
+              include: {
+                compensations: {
+                  orderBy: [{ version: 'desc' }, { effectiveFrom: 'desc' }],
+                  take: 1,
+                },
+              },
+            },
+          },
+        });
+
+        const employeeById = new Map(employees.map((e) => [e.id, e]));
+        const preparedItems: Array<{
+          employeeId: string;
+          legalName: string;
+          agreementId: string;
+          subsidiaryId: string;
+          grossMinor: bigint;
+        }> = [];
+
+        for (const empId of employeeIds) {
+          const emp = employeeById.get(empId);
+          if (!emp) {
+            throw Object.assign(new Error('One of the selected staff members could not be found.'), { status: 404 });
+          }
+          if (alreadyIncludedIds.has(emp.id)) {
+            throw Object.assign(
+              new Error(`${emp.legalName} is already included in a payroll batch for ${formatPayrollPeriodLabel(year, month)} and cannot be double-paid.`),
+              { status: 409 }
+            );
+          }
+          if (!isStaffAccount(emp.role) || emp.approvalStatus !== 'APPROVED' || !['ACTIVE', 'ON_LEAVE'].includes(emp.status)) {
+            throw Object.assign(
+              new Error(`${emp.legalName} is not an active approved staff member eligible for payroll.`),
+              { status: 400 }
+            );
+          }
+          const primaryAsg = emp.assignments[0];
+          if (!primaryAsg) {
+            throw Object.assign(
+              new Error(`${emp.legalName} does not have an active primary subsidiary assignment.`),
+              { status: 400 }
+            );
+          }
+          if (!hrScope.isGlobal && !hrScope.subsidiaryIds.includes(primaryAsg.subsidiaryId)) {
+            throw Object.assign(
+              new Error(`You are not authorized to add ${emp.legalName} from ${primaryAsg.subsidiary.legalName}.`),
+              { status: 403 }
+            );
+          }
+          const agreement = emp.employmentAgreements[0];
+          if (!agreement) {
+            throw Object.assign(
+              new Error(`${emp.legalName} does not have an active employment agreement.`),
+              { status: 400 }
+            );
+          }
+          const latestComp = agreement.compensations[0];
+          const customNaira = Number(customGrossByEmployeeId[emp.id]);
+          const grossMinor =
+            Number.isFinite(customNaira) && customNaira > 0
+              ? BigInt(Math.round(customNaira * 100))
+              : latestComp?.grossMinor ?? BigInt(0);
+          if (grossMinor <= BigInt(0)) {
+            throw Object.assign(
+              new Error(`${emp.legalName} does not have a positive NGN salary configured.`),
+              { status: 400 }
+            );
+          }
+
+          if (emp.isOfflineStaff) {
+            // Verify offline worker already has an active Monnify-verified WalletBankAccount before staging
+            await getVerifiedOfflineStaffBank(tx, emp.id, emp.legalName);
+          }
+
+          preparedItems.push({
+            employeeId: emp.id,
+            legalName: emp.legalName,
+            agreementId: agreement.id,
+            subsidiaryId: primaryAsg.subsidiaryId,
+            grossMinor,
+          });
+        }
+
+        const totalGrossMinor = preparedItems.reduce((sum, it) => sum + it.grossMinor, BigInt(0));
+        const totalNetMinor = totalGrossMinor;
+        const nextVersion = Math.max(0, ...period.batches.map((b) => b.version)) + 1;
+        const primaryBatch = period.batches.find((b) => b.payrollType === 'REGULAR') || period.batches[0];
+        const groupOrg = await tx.organization.findFirst({ where: { type: 'GROUP', status: 'ACTIVE' }, select: { id: true } });
+        const paymentEntityId = primaryBatch?.paymentEntityId || groupOrg?.id || period.groupId;
+
+        const supplementalBatch = await tx.payrollBatch.create({
+          data: {
+            periodId: period.id,
+            paymentEntityId,
+            payrollType: 'SUPPLEMENTAL',
+            version: nextVersion,
+            status: 'SUBMITTED',
+            totalGrossMinor,
+            totalNetMinor,
+            submittedById: actor.id,
+            submittedByName: actor.legalName,
+            submissionNote: reason,
+          },
+        });
+
+        for (const pi of preparedItems) {
+          const item = await tx.payrollItem.create({
+            data: {
+              batchId: supplementalBatch.id,
+              employeeId: pi.employeeId,
+              agreementId: pi.agreementId,
+              grossMinor: pi.grossMinor,
+              employeeDeductionsMinor: BigInt(0),
+              employerCostMinor: BigInt(0),
+              netMinor: pi.grossMinor,
+              currency: 'NGN',
+              status: 'CALCULATED',
+            },
+          });
+          await tx.payrollItemAllocation.create({
+            data: {
+              itemId: item.id,
+              subsidiaryId: pi.subsidiaryId,
+              allocableCostMinor: pi.grossMinor,
+              percentage: 100,
+            },
+          });
+        }
+
+        await tx.auditEvent.create({
+          data: {
+            actorId: actor.id,
+            actorName: actor.legalName,
+            actorRole: actor.role,
+            groupId: period.groupId,
+            subsidiaryId: paymentEntityId,
+            targetType: 'PAYROLL_BATCH',
+            targetId: supplementalBatch.id,
+            action: 'PAYROLL_SUPPLEMENTAL_BATCH_CREATED',
+            correlationId: `supplemental_${supplementalBatch.id}`,
+            metadata: JSON.stringify({
+              batchId: supplementalBatch.id,
+              version: supplementalBatch.version,
+              year,
+              month,
+              periodName: formatPayrollPeriodLabel(year, month),
+              employeeIds: preparedItems.map((i) => i.employeeId),
+              employeeNames: preparedItems.map((i) => i.legalName),
+              totalNetMinor: totalNetMinor.toString(),
+              reason,
+            }),
+          },
+        });
+
+        return {
+          id: supplementalBatch.id,
+          version: supplementalBatch.version,
+          payrollType: supplementalBatch.payrollType,
+          status: supplementalBatch.status,
+          employeeCount: preparedItems.length,
+          totalNetMinor: Number(totalNetMinor),
+          totalNetFormatted: formatNaira(totalNetMinor),
+          periodName: formatPayrollPeriodLabel(year, month),
+        };
+      });
+
+      return NextResponse.json(
+        {
+          success: true,
+          batch: created,
+          message: `Created ${created.periodName} Supplemental Run (v${created.version}) for ${created.employeeCount} staff (${created.totalNetFormatted}). Ready for Wallet Funding release.`,
+        },
+        { status: 201 }
+      );
+    }
 
     if (body.action === 'MARK_BATCH_PAID') {
       if (!hasAnyRole(actor, ['GMD'])) {
@@ -810,5 +1187,8 @@ export async function POST(req: NextRequest) {
         ? `Salaries approved and credited to all ${result.employeeCount || ''} staff BEMS Wallets! App & email notifications sent. Advanced to ${result.nextPeriod.periodName}.`
         : 'Payroll approved and credited to staff BEMS Wallets.',
     });
-  } catch (error: any) { return NextResponse.json({ error: error.message }, { status: 400 }); }
+  } catch (error: any) {
+    const status = typeof error?.status === 'number' ? error.status : typeof error?.statusCode === 'number' ? error.statusCode : 400;
+    return NextResponse.json({ error: error?.message || 'Payroll action failed.' }, { status });
+  }
 }

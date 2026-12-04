@@ -1243,7 +1243,7 @@ export default function FundingView({
                     <option key={r.id} value={r.id}>
                       {sourceType === 'REQUEST'
                         ? `${r.vendor?.name || r.requester?.legalName} — ${r.title} — ${walletMoney(r.amountMinor)}`
-                        : `${r.period ? formatPayrollPeriodLabel(r.period.year, r.period.month) : 'Monthly'} Salary · ${walletMoney(r.totalNetMinor)}`}
+                        : `${r.period ? formatPayrollPeriodLabel(r.period.year, r.period.month) : 'Monthly'}${r.payrollType === 'SUPPLEMENTAL' ? ` Supplemental Run (v${r.version || 1})` : ' Salary'} · ${walletMoney(r.totalNetMinor)}`}
                     </option>
                   ))}
                 </select>

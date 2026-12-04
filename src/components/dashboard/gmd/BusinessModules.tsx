@@ -1292,8 +1292,19 @@ export function StaffProfilesModule({ setNotice, onNavigate, scope }: { setNotic
   // Offline Staff Registration & Role state
   const [currentUserRole, setCurrentUserRole] = useState<string>('GMD');
   const [offlineModalOpen, setOfflineModalOpen] = useState(false);
-  const [orgsList, setOrgsList] = useState<{ id: string; legalName: string; code: string }[]>([]);
+  const [orgsList, setOrgsList] = useState<{ id: string; legalName: string; name?: string; code: string }[]>([]);
   const [deptsList, setDeptsList] = useState<{ id: string; name: string; organizationId: string }[]>([]);
+  const [offlineBanks, setOfflineBanks] = useState<{ code: string; name: string }[]>([]);
+  const [offlineBanksLoading, setOfflineBanksLoading] = useState(false);
+  const [offlineBankResolving, setOfflineBankResolving] = useState(false);
+  const [offlineBankError, setOfflineBankError] = useState<string | null>(null);
+  const [offlineBankVerified, setOfflineBankVerified] = useState<{
+    bankCode: string;
+    bankName: string;
+    accountNumber: string;
+    accountName: string;
+  } | null>(null);
+  const [offlineError, setOfflineError] = useState<string | null>(null);
   const [offlineSaving, setOfflineSaving] = useState(false);
   const [offlineForm, setOfflineForm] = useState({
     legalName: '',
@@ -1309,6 +1320,7 @@ export function StaffProfilesModule({ setNotice, onNavigate, scope }: { setNotic
     nextOfKinName: '',
     nextOfKinPhone: '',
     nextOfKinRelationship: 'Spouse',
+    bankCode: '',
     bankName: '',
     accountNumber: '',
     accountName: '',
@@ -1330,20 +1342,23 @@ export function StaffProfilesModule({ setNotice, onNavigate, scope }: { setNotic
     resumptionDate: '',
   });
 
-  useEffect(() => {
-    fetch('/api/auth/session', { credentials: 'include' })
-      .then((r) => r.json())
-      .then((d) => {
-        if (d?.user?.role) setCurrentUserRole(d.user.role);
-      })
-      .catch(() => {});
+  const loadOrgAndDeptLookups = useCallback(() => {
     fetch('/api/organizations', { credentials: 'include' })
       .then((r) => r.json())
       .then((d) => {
-        const list = d?.organizations || [];
+        const rawList = Array.isArray(d?.organizations) ? d.organizations : [];
+        const list = rawList.map((o: any) => ({
+          id: String(o.id),
+          legalName: String(o.legalName || o.name || ''),
+          name: String(o.name || o.legalName || ''),
+          code: String(o.code || ''),
+        }));
         setOrgsList(list);
         if (list.length > 0) {
-          setOfflineForm((prev) => ({ ...prev, subsidiaryId: prev.subsidiaryId || list[0].id }));
+          setOfflineForm((prev) => ({
+            ...prev,
+            subsidiaryId: prev.subsidiaryId && list.some((o: any) => o.id === prev.subsidiaryId) ? prev.subsidiaryId : list[0].id,
+          }));
         }
       })
       .catch(() => {});
@@ -1355,8 +1370,129 @@ export function StaffProfilesModule({ setNotice, onNavigate, scope }: { setNotic
       .catch(() => {});
   }, []);
 
+  useEffect(() => {
+    fetch('/api/auth/session', { credentials: 'include' })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.user?.role) setCurrentUserRole(d.user.role);
+      })
+      .catch(() => {});
+    loadOrgAndDeptLookups();
+  }, [loadOrgAndDeptLookups]);
+
+  useEffect(() => {
+    if (!offlineModalOpen) return;
+    if (orgsList.length === 0 || deptsList.length === 0) {
+      loadOrgAndDeptLookups();
+    }
+    if (offlineBanks.length > 0 || offlineBanksLoading) return;
+    setOfflineBanksLoading(true);
+    fetch('/api/wallet/banks', { credentials: 'include' })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('wallet-banks-unavailable'))))
+      .then((d) => {
+        if (Array.isArray(d?.banks) && d.banks.length > 0) {
+          setOfflineBanks(d.banks);
+          return;
+        }
+        return fetch('/api/banking/banks', { credentials: 'include' })
+          .then((r) => r.json())
+          .then((fallback) => {
+            if (Array.isArray(fallback?.banks)) setOfflineBanks(fallback.banks);
+          });
+      })
+      .catch(() =>
+        fetch('/api/banking/banks', { credentials: 'include' })
+          .then((r) => r.json())
+          .then((fallback) => {
+            if (Array.isArray(fallback?.banks)) setOfflineBanks(fallback.banks);
+          })
+          .catch(() => {})
+      )
+      .finally(() => setOfflineBanksLoading(false));
+  }, [offlineModalOpen, orgsList.length, deptsList.length, offlineBanks.length, offlineBanksLoading, loadOrgAndDeptLookups]);
+
+  const verifyOfflineBankAccount = useCallback(
+    async (bankCode: string, accountNumber: string, bankName: string) => {
+      if (!bankCode || !/^\d{10}$/.test(accountNumber)) {
+        setOfflineBankVerified(null);
+        setOfflineBankError(null);
+        return;
+      }
+      setOfflineBankResolving(true);
+      setOfflineBankError(null);
+      setOfflineBankVerified(null);
+      try {
+        const res = await fetch(
+          `/api/wallet/banks/resolve?accountNumber=${encodeURIComponent(accountNumber)}&bankCode=${encodeURIComponent(bankCode)}`,
+          { credentials: 'include' }
+        );
+        const data = await res.json();
+        if (!res.ok || !data?.accountName) {
+          throw new Error(data?.error || data?.message || 'Could not verify this bank account with Monnify.');
+        }
+        const resolvedName = String(data.accountName).trim();
+        setOfflineBankVerified({
+          bankCode,
+          bankName,
+          accountNumber,
+          accountName: resolvedName,
+        });
+        setOfflineForm((prev) => ({
+          ...prev,
+          accountName: resolvedName,
+        }));
+      } catch (err: any) {
+        setOfflineBankVerified(null);
+        setOfflineBankError(err?.message || 'Could not verify this bank account with Monnify.');
+        setOfflineForm((prev) => ({
+          ...prev,
+          accountName: '',
+        }));
+      } finally {
+        setOfflineBankResolving(false);
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!offlineModalOpen) return;
+    if (!offlineForm.bankCode || !/^\d{10}$/.test(offlineForm.accountNumber)) {
+      setOfflineBankVerified(null);
+      setOfflineBankError(null);
+      return;
+    }
+    if (
+      offlineBankVerified &&
+      offlineBankVerified.bankCode === offlineForm.bankCode &&
+      offlineBankVerified.accountNumber === offlineForm.accountNumber
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void verifyOfflineBankAccount(offlineForm.bankCode, offlineForm.accountNumber, offlineForm.bankName);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [
+    offlineModalOpen,
+    offlineForm.bankCode,
+    offlineForm.bankName,
+    offlineForm.accountNumber,
+    offlineBankVerified,
+    verifyOfflineBankAccount,
+  ]);
+
   const submitOfflineStaff = async (e: FormEvent) => {
     e.preventDefault();
+    setOfflineError(null);
+    if (
+      !offlineBankVerified ||
+      offlineBankVerified.bankCode !== offlineForm.bankCode ||
+      offlineBankVerified.accountNumber !== offlineForm.accountNumber
+    ) {
+      setOfflineError('Please select a bank and verify the 10-digit account number with Monnify before enrolling.');
+      return;
+    }
     setOfflineSaving(true);
     setError('');
     try {
@@ -1364,12 +1500,21 @@ export function StaffProfilesModule({ setNotice, onNavigate, scope }: { setNotic
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify(offlineForm),
+        body: JSON.stringify({
+          ...offlineForm,
+          bankCode: offlineBankVerified.bankCode,
+          bankName: offlineBankVerified.bankName || offlineForm.bankName,
+          accountNumber: offlineBankVerified.accountNumber,
+          accountName: offlineBankVerified.accountName,
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not register offline staff.');
       setNotice(data.message || 'Offline staff registered.');
       setOfflineModalOpen(false);
+      setOfflineBankVerified(null);
+      setOfflineBankError(null);
+      setOfflineError(null);
       setOfflineForm((prev) => ({
         ...prev,
         legalName: '',
@@ -1379,6 +1524,7 @@ export function StaffProfilesModule({ setNotice, onNavigate, scope }: { setNotic
         cityState: '',
         nextOfKinName: '',
         nextOfKinPhone: '',
+        bankCode: '',
         bankName: '',
         accountNumber: '',
         accountName: '',
@@ -1388,6 +1534,7 @@ export function StaffProfilesModule({ setNotice, onNavigate, scope }: { setNotic
       }));
       await load();
     } catch (err: any) {
+      setOfflineError(err.message || 'Could not register offline staff.');
       setError(err.message || 'Could not register offline staff.');
     } finally {
       setOfflineSaving(false);
@@ -2898,7 +3045,7 @@ export function StaffProfilesModule({ setNotice, onNavigate, scope }: { setNotic
                                 <option value="">Select subsidiary…</option>
                                 {orgsList.map((org) => (
                                   <option key={org.id} value={org.id}>
-                                    {org.legalName} ({org.code})
+                                    {org.legalName || org.name} ({org.code})
                                   </option>
                                 ))}
                               </select>
@@ -3735,7 +3882,7 @@ export function StaffProfilesModule({ setNotice, onNavigate, scope }: { setNotic
                   style={{ ...input, width: '100%', marginTop: 4, boxSizing: 'border-box' }}
                   placeholder="e.g. Musa Abdullahi"
                   value={offlineForm.legalName}
-                  onChange={(e) => setOfflineForm({ ...offlineForm, legalName: e.target.value, accountName: offlineForm.accountName || e.target.value })}
+                  onChange={(e) => setOfflineForm({ ...offlineForm, legalName: e.target.value })}
                 />
               </label>
 
@@ -3765,12 +3912,15 @@ export function StaffProfilesModule({ setNotice, onNavigate, scope }: { setNotic
                 Operating Subsidiary *
                 <select
                   required
-                  style={{ ...input, width: '100%', marginTop: 4, boxSizing: 'border-box' }}
+                  style={{ ...input, width: '100%', marginTop: 4, boxSizing: 'border-box', background: '#ffffff', color: '#0f172a' }}
                   value={offlineForm.subsidiaryId}
                   onChange={(e) => setOfflineForm({ ...offlineForm, subsidiaryId: e.target.value, departmentId: '' })}
                 >
+                  <option value="">Select operating subsidiary...</option>
                   {orgsList.map((o) => (
-                    <option key={o.id} value={o.id}>{o.legalName}</option>
+                    <option key={o.id} value={o.id}>
+                      {o.legalName || o.name}{o.code ? ` (${o.code})` : ''}
+                    </option>
                   ))}
                 </select>
               </label>
@@ -3778,11 +3928,15 @@ export function StaffProfilesModule({ setNotice, onNavigate, scope }: { setNotic
               <label style={{ fontSize: 12, fontWeight: 700, color: '#334155' }}>
                 Department
                 <select
-                  style={{ ...input, width: '100%', marginTop: 4, boxSizing: 'border-box' }}
+                  style={{ ...input, width: '100%', marginTop: 4, boxSizing: 'border-box', background: '#ffffff', color: '#0f172a' }}
                   value={offlineForm.departmentId}
                   onChange={(e) => setOfflineForm({ ...offlineForm, departmentId: e.target.value })}
                 >
-                  <option value="">General Operations</option>
+                  <option value="">
+                    {deptsList.some((d) => !offlineForm.subsidiaryId || d.organizationId === offlineForm.subsidiaryId)
+                      ? 'General Operations (Default)'
+                      : 'General Operations'}
+                  </option>
                   {deptsList
                     .filter((d) => !offlineForm.subsidiaryId || d.organizationId === offlineForm.subsidiaryId)
                     .map((d) => (
@@ -3803,40 +3957,114 @@ export function StaffProfilesModule({ setNotice, onNavigate, scope }: { setNotic
               </label>
             </div>
 
-            <div style={{ background: '#f8fafc', padding: 14, borderRadius: 10, border: '1px solid #e2e8f0', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
-              <label style={{ fontSize: 12, fontWeight: 700, color: '#334155' }}>
-                Salary Bank Name *
-                <input
-                  required
-                  style={{ ...input, width: '100%', marginTop: 4, boxSizing: 'border-box' }}
-                  placeholder="e.g. Access Bank / OPay / Moniepoint"
-                  value={offlineForm.bankName}
-                  onChange={(e) => setOfflineForm({ ...offlineForm, bankName: e.target.value })}
-                />
-              </label>
+            <div style={{ background: '#f8fafc', padding: 14, borderRadius: 10, border: '1px solid #e2e8f0', display: 'grid', gap: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 11, fontWeight: 800, color: '#0f172a', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                  Verified Salary Bank Account (Direct-to-Bank Monnify Payout)
+                </span>
+                {offlineBankVerified && (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, fontWeight: 750, color: '#047857', background: '#ecfdf5', border: '1px solid #a7f3d0', padding: '2px 8px', borderRadius: 999 }}>
+                    <CheckCircle2 size={12} /> Verified via Monnify
+                  </span>
+                )}
+              </div>
 
-              <label style={{ fontSize: 12, fontWeight: 700, color: '#334155' }}>
-                10-Digit Account Number *
-                <input
-                  required
-                  maxLength={10}
-                  style={{ ...input, width: '100%', marginTop: 4, boxSizing: 'border-box', fontFamily: 'monospace' }}
-                  placeholder="0123456789"
-                  value={offlineForm.accountNumber}
-                  onChange={(e) => setOfflineForm({ ...offlineForm, accountNumber: e.target.value.replace(/\D/g, '').slice(0, 10) })}
-                />
-              </label>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
+                <label style={{ fontSize: 12, fontWeight: 700, color: '#334155' }}>
+                  Salary Bank *
+                  <select
+                    required
+                    style={{ ...input, width: '100%', marginTop: 4, boxSizing: 'border-box', background: '#ffffff', color: '#0f172a' }}
+                    value={offlineForm.bankCode}
+                    onChange={(e) => {
+                      const code = e.target.value;
+                      const matched = offlineBanks.find((b) => b.code === code);
+                      setOfflineBankVerified(null);
+                      setOfflineBankError(null);
+                      setOfflineForm({
+                        ...offlineForm,
+                        bankCode: code,
+                        bankName: matched?.name || '',
+                        accountName: '',
+                      });
+                    }}
+                  >
+                    <option value="">
+                      {offlineBanksLoading ? 'Loading Nigerian banks...' : 'Select Nigerian bank...'}
+                    </option>
+                    {offlineBanks.map((b) => (
+                      <option key={b.code} value={b.code}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
 
-              <label style={{ fontSize: 12, fontWeight: 700, color: '#334155' }}>
-                Account Holder Name *
-                <input
-                  required
-                  style={{ ...input, width: '100%', marginTop: 4, boxSizing: 'border-box' }}
-                  placeholder="Account holder legal name"
-                  value={offlineForm.accountName}
-                  onChange={(e) => setOfflineForm({ ...offlineForm, accountName: e.target.value })}
-                />
-              </label>
+                <label style={{ fontSize: 12, fontWeight: 700, color: '#334155' }}>
+                  10-Digit Account Number *
+                  <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+                    <input
+                      required
+                      inputMode="numeric"
+                      maxLength={10}
+                      style={{ ...input, flex: 1, minWidth: 0, boxSizing: 'border-box', fontFamily: 'monospace' }}
+                      placeholder="0123456789"
+                      value={offlineForm.accountNumber}
+                      onChange={(e) => {
+                        const digits = e.target.value.replace(/\D/g, '').slice(0, 10);
+                        setOfflineBankVerified(null);
+                        setOfflineBankError(null);
+                        setOfflineForm({ ...offlineForm, accountNumber: digits, accountName: '' });
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={offlineBankResolving || !offlineForm.bankCode || !/^\d{10}$/.test(offlineForm.accountNumber)}
+                      onClick={() => void verifyOfflineBankAccount(offlineForm.bankCode, offlineForm.accountNumber, offlineForm.bankName)}
+                      style={{
+                        padding: '0 10px',
+                        borderRadius: 8,
+                        border: '1px solid #cbd5e1',
+                        background: '#ffffff',
+                        color: '#0f172a',
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        cursor: offlineBankResolving || !offlineForm.bankCode || !/^\d{10}$/.test(offlineForm.accountNumber) ? 'not-allowed' : 'pointer',
+                        opacity: offlineBankResolving || !offlineForm.bankCode || !/^\d{10}$/.test(offlineForm.accountNumber) ? 0.55 : 1,
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {offlineBankResolving ? 'Verifying…' : 'Verify'}
+                    </button>
+                  </div>
+                </label>
+
+                <label style={{ fontSize: 12, fontWeight: 700, color: '#334155' }}>
+                  Verified Account Holder Name *
+                  <input
+                    required
+                    readOnly
+                    style={{
+                      ...input,
+                      width: '100%',
+                      marginTop: 4,
+                      boxSizing: 'border-box',
+                      background: offlineBankVerified ? '#ecfdf5' : '#f1f5f9',
+                      borderColor: offlineBankVerified ? '#6ee7b7' : '#cbd5e1',
+                      color: offlineBankVerified ? '#065f46' : '#64748b',
+                      fontWeight: offlineBankVerified ? 700 : 500,
+                    }}
+                    placeholder={offlineBankResolving ? 'Resolving via Monnify...' : 'Auto-filled after verification'}
+                    value={offlineBankVerified?.accountName || ''}
+                  />
+                </label>
+              </div>
+
+              {offlineBankError && (
+                <div style={{ padding: '8px 10px', borderRadius: 8, background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', fontSize: 12, fontWeight: 600 }}>
+                  {offlineBankError}
+                </div>
+              )}
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
@@ -3876,6 +4104,12 @@ export function StaffProfilesModule({ setNotice, onNavigate, scope }: { setNotic
               </label>
             </div>
 
+            {offlineError && (
+              <div style={{ padding: '10px 12px', borderRadius: 8, background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', fontSize: 12, fontWeight: 650 }}>
+                {offlineError}
+              </div>
+            )}
+
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
               <button
                 type="button"
@@ -3895,7 +4129,13 @@ export function StaffProfilesModule({ setNotice, onNavigate, scope }: { setNotic
               </button>
               <button
                 type="submit"
-                disabled={offlineSaving}
+                disabled={
+                  offlineSaving ||
+                  offlineBankResolving ||
+                  !offlineBankVerified ||
+                  offlineBankVerified.bankCode !== offlineForm.bankCode ||
+                  offlineBankVerified.accountNumber !== offlineForm.accountNumber
+                }
                 style={{
                   padding: '9px 20px',
                   borderRadius: 8,
@@ -3904,7 +4144,22 @@ export function StaffProfilesModule({ setNotice, onNavigate, scope }: { setNotic
                   color: '#ffffff',
                   fontSize: 13,
                   fontWeight: 750,
-                  cursor: offlineSaving ? 'not-allowed' : 'pointer',
+                  opacity:
+                    offlineSaving ||
+                    offlineBankResolving ||
+                    !offlineBankVerified ||
+                    offlineBankVerified.bankCode !== offlineForm.bankCode ||
+                    offlineBankVerified.accountNumber !== offlineForm.accountNumber
+                      ? 0.55
+                      : 1,
+                  cursor:
+                    offlineSaving ||
+                    offlineBankResolving ||
+                    !offlineBankVerified ||
+                    offlineBankVerified.bankCode !== offlineForm.bankCode ||
+                    offlineBankVerified.accountNumber !== offlineForm.accountNumber
+                      ? 'not-allowed'
+                      : 'pointer',
                 }}
               >
                 {offlineSaving ? 'Enrolling...' : 'Enroll Offline Staff Member →'}

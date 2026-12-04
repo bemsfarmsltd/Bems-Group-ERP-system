@@ -11,9 +11,11 @@ export async function GET(request: Request) {
     const canViewOrganizations =
       hasAnyRole(actor, ['SYSTEM_ADMIN', 'SUPER_ADMIN', 'GMD']) ||
       (hasAnyRole(actor, ['CUSTOM_ADMIN']) &&
-        (hasEmployeePermission(actor, 'finance') || hasEmployeePermission(actor, 'control-center')));
+        (hasEmployeePermission(actor, 'finance') ||
+          hasEmployeePermission(actor, 'control-center') ||
+          hasEmployeePermission(actor, 'hr')));
     if (!canViewOrganizations) return NextResponse.json({ error: 'Executive access is required.' }, { status: 403 });
-    const cacheKey = `orgs:list:v1:${actor.id}`;
+    const cacheKey = `orgs:list:v2:${actor.id}`;
     const cached = await getDistributedCache<any>(cacheKey);
     if (cached) return NextResponse.json(cached, { headers: { 'X-Bems-Cache': 'HIT' } });
     // Ensure BEMS Group always exists in the database as the master holding entity
@@ -89,6 +91,7 @@ export async function GET(request: Request) {
         return {
           id: o.id,
           name: o.legalName,
+          legalName: o.legalName,
           code: o.code,
           type: o.type,
           status: o.status === 'ACTIVE' ? 'Live' : 'Setup',
