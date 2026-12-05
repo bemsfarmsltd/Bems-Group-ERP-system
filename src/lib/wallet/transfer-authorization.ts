@@ -103,10 +103,11 @@ export async function hasAuthorizedTransfer(tx: Prisma.TransactionClient, transf
       && transfer.intentHash === hash({ id: transfer.proposalId, bank: offlineBank, amount: transfer.amountMinor });
   }
 
-  const [authorization] = await tx.$queryRaw<Array<{ amount: bigint; valid: boolean; bankVerified: boolean }>>`
+  const [authorization] = await tx.$queryRaw<Array<{ amount: bigint; valid: boolean; bankVerified: boolean; hasSalaryLot: boolean }>>`
     SELECT COALESCE(sum(a."amountMinor"),0)::bigint AS "amount",
       COALESCE(bool_and(c."employeeId" = ${transfer.employeeId} AND NOT c."frozen"
         AND c."heldMinor" >= a."amountMinor" AND p."status" = 'EXECUTED' AND p."approvedById" IS NOT NULL), false) AS "valid",
+      COALESCE(bool_or(c."category" = 'SALARY'), false) AS "hasSalaryLot",
       EXISTS (
         SELECT 1 FROM "WalletBankAccount" b
         JOIN "Employee" e ON e."id" = b."employeeId"
@@ -120,5 +121,13 @@ export async function hasAuthorizedTransfer(tx: Prisma.TransactionClient, transf
     JOIN "WalletReleaseProposal" p ON p."id" = c."proposalId"
     WHERE a."withdrawalId" = ${transfer.id}
   `;
-  return authorization.valid && authorization.bankVerified && authorization.amount === transfer.amountMinor;
+  if (!authorization.valid || !authorization.bankVerified || authorization.amount !== transfer.amountMinor) {
+    return false;
+  }
+  const { getStaffWithdrawalHold } = await import('./withdrawal-hold');
+  const hold = await getStaffWithdrawalHold(transfer.employeeId, tx);
+  if (hold.held && (hold.scope === 'ALL' || (hold.scope === 'SALARY' && authorization.hasSalaryLot))) {
+    return false;
+  }
+  return true;
 }

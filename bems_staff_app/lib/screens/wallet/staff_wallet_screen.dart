@@ -519,6 +519,7 @@ class _StaffWalletScreenState extends State<StaffWalletScreen> {
     BigInt salaryTotal = BigInt.zero;
     BigInt requestTotal = BigInt.zero;
     for (final c in rawCredits) {
+      if (c['frozen'] == true) continue;
       final avail = BigInt.tryParse(c['availableMinor']?.toString() ?? '0') ?? BigInt.zero;
       if (avail <= BigInt.zero) continue;
       if (c['category'] == 'SALARY') {
@@ -1713,6 +1714,10 @@ class _StaffWalletScreenState extends State<StaffWalletScreen> {
   // 1. HERO VIRTUAL BANKING CARD (OPay Template)
   Widget _buildHeroBankingCard(Map<String, dynamic> wallet, Map<String, dynamic>? primaryBank) {
     final availableMinor = wallet['availableMinor']?.toString() ?? '0';
+    final frozenMinor = wallet['frozenMinor']?.toString() ?? '0';
+    final frozenInt = BigInt.tryParse(frozenMinor) ?? BigInt.zero;
+    final withdrawalHold = wallet['withdrawalHold'] is Map ? Map<String, dynamic>.from(wallet['withdrawalHold'] as Map) : null;
+    final isHoldActive = frozenInt > BigInt.zero || withdrawalHold?['held'] == true;
     final heldMinor = wallet['heldMinor']?.toString() ?? '0';
     final settledMinor = wallet['settledMinor']?.toString() ?? '0';
 
@@ -1834,6 +1839,33 @@ class _StaffWalletScreenState extends State<StaffWalletScreen> {
               ),
             ],
           ),
+
+          if (isHoldActive) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.18),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.white.withOpacity(0.35)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.lock_rounded, size: 14, color: Colors.white),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'On Hold${frozenInt > BigInt.zero ? " (${_hideBalance ? "••••" : walletMoney(frozenMinor)})" : ""}${withdrawalHold?['reason'] != null && withdrawalHold!['reason'].toString().isNotEmpty ? " · ${withdrawalHold['reason']}" : " · Contact Finance/HR"}',
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
 
           const SizedBox(height: 16),
 

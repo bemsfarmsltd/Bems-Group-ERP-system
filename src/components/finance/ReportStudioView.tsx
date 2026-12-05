@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Download, Printer, RefreshCw, Search, ShieldCheck, Wallet, Clock, CheckCircle2, X, ExternalLink, Eye, Layers, ArrowRight, Bell, Send, AlertTriangle, UserPlus } from 'lucide-react';
+import { Download, Printer, RefreshCw, Search, ShieldCheck, Wallet, Clock, CheckCircle2, X, ExternalLink, Eye, Layers, ArrowRight, Bell, Send, AlertTriangle, UserPlus, Lock, Unlock } from 'lucide-react';
 import { resolveApiUrl } from '@/lib/api-client';
 import { walletMoney } from '@/components/wallet/WalletView';
 import type { SalaryReportRow, SalaryReportSummary, SalaryWithdrawalStatus } from '@/lib/finance/salary-report';
@@ -64,6 +64,7 @@ type ReportStudioPayload = {
   period: { key: string; label: string; from: string; to: string };
   selectedPayrollPeriodId?: string;
   availablePayrollPeriods?: PayrollPeriodOption[];
+  canManageWithdrawalHolds?: boolean;
   salarySummary?: SalaryReportSummary;
   salaryRows?: SalaryReportRow[];
   kpis: {
@@ -169,6 +170,64 @@ export function ReportStudioView({
   const [bulkNotifying, setBulkNotifying] = useState(false);
   const [confirmBulkOpen, setConfirmBulkOpen] = useState(false);
   const [notifyBanner, setNotifyBanner] = useState<{ tone: 'success' | 'info' | 'error'; text: string } | null>(null);
+  const [holdTargetRow, setHoldTargetRow] = useState<SalaryReportRow | null>(null);
+  const [holdScope, setHoldScope] = useState<'MONTH_ONLY' | 'SALARY' | 'ALL'>('MONTH_ONLY');
+  const [holdReason, setHoldReason] = useState('');
+  const [holdSubmitting, setHoldSubmitting] = useState(false);
+
+  const handleToggleSalaryHold = async () => {
+    if (!holdTargetRow) return;
+    const isReleasing = Boolean(holdTargetRow.isWithdrawalFrozen);
+    setHoldSubmitting(true);
+    setNotifyBanner(null);
+    try {
+      const payload = isReleasing
+        ? {
+            hold: false,
+            scope: 'ALL' as const,
+            payrollItemId: undefined,
+            reason: holdReason.trim() || undefined,
+          }
+        : holdScope === 'MONTH_ONLY'
+          ? {
+              hold: true,
+              scope: 'SALARY' as const,
+              payrollItemId: holdTargetRow.payrollItemId,
+              reason: holdReason.trim() || undefined,
+            }
+          : {
+              hold: true,
+              scope: holdScope,
+              reason: holdReason.trim() || undefined,
+            };
+
+      const res = await fetch(
+        resolveApiUrl(`/api/wallet/staff/${encodeURIComponent(holdTargetRow.employeeId)}/withdrawal-hold`),
+        {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        }
+      );
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || 'Could not update withdrawal hold.');
+      setNotifyBanner({
+        tone: 'success',
+        text: json?.message || (isReleasing ? 'Withdrawal hold released.' : 'Withdrawal hold applied.'),
+      });
+      setHoldTargetRow(null);
+      setHoldReason('');
+      await load();
+    } catch (err) {
+      setNotifyBanner({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Could not update withdrawal hold.',
+      });
+    } finally {
+      setHoldSubmitting(false);
+    }
+  };
 
   const activeViewMeta = VIEW_OPTIONS.find((v) => v.key === viewKey) || VIEW_OPTIONS[0];
   const isSalaryView = viewKey === 'SALARY';
@@ -1033,6 +1092,27 @@ export function ReportStudioView({
                               ? `◐ Partial (${row.settlementPct}%)`
                               : badge.label}
                           </span>
+                          {row.isWithdrawalFrozen && (
+                            <div
+                              title={row.withdrawalHoldReason || 'Withdrawal is currently on hold'}
+                              style={{
+                                marginTop: 4,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 3,
+                                padding: '2px 7px',
+                                borderRadius: 5,
+                                fontSize: 9.5,
+                                fontWeight: 800,
+                                background: '#fef2f2',
+                                color: '#b91c1c',
+                                border: '1px solid #fecaca',
+                              }}
+                            >
+                              <Lock size={10} />
+                              <span>Withdrawal Held</span>
+                            </div>
+                          )}
                           {row.lastNotifiedAt && row.canNotify && (
                             <div style={{ fontSize: 9.5, color: '#64748b', marginTop: 3 }}>
                               Notified {fmtDateTimeShort(row.lastNotifiedAt)}
@@ -1089,6 +1169,40 @@ export function ReportStudioView({
                                 </button>
                               )
                             )}
+                            {data?.canManageWithdrawalHolds &&
+                              !row.isOfflineStaff &&
+                              (row.isWithdrawalFrozen || BigInt(row.unwithdrawnMinor || '0') > BigInt(0)) && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setHoldTargetRow(row);
+                                    setHoldScope('MONTH_ONLY');
+                                    setHoldReason(row.withdrawalHoldReason || '');
+                                  }}
+                                  style={{
+                                    padding: '4px 9px',
+                                    borderRadius: 6,
+                                    border: row.isWithdrawalFrozen ? '1px solid #a7f3d0' : '1px solid #fecaca',
+                                    background: row.isWithdrawalFrozen ? '#ecfdf5' : '#fef2f2',
+                                    color: row.isWithdrawalFrozen ? '#047857' : '#b91c1c',
+                                    fontSize: 10.5,
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                  }}
+                                  title={
+                                    row.isWithdrawalFrozen
+                                      ? `Release withdrawal hold for ${row.employeeName}`
+                                      : `Stop ${row.employeeName} from withdrawing this salary`
+                                  }
+                                >
+                                  {row.isWithdrawalFrozen ? <Unlock size={11} /> : <Lock size={11} />}
+                                  <span>{row.isWithdrawalFrozen ? 'Release Hold' : 'Hold'}</span>
+                                </button>
+                              )}
                             {row.withdrawalStatus === 'DIRECT_FAILED' && (
                               <Link
                                 href={`/payroll?year=${row.paydayYear}&month=${row.paydayMonth}&batchId=${encodeURIComponent(row.batchId)}`}
@@ -2083,6 +2197,195 @@ export function ReportStudioView({
           </div>
         );
       })()}
+      {holdTargetRow && (
+        <div
+          onClick={() => !holdSubmitting && setHoldTargetRow(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 10020,
+            background: 'rgba(15, 23, 42, 0.55)',
+            backdropFilter: 'blur(3px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: 460,
+              background: '#ffffff',
+              borderRadius: 14,
+              border: '1px solid #e2e8f0',
+              boxShadow: '0 24px 56px rgba(15, 23, 42, 0.22)',
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              style={{
+                padding: '14px 18px',
+                borderBottom: '1px solid #e2e8f0',
+                background: '#f8fafc',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+              }}
+            >
+              <div>
+                <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: holdTargetRow.isWithdrawalFrozen ? '#047857' : '#b91c1c' }}>
+                  {holdTargetRow.isWithdrawalFrozen ? 'RELEASE WITHDRAWAL HOLD' : 'STOP STAFF WITHDRAWAL'}
+                </div>
+                <h3 style={{ margin: '2px 0 0', fontSize: 15, fontWeight: 800, color: '#0f172a' }}>
+                  {holdTargetRow.employeeName}
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={holdSubmitting}
+                onClick={() => setHoldTargetRow(null)}
+                style={{ border: 0, background: 'transparent', color: '#64748b', cursor: 'pointer', padding: 4 }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div style={{ padding: '16px 18px', display: 'grid', gap: 12 }}>
+              <div style={{ padding: '10px 12px', borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0', fontSize: 12, color: '#334155', display: 'grid', gap: 4 }}>
+                <div>
+                  <strong>{holdTargetRow.periodLabel}</strong> · {holdTargetRow.subsidiaryName}
+                </div>
+                <div>
+                  Unwithdrawn in wallet: <strong style={{ color: '#0f172a' }}>{fmtNaira(holdTargetRow.unwithdrawnMinor)}</strong>
+                </div>
+              </div>
+
+              {!holdTargetRow.isWithdrawalFrozen && (
+                <div style={{ display: 'grid', gap: 6 }}>
+                  <span style={{ fontSize: 11, fontWeight: 700, color: '#334155' }}>Hold Scope</span>
+                  {([
+                    {
+                      key: 'MONTH_ONLY',
+                      title: `Hold ${holdTargetRow.periodLabel} salary only`,
+                      desc: 'Stops her from withdrawing this month’s credited salary while leaving other wallet credits untouched.',
+                    },
+                    {
+                      key: 'SALARY',
+                      title: 'Hold all salary withdrawals (including future months)',
+                      desc: 'Freezes all unwithdrawn salary and keeps future salary withdrawals blocked until released.',
+                    },
+                    {
+                      key: 'ALL',
+                      title: 'Hold entire wallet (Salary + Request funds)',
+                      desc: 'Stops all bank withdrawals from her BEMS Wallet until you release the hold.',
+                    },
+                  ] as const).map((opt) => (
+                    <label
+                      key={opt.key}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        gap: 8,
+                        padding: '8px 10px',
+                        borderRadius: 8,
+                        border: holdScope === opt.key ? '1.5px solid #ea580c' : '1px solid #e2e8f0',
+                        background: holdScope === opt.key ? '#fff7ed' : '#ffffff',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <input
+                        type="radio"
+                        name="salaryHoldScope"
+                        checked={holdScope === opt.key}
+                        onChange={() => setHoldScope(opt.key)}
+                        style={{ marginTop: 2 }}
+                      />
+                      <div>
+                        <div style={{ fontSize: 12, fontWeight: 700, color: '#0f172a' }}>{opt.title}</div>
+                        <div style={{ fontSize: 10.5, color: '#64748b', marginTop: 1 }}>{opt.desc}</div>
+                      </div>
+                    </label>
+                  ))}
+                </div>
+              )}
+
+              <label style={{ display: 'grid', gap: 4, fontSize: 11, fontWeight: 700, color: '#334155' }}>
+                <span>Reason (Logged to Audit Trail &amp; Shown to Staff)</span>
+                <input
+                  type="text"
+                  placeholder={
+                    holdTargetRow.isWithdrawalFrozen
+                      ? 'e.g. Clearance completed — hold lifted'
+                      : 'e.g. Pending disciplinary review / asset handover'
+                  }
+                  value={holdReason}
+                  onChange={(e) => setHoldReason(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    border: '1px solid #cbd5e1',
+                    fontSize: 12,
+                    color: '#0f172a',
+                    background: '#ffffff',
+                    boxSizing: 'border-box',
+                  }}
+                />
+              </label>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+                <button
+                  type="button"
+                  disabled={holdSubmitting}
+                  onClick={() => setHoldTargetRow(null)}
+                  style={{
+                    padding: '7px 14px',
+                    borderRadius: 8,
+                    border: '1px solid #cbd5e1',
+                    background: '#ffffff',
+                    color: '#475569',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={holdSubmitting}
+                  onClick={() => void handleToggleSalaryHold()}
+                  style={{
+                    padding: '7px 16px',
+                    borderRadius: 8,
+                    border: 'none',
+                    background: holdTargetRow.isWithdrawalFrozen ? '#059669' : '#dc2626',
+                    color: '#ffffff',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    cursor: holdSubmitting ? 'wait' : 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                  }}
+                >
+                  {holdTargetRow.isWithdrawalFrozen ? <Unlock size={13} /> : <Lock size={13} />}
+                  <span>
+                    {holdSubmitting
+                      ? 'Saving…'
+                      : holdTargetRow.isWithdrawalFrozen
+                        ? 'Confirm Release Hold'
+                        : 'Confirm Stop Withdrawal'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

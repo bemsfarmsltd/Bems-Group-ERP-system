@@ -115,6 +115,8 @@ export interface SalaryReportRow {
   lastNotifiedAt: string | null;
   notifyCooldownActive: boolean;
   canNotify: boolean;
+  isWithdrawalFrozen?: boolean;
+  withdrawalHoldReason?: string | null;
   transfers: SalaryWithdrawalTransferDetail[];
 }
 
@@ -171,6 +173,7 @@ export interface ClassifySalaryInput {
     updatedAt: Date | string;
   }>;
   lastNotifiedAt?: Date | string | null;
+  isWithdrawalFrozen?: boolean;
   now?: Date;
 }
 
@@ -289,6 +292,7 @@ export function classifySalaryWithdrawalState(input: ClassifySalaryInput) {
     }
 
     const canNotify =
+      !input.isWithdrawalFrozen &&
       unwithdrawnMinor > BigInt(0) &&
       input.employeeActive &&
       isValidStaffEmail(input.workEmail);

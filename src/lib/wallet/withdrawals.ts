@@ -3,6 +3,11 @@ import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { WalletActor, WalletError, fundingState, hash, journal, liveWalletActor, minorUnits, requireWallet, requireCommitments, walletJson, walletTransaction } from './core';
 import { assertPayoutsEnabled } from './payout-control';
+import {
+  assertStaffNotOnWithdrawalHold,
+  getStaffWithdrawalHold,
+  isLotBlockedByHold,
+} from './withdrawal-hold';
 import { SecurityProof, challengePayload, consumeWalletChallenge, verifyWalletPassword } from './security';
 import { verifyMonnifyDestination } from './provider';
 function normalizedName(value:string){return value.normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/[^A-Z0-9]/g,'');}
@@ -61,8 +66,18 @@ export async function requestWalletWithdrawal(actor:WalletActor,input:any,proof?
     let seenChannel: 'SALARY' | 'REQUEST' | null = null;
     for(const allocation of intent.creditAllocations){
       const [lot]=await tx.$queryRaw<any[]>`SELECT c.*,p."status" AS "approvalStatus",p."approvedById" FROM "WalletCreditLot" c JOIN "WalletReleaseProposal" p ON p."id"=c."proposalId" WHERE c."id"=${allocation.creditLotId} AND c."employeeId"=${actor.id} FOR UPDATE OF c`;
-      if(!lot||lot.approvalStatus!=='EXECUTED'||!lot.approvedById||lot.frozen||lot.availableMinor<BigInt(allocation.amountMinor))throw new WalletError('NO_APPROVED_FUNDS','Each withdrawal must use your own available GMD-approved credit lots.',409);
+      if(!lot||lot.approvalStatus!=='EXECUTED'||!lot.approvedById||lot.availableMinor<BigInt(allocation.amountMinor))throw new WalletError('NO_APPROVED_FUNDS','Each withdrawal must use your own available GMD-approved credit lots.',409);
       const lotChannel: 'SALARY' | 'REQUEST' = lot.category === 'SALARY' ? 'SALARY' : 'REQUEST';
+      await assertStaffNotOnWithdrawalHold(actor.id, lotChannel, tx);
+      if(lot.frozen){
+        throw new WalletError(
+          lotChannel === 'SALARY' ? 'STAFF_WITHDRAWAL_HELD' : 'REQUEST_PAYOUT_PAUSED',
+          lotChannel === 'SALARY'
+            ? 'Salary withdrawal is currently placed on hold by Management/Finance.'
+            : 'Payout for your approved request is currently paused on hold by Finance.',
+          409
+        );
+      }
       if (seenChannel && seenChannel !== lotChannel) {
         throw new WalletError('MIXED_CHANNEL_WITHDRAWAL', 'Salary funds and request funds must be withdrawn separately.', 400);
       }
@@ -172,7 +187,12 @@ export async function planWalletWithdrawal(actor:WalletActor,input:{amountMinor:
     }
     resolvedBankAccountId = fallbackBank.id;
   }
-  const allRows=await tx.$queryRaw<any[]>`SELECT c."id",c."availableMinor",c."category" FROM "WalletCreditLot" c JOIN "WalletReleaseProposal" p ON p."id"=c."proposalId" WHERE c."employeeId"=${actor.id} AND c."availableMinor">0 AND NOT c."frozen" AND p."status"='EXECUTED' ORDER BY c."createdAt",c."id" LIMIT 1000`;
+  const holdState = await getStaffWithdrawalHold(actor.id, tx);
+  if (input.channel) {
+    await assertStaffNotOnWithdrawalHold(actor.id, input.channel, tx);
+  }
+  const rawAllRows=await tx.$queryRaw<any[]>`SELECT c."id",c."availableMinor",c."category" FROM "WalletCreditLot" c JOIN "WalletReleaseProposal" p ON p."id"=c."proposalId" WHERE c."employeeId"=${actor.id} AND c."availableMinor">0 AND NOT c."frozen" AND p."status"='EXECUTED' ORDER BY c."createdAt",c."id" LIMIT 1000`;
+  const allRows = rawAllRows.filter((r) => !isLotBlockedByHold(String(r.category || ''), holdState));
   const hasSalary = allRows.some(r => r.category === 'SALARY');
   const hasRequest = allRows.some(r => r.category !== 'SALARY');
   if (!input.channel && hasSalary && hasRequest) {
@@ -186,9 +206,35 @@ export async function planWalletWithdrawal(actor:WalletActor,input:{amountMinor:
   let remaining=amount;const creditAllocations=[];
   for(const c of rows){if(remaining===BigInt(0))break;const part=remaining<c.availableMinor?remaining:c.availableMinor;creditAllocations.push({creditLotId:c.id,amountMinor:part.toString()});remaining-=part;}
   if(remaining>BigInt(0)){
-    const [frozenCheck]=await tx.$queryRaw<any[]>`SELECT COALESCE(sum("availableMinor"),0)::bigint AS "frozenMinor" FROM "WalletCreditLot" WHERE "employeeId"=${actor.id} AND "availableMinor">0 AND "frozen"=true`;
-    if(frozenCheck && BigInt(frozenCheck.frozenMinor || 0) >= remaining){
-      throw new WalletError('REQUEST_PAYOUT_PAUSED','Payout for your approved request is currently paused on hold by Finance.',409);
+    if (holdState.held && (holdState.scope === 'ALL' || input.channel === 'SALARY' || !input.channel)) {
+      const label = holdState.scope === 'ALL' ? 'Wallet withdrawals are' : 'Salary withdrawal is';
+      const detail = holdState.reason
+        ? `${label} currently placed on hold by Management (${holdState.reason}).`
+        : `${label} currently placed on hold by Management. Please contact Finance or HR.`;
+      throw new WalletError('STAFF_WITHDRAWAL_HELD', detail, 409);
+    }
+    const [frozenCheck]=await tx.$queryRaw<any[]>`
+      SELECT
+        COALESCE(sum("availableMinor") FILTER (WHERE "category" = 'SALARY'), 0)::bigint AS "salaryFrozenMinor",
+        COALESCE(sum("availableMinor") FILTER (WHERE "category" <> 'SALARY'), 0)::bigint AS "requestFrozenMinor",
+        COALESCE(sum("availableMinor"), 0)::bigint AS "frozenMinor"
+      FROM "WalletCreditLot"
+      WHERE "employeeId"=${actor.id} AND "availableMinor">0 AND "frozen"=true
+    `;
+    const relevantFrozen = input.channel === 'SALARY'
+      ? BigInt(frozenCheck?.salaryFrozenMinor || 0)
+      : input.channel === 'REQUEST'
+        ? BigInt(frozenCheck?.requestFrozenMinor || 0)
+        : BigInt(frozenCheck?.frozenMinor || 0);
+    if(relevantFrozen >= remaining){
+      const isSalaryFrozen = input.channel === 'SALARY' || BigInt(frozenCheck?.salaryFrozenMinor || 0) >= remaining;
+      throw new WalletError(
+        isSalaryFrozen ? 'STAFF_WITHDRAWAL_HELD' : 'REQUEST_PAYOUT_PAUSED',
+        isSalaryFrozen
+          ? 'Salary withdrawal is currently placed on hold by Management/Finance.'
+          : 'Payout for your approved request is currently paused on hold by Finance.',
+        409
+      );
     }
     throw new WalletError('INSUFFICIENT_WALLET_BALANCE','Your available approved sources in this channel cannot cover this withdrawal.',409);
   }

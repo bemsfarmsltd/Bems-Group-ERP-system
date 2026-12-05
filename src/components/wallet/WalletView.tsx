@@ -55,6 +55,7 @@ type CreditLot = {
   availableMinor: string;
   heldMinor: string;
   settledMinor: string;
+  frozen?: boolean;
   createdAt: string;
 };
 
@@ -70,6 +71,15 @@ type Withdrawal = {
 type WalletData = {
   employee: { id: string; name: string };
   availableMinor: string;
+  frozenMinor?: string;
+  salaryFrozenMinor?: string;
+  withdrawalHold?: {
+    held: boolean;
+    scope: 'SALARY' | 'ALL';
+    reason: string | null;
+    heldByName: string | null;
+    heldAt: string | null;
+  } | null;
   heldMinor: string;
   settledMinor: string;
   totalWithdrawnMinor: string;
@@ -277,6 +287,43 @@ export default function WalletView({ brandColor = '#ea580c' }: { brandColor?: st
 
       {data && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {(BigInt(data.frozenMinor || '0') > BigInt(0) || data.withdrawalHold?.held) && (
+            <div
+              role="alert"
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                justifyContent: 'space-between',
+                gap: 12,
+                background: '#fef2f2',
+                color: '#991b1b',
+                border: '1px solid #fecaca',
+                padding: '10px 14px',
+                borderRadius: 10,
+                fontSize: 11.5,
+                fontWeight: 600,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                <Lock size={15} color="#dc2626" style={{ flexShrink: 0, marginTop: 1 }} />
+                <div>
+                  <strong style={{ display: 'block', color: '#7f1d1d' }}>
+                    {data.withdrawalHold?.scope === 'ALL'
+                      ? 'Wallet Withdrawals On Hold'
+                      : 'Salary Withdrawal On Hold'}
+                    {BigInt(data.frozenMinor || '0') > BigInt(0) ? ` · ${walletMoney(data.frozenMinor || '0')}` : ''}
+                  </strong>
+                  <span style={{ fontSize: 11, color: '#991b1b' }}>
+                    {data.withdrawalHold?.reason
+                      ? `Reason: ${data.withdrawalHold.reason}. `
+                      : ''}
+                    Held funds cannot be withdrawn until released by Management/Finance.
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Top Metric Strip (3 Cards) */}
           <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px' }}>
             {/* Approved Available */}
@@ -472,7 +519,9 @@ export default function WalletView({ brandColor = '#ea580c' }: { brandColor?: st
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {(() => {
-                  const availableCredits = (data.credits || []).filter((c: any) => BigInt(c.availableMinor || '0') > BigInt(0));
+                  const availableCredits = (data.credits || []).filter(
+                    (c: any) => !c.frozen && BigInt(c.availableMinor || '0') > BigInt(0)
+                  );
                   const salaryCredits = availableCredits.filter((c: any) => c.category === 'SALARY');
                   const requestCredits = availableCredits.filter((c: any) => c.category !== 'SALARY');
                   const salaryTotal = salaryCredits.reduce((s: bigint, c: any) => s + BigInt(c.availableMinor || '0'), BigInt(0));

@@ -6,6 +6,7 @@ import { prisma } from '@/lib/prisma';
 import { invalid } from '@/lib/finance/ledger';
 import { formatPayrollPeriodLabel } from '@/lib/payroll-proration';
 import { parseOfflinePayrollIdempotencyKey } from '@/lib/wallet/transfer-authorization';
+import { canActorManageWithdrawalHold, getStaffWithdrawalHoldMap } from '@/lib/wallet/withdrawal-hold';
 import {
   classifySalaryWithdrawalState,
   selectActiveSalaryBatchesPerPeriod,
@@ -360,10 +361,11 @@ export async function GET(request: Request) {
                 availableMinor: bigint;
                 heldMinor: bigint;
                 settledMinor: bigint;
+                frozen: boolean;
                 createdAt: Date;
               }>
             >`
-              SELECT "id", "payrollItemId", "organizationId", "amountMinor", "availableMinor", "heldMinor", "settledMinor", "createdAt"
+              SELECT "id", "payrollItemId", "organizationId", "amountMinor", "availableMinor", "heldMinor", "settledMinor", "frozen", "createdAt"
               FROM "WalletCreditLot"
               WHERE "category" = 'SALARY'
                 AND "payrollItemId" = ANY(${scopedItemIds}::text[])
@@ -468,9 +470,18 @@ export async function GET(request: Request) {
         }
       }
 
+      const holdMap = scopedEmpIds.length
+        ? await getStaffWithdrawalHoldMap(scopedEmpIds, prisma).catch(() => new Map())
+        : new Map();
+
       const now = new Date();
       const salaryRows: SalaryReportRow[] = scopedItems.map((item) => {
         const lot = lotByPayrollItemId.get(item.id) || null;
+        const empHold = holdMap.get(item.employeeId) || null;
+        const isWithdrawalFrozen = Boolean(
+          lot?.frozen || (empHold?.held && (empHold.scope === 'ALL' || empHold.scope === 'SALARY'))
+        );
+        const withdrawalHoldReason = empHold?.held ? empHold.reason : null;
         const subId = lot?.organizationId || item.allocations[0]?.subsidiaryId || item.employee.assignments[0]?.subsidiaryId || orgIds[0];
         const org = orgMap.get(subId);
 
@@ -527,6 +538,7 @@ export async function GET(request: Request) {
             : null,
           transfers: linkedTransfers,
           lastNotifiedAt,
+          isWithdrawalFrozen,
           now,
         });
 
@@ -565,6 +577,8 @@ export async function GET(request: Request) {
           lastNotifiedAt: classified.lastNotifiedAt,
           notifyCooldownActive: classified.notifyCooldownActive,
           canNotify: classified.canNotify,
+          isWithdrawalFrozen,
+          withdrawalHoldReason,
           transfers: linkedTransfers.map((t) => ({
             id: t.id,
             reference: t.reference,
@@ -604,6 +618,7 @@ export async function GET(request: Request) {
         },
         selectedPayrollPeriodId,
         availablePayrollPeriods,
+        canManageWithdrawalHolds: canActorManageWithdrawalHold(actor as any),
         salarySummary,
         salaryRows,
         kpis: {

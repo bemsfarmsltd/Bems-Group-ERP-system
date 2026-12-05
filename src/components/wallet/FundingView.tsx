@@ -17,6 +17,7 @@ import {
   AlertCircle,
   Clock,
   Lock,
+  Unlock,
   ChevronRight,
   Plus,
   Search,
@@ -133,6 +134,12 @@ export default function FundingView({
   // Confirmation Modal State (GMD Password-proven approval / Issue Ack / Pool Pause)
   const [confirmation, setConfirmation] = useState<any>(null);
   const [password, setPassword] = useState('');
+
+  // Per-staff withdrawal hold modal state
+  const [staffHoldModal, setStaffHoldModal] = useState<any>(null);
+  const [staffHoldScope, setStaffHoldScope] = useState<'SALARY' | 'ALL'>('SALARY');
+  const [staffHoldReason, setStaffHoldReason] = useState('');
+  const [staffHoldBusy, setStaffHoldBusy] = useState(false);
 
   // Search & Filter State
   const [searchQuery, setSearchQuery] = useState('');
@@ -1602,15 +1609,42 @@ export default function FundingView({
                     <th style={{ padding: '10px 14px' }}>Employee</th>
                     <th style={{ padding: '10px 14px' }}>Subsidiary</th>
                     <th style={{ padding: '10px 14px', textAlign: 'right' }}>Available Balance</th>
+                    <th style={{ padding: '10px 14px', textAlign: 'right' }}>On Hold / Frozen</th>
                     <th style={{ padding: '10px 14px', textAlign: 'right' }}>Pending Withdrawals</th>
                     <th style={{ padding: '10px 14px', textAlign: 'right' }}>Settled Lifetime</th>
+                    {data?.canManageWithdrawalHolds && (
+                      <th style={{ padding: '10px 14px', textAlign: 'right' }}>Withdrawal Control</th>
+                    )}
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredStaffWallets.map((staff: any) => (
+                  {filteredStaffWallets.map((staff: any) => {
+                    const frozenBig = BigInt(staff.frozenMinor || '0');
+                    const isHeld = Boolean(staff.withdrawalHold?.held) || frozenBig > BigInt(0);
+                    return (
                     <tr key={`${staff.id}:${staff.subsidiaryId}`} style={{ borderBottom: '1px solid #f1f5f9' }}>
                       <td style={{ padding: '10px 14px' }}>
-                        <div style={{ fontWeight: 650, color: '#17253d' }}>{staff.legalName}</div>
+                        <div style={{ fontWeight: 650, color: '#17253d', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <span>{staff.legalName}</span>
+                          {staff.employeeStatus && staff.employeeStatus !== 'ACTIVE' && (
+                            <span style={{ fontSize: 8.5, fontWeight: 800, padding: '1px 6px', borderRadius: 4, background: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca' }}>
+                              {staff.employeeStatus}
+                            </span>
+                          )}
+                          {isHeld && (
+                            <span
+                              title={staff.withdrawalHold?.reason || 'Funds placed on withdrawal hold'}
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 8.5, fontWeight: 800, padding: '1px 6px', borderRadius: 4, background: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca' }}
+                            >
+                              <Lock size={9} />
+                              {staff.withdrawalHold?.held
+                                ? staff.withdrawalHold.scope === 'ALL'
+                                  ? 'Wallet Held'
+                                  : 'Salary Held'
+                                : 'Frozen'}
+                            </span>
+                          )}
+                        </div>
                         <span style={{ fontSize: 9, color: '#94a3b8', fontFamily: 'monospace' }}>
                           {staff.employeeNumber} · {staff.role}
                         </span>
@@ -1619,19 +1653,171 @@ export default function FundingView({
                       <td style={{ padding: '10px 14px', textAlign: 'right', fontWeight: 800, color: '#059669', fontFamily: 'monospace' }}>
                         {walletMoney(staff.availableMinor)}
                       </td>
+                      <td style={{ padding: '10px 14px', textAlign: 'right', fontWeight: frozenBig > BigInt(0) ? 800 : 500, color: frozenBig > BigInt(0) ? '#b91c1c' : '#94a3b8', fontFamily: 'monospace' }}>
+                        {walletMoney(staff.frozenMinor || '0')}
+                      </td>
                       <td style={{ padding: '10px 14px', textAlign: 'right', color: '#d97706', fontFamily: 'monospace' }}>
                         {walletMoney(staff.heldMinor)}
                       </td>
                       <td style={{ padding: '10px 14px', textAlign: 'right', color: '#64748b', fontFamily: 'monospace' }}>
                         {walletMoney(staff.settledMinor)}
                       </td>
+                      {data?.canManageWithdrawalHolds && (
+                        <td style={{ padding: '10px 14px', textAlign: 'right' }}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setStaffHoldModal({ ...staff, isHeld });
+                              setStaffHoldScope(staff.withdrawalHold?.scope === 'ALL' ? 'ALL' : 'SALARY');
+                              setStaffHoldReason(staff.withdrawalHold?.reason || '');
+                            }}
+                            style={{
+                              padding: '5px 10px',
+                              borderRadius: 6,
+                              border: isHeld ? '1px solid #a7f3d0' : '1px solid #fecaca',
+                              background: isHeld ? '#ecfdf5' : '#fef2f2',
+                              color: isHeld ? '#047857' : '#b91c1c',
+                              fontSize: 10,
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {isHeld ? <Unlock size={11} /> : <Lock size={11} />}
+                            <span>{isHeld ? 'Release Hold' : 'Hold Withdrawal'}</span>
+                          </button>
+                        </td>
+                      )}
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           )}
         </section>
+      )}
+
+      {/* PER-STAFF WITHDRAWAL HOLD MODAL (LIGHT THEME) */}
+      {staffHoldModal && (
+        <div
+          onClick={() => !staffHoldBusy && setStaffHoldModal(null)}
+          style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(15, 23, 42, 0.5)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ width: '100%', maxWidth: 460, background: '#ffffff', borderRadius: 12, padding: 20, boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.14)', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: 14 }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid #f1f5f9', paddingBottom: 10 }}>
+              <div>
+                <div style={{ fontSize: 9.5, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', color: staffHoldModal.isHeld ? '#047857' : '#b91c1c' }}>
+                  {staffHoldModal.isHeld ? 'Release Staff Withdrawal Hold' : 'Stop Staff Withdrawal'}
+                </div>
+                <h3 style={{ fontSize: 14.5, fontWeight: 800, margin: '2px 0 0', color: '#0f172a' }}>
+                  {staffHoldModal.legalName}
+                </h3>
+              </div>
+              <button type="button" disabled={staffHoldBusy} onClick={() => setStaffHoldModal(null)} style={{ background: 'none', border: 0, color: '#94a3b8', cursor: 'pointer' }}>
+                <X size={16} />
+              </button>
+            </div>
+
+            <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 12px', fontSize: 11.5, color: '#334155', display: 'grid', gap: 4 }}>
+              <div>{staffHoldModal.employeeNumber} · {staffHoldModal.organizationName}</div>
+              <div>
+                Available: <strong style={{ color: '#059669' }}>{walletMoney(staffHoldModal.availableMinor || '0')}</strong> · On Hold:{' '}
+                <strong style={{ color: '#b91c1c' }}>{walletMoney(staffHoldModal.frozenMinor || '0')}</strong>
+              </div>
+            </div>
+
+            {!staffHoldModal.isHeld && (
+              <div style={{ display: 'grid', gap: 8 }}>
+                <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '9px 10px', borderRadius: 8, border: staffHoldScope === 'SALARY' ? '1.5px solid #ea580c' : '1px solid #e2e8f0', background: staffHoldScope === 'SALARY' ? '#fff7ed' : '#ffffff', cursor: 'pointer' }}>
+                  <input type="radio" checked={staffHoldScope === 'SALARY'} onChange={() => setStaffHoldScope('SALARY')} style={{ marginTop: 2 }} />
+                  <div>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: '#0f172a' }}>Hold Salary Withdrawals Only</div>
+                    <div style={{ fontSize: 10.5, color: '#64748b' }}>Freezes unwithdrawn salary and blocks future salary withdrawals until released.</div>
+                  </div>
+                </label>
+                <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '9px 10px', borderRadius: 8, border: staffHoldScope === 'ALL' ? '1.5px solid #ea580c' : '1px solid #e2e8f0', background: staffHoldScope === 'ALL' ? '#fff7ed' : '#ffffff', cursor: 'pointer' }}>
+                  <input type="radio" checked={staffHoldScope === 'ALL'} onChange={() => setStaffHoldScope('ALL')} style={{ marginTop: 2 }} />
+                  <div>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: '#0f172a' }}>Hold Entire Wallet (Salary + Requests)</div>
+                    <div style={{ fontSize: 10.5, color: '#64748b' }}>Freezes all unwithdrawn funds and blocks all bank withdrawals from this staff wallet.</div>
+                  </div>
+                </label>
+              </div>
+            )}
+
+            <label style={{ display: 'grid', gap: 4, fontSize: 11, fontWeight: 700, color: '#334155' }}>
+              <span>Reason (Audit Log &amp; Staff Notice)</span>
+              <input
+                type="text"
+                placeholder={staffHoldModal.isHeld ? 'e.g. Issue resolved — hold lifted' : 'e.g. Pending HR / Finance clearance'}
+                value={staffHoldReason}
+                onChange={(e) => setStaffHoldReason(e.target.value)}
+                style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 12, color: '#0f172a', background: '#ffffff', boxSizing: 'border-box' }}
+              />
+            </label>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button
+                type="button"
+                disabled={staffHoldBusy}
+                onClick={() => setStaffHoldModal(null)}
+                style={{ padding: '7px 14px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 11.5, fontWeight: 700, cursor: 'pointer' }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={staffHoldBusy}
+                onClick={async () => {
+                  setStaffHoldBusy(true);
+                  setError('');
+                  try {
+                    const res = await api(
+                      `staff/${encodeURIComponent(staffHoldModal.id)}/withdrawal-hold`,
+                      {
+                        hold: !staffHoldModal.isHeld,
+                        scope: staffHoldModal.isHeld ? 'ALL' : staffHoldScope,
+                        reason: staffHoldReason.trim() || undefined,
+                      },
+                      'POST'
+                    );
+                    setNotice(res?.message || (staffHoldModal.isHeld ? 'Withdrawal hold released.' : 'Withdrawal hold placed.'));
+                    setStaffHoldModal(null);
+                    setStaffHoldReason('');
+                    await load();
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : 'Could not update staff withdrawal hold.');
+                  } finally {
+                    setStaffHoldBusy(false);
+                  }
+                }}
+                style={{
+                  padding: '7px 16px',
+                  borderRadius: 8,
+                  border: 0,
+                  background: staffHoldModal.isHeld ? '#059669' : '#dc2626',
+                  color: '#ffffff',
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  cursor: staffHoldBusy ? 'wait' : 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                }}
+              >
+                {staffHoldModal.isHeld ? <Unlock size={12} /> : <Lock size={12} />}
+                <span>{staffHoldBusy ? 'Saving…' : staffHoldModal.isHeld ? 'Release Hold' : 'Stop Withdrawal'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* ALLOCATE MODAL (LIGHT THEME) */}
