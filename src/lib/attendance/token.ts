@@ -312,7 +312,27 @@ const WEEKDAY_FULL: Record<string, string> = {
 };
 
 /**
- * Checks if a date (in Africa/Lagos timezone) falls on the employee's scheduled weekly off-days (default '0,6' = Sun/Sat).
+ * Returns the weekday index (0 = Sunday ... 6 = Saturday), full name, and weekend flag
+ * for a YYYY-MM-DD workDate string without host-timezone drift.
+ */
+export function getWorkDateWeekday(workDate: string): {
+  dayIndex: number;
+  dayName: string;
+  isWeekend: boolean;
+} {
+  const parsed = new Date(`${workDate}T12:00:00Z`);
+  const dayIndex = Number.isNaN(parsed.getTime()) ? getLagosTime().dayOfWeek : parsed.getUTCDay();
+  const names = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  return {
+    dayIndex,
+    dayName: names[dayIndex] || 'Unknown',
+    isWeekend: dayIndex === 0 || dayIndex === 6,
+  };
+}
+
+/**
+ * Checks if a date (in Africa/Lagos timezone) falls on a company-wide weekend (Saturday/Sunday)
+ * or the employee's scheduled weekly off-days (default '0,6' = Sun/Sat).
  */
 export function isWeeklyOffDay(
   weeklyOffDays?: string | null,
@@ -328,8 +348,9 @@ export function isWeeklyOffDay(
     .split(',')
     .map((s) => parseInt(s.trim(), 10))
     .filter((n) => !Number.isNaN(n));
+  const isWeekend = dayIndex === 0 || dayIndex === 6;
   return {
-    isOffDay: offDayIndices.includes(dayIndex),
+    isOffDay: isWeekend || offDayIndices.includes(dayIndex),
     dayName,
     dayIndex,
   };

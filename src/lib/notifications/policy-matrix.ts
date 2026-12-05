@@ -286,8 +286,8 @@ export const NOTIFICATION_EVENT_CATALOG: NotificationEventDef[] = [
   {
     key: 'ATTENDANCE_ABSENCE_SWEEP',
     category: 'HR_ATTENDANCE',
-    label: '6:00 PM Automated Absence & 5% Deduction',
-    description: 'Dispatched when the end-of-day sweeper marks unclocked non-exempt staff as absent.',
+    label: '6:00 PM Automated Absence & 5% Deduction (Mon–Fri)',
+    description: 'Dispatched on weekdays when the end-of-day sweeper marks unclocked non-exempt staff as absent. Skipped on Saturdays and Sundays.',
     severity: 'HIGH',
     supportsBridge: true,
     defaults: {
@@ -300,8 +300,8 @@ export const NOTIFICATION_EVENT_CATALOG: NotificationEventDef[] = [
   {
     key: 'ATTENDANCE_DAILY_DIGEST',
     category: 'HR_ATTENDANCE',
-    label: '12:00 PM WAT Executive Daily Attendance Digest',
-    description: 'Daily group-wide roll call summary showing present, late, and unclocked staff.',
+    label: '12:00 PM WAT Executive Daily Attendance Digest (Mon–Fri)',
+    description: 'Weekday (Mon–Fri) group-wide roll call summary showing present, late, and unclocked staff. Skipped on Saturdays and Sundays.',
     severity: 'STANDARD',
     supportsBridge: true,
     defaults: {
@@ -314,8 +314,8 @@ export const NOTIFICATION_EVENT_CATALOG: NotificationEventDef[] = [
   {
     key: 'ATTENDANCE_WEEKLY_SUMMARY',
     category: 'HR_ATTENDANCE',
-    label: 'Sunday 12:00 PM Weekly Deduction Summary',
-    description: 'Weekly staff pop-up & email detailing month-to-date late/absent deductions and remaining pay.',
+    label: 'Bi-Weekly (Every 2 Weeks) Deduction Summary',
+    description: 'Bi-weekly (every 14 days) staff pop-up & email detailing month-to-date late/absent deductions and remaining pay.',
     severity: 'STANDARD',
     supportsBridge: false,
     defaults: {

@@ -2644,7 +2644,7 @@ export default function AttendanceDeskPage() {
                 Weekly Work Rosters & Configurable Off-Days
               </h3>
               <p style={{ fontSize: '12px', color: '#64748b', margin: 0 }}>
-                Configure individual days off for each staff member. Staff will not be penalized or marked absent on their scheduled off-days.
+                Configure individual days off for each staff member. Saturdays and Sundays are skipped company-wide, and staff are never penalized or marked absent on their off-days.
               </p>
             </div>
 

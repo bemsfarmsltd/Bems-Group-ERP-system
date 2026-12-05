@@ -21,8 +21,8 @@ function hasValidCronSecret(request: Request): boolean {
 export async function POST(request: Request) {
   try {
     const isCron = hasValidCronSecret(request);
+    const actor = isCron ? null : await getAuthenticatedEmployee(request);
     if (!isCron) {
-      const actor = await getAuthenticatedEmployee(request);
       if (!actor) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
       }
@@ -31,12 +31,16 @@ export async function POST(request: Request) {
       }
     }
 
-    const result = await sendWeeklyStaffDeductionSummaries();
+    const body = await request.json().catch(() => ({}));
+    const date = typeof body?.date === 'string' ? body.date.trim() : null;
+    const force = !isCron && Boolean(body?.force);
+
+    const result = await sendWeeklyStaffDeductionSummaries({ force, date, actorId: actor?.id || null });
     return NextResponse.json(result);
   } catch (error) {
     console.error('[attendance/weekly-deduction-summary] Failed:', error);
     return NextResponse.json(
-      { error: 'Failed to send weekly deduction summaries.' },
+      { error: 'Failed to send bi-weekly deduction summaries.' },
       { status: 500 }
     );
   }

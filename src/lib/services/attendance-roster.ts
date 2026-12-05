@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/prisma';
-import { getLagosTime, serializeAttendanceRecord } from '@/lib/attendance/token';
+import { getLagosTime, getWorkDateWeekday, serializeAttendanceRecord } from '@/lib/attendance/token';
 import { AuthenticatedEmployee, getHrAuthorizationScope, hasAnyRole } from '@/lib/auth';
 
 export interface QueryDailyAttendanceRosterParams {
@@ -40,9 +40,7 @@ export async function queryDailyAttendanceRoster(
   const departmentId = params?.departmentId || null;
   const search = params?.search?.trim().toLowerCase() || '';
 
-  const [tYear, tMonth, tDay] = targetDate.split('-').map(Number);
-  const targetDateObj = new Date(tYear, tMonth - 1, tDay);
-  const targetDayOfWeek = targetDateObj.getDay();
+  const { dayIndex: targetDayOfWeek, isWeekend: isTargetWeekend } = getWorkDateWeekday(targetDate);
 
   const scopedSubsidiaryIds = hrScope.isGlobal
     ? subsidiaryId && subsidiaryId !== 'ALL'
@@ -149,7 +147,7 @@ export async function queryDailyAttendanceRoster(
       .split(',')
       .map((s: string) => parseInt(s.trim(), 10))
       .filter((n: number) => !isNaN(n));
-    const isOffDay = offDayIndices.includes(targetDayOfWeek);
+    const isOffDay = isTargetWeekend || offDayIndices.includes(targetDayOfWeek);
 
     let morningStatus: 'ON_TIME' | 'LATE' | 'ABSENT' | 'OFF_DAY' | 'EXCUSED' | 'NOT_YET' = 'NOT_YET';
     let eveningStatus: 'COMPLETED' | 'EARLY_DEPARTURE' | 'STILL_WORKING' | 'NOT_CHECKED_OUT' | 'OFF_DAY' | 'N/A' = 'N/A';

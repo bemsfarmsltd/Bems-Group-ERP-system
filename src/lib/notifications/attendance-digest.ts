@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/prisma';
 import { sendEmail } from '@/lib/email';
+import { getLagosTime, getWorkDateWeekday } from '@/lib/attendance/token';
 import { queryDailyAttendanceRoster } from '@/lib/services/attendance-roster';
 import { getChannelConfigFromMatrix, getNotificationPolicyMatrix } from '@/lib/notifications/policy-matrix';
 import type { AuthenticatedEmployee } from '@/lib/auth';
@@ -32,9 +33,23 @@ export interface SendDailyAttendanceDigestParams {
   date?: string | null;
   subsidiaryId?: string | null;
   recipients?: string[];
+  force?: boolean;
 }
 
 export async function sendDailyAttendanceDigestEmail(params: SendDailyAttendanceDigestParams = {}) {
+  const targetDate = params.date?.trim() || getLagosTime().workDate;
+  const { dayName, isWeekend } = getWorkDateWeekday(targetDate);
+
+  if (!params.force && isWeekend) {
+    return {
+      success: true,
+      skipped: true,
+      date: targetDate,
+      sentCount: 0,
+      reason: `Daily attendance report is not sent on ${dayName}s (weekends are skipped).`,
+    };
+  }
+
   let actor = params.actor;
   if (!actor) {
     const exec = await prisma.employee.findFirst({
@@ -48,7 +63,7 @@ export async function sendDailyAttendanceDigestEmail(params: SendDailyAttendance
   }
 
   const data = await queryDailyAttendanceRoster(actor, {
-    date: params.date || null,
+    date: targetDate,
     subsidiaryId: params.subsidiaryId || null,
     redactSensitivePins: true,
   });

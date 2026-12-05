@@ -1,7 +1,12 @@
 import { prisma } from '@/lib/prisma';
 import { sendEmail } from '@/lib/email';
-import { getLagosTime } from '@/lib/attendance/token';
+import { getLagosTime, isWeeklyOffDay } from '@/lib/attendance/token';
 import { getChannelConfigFromMatrix, getNotificationPolicyMatrix } from '@/lib/notifications/policy-matrix';
+
+export const BIWEEKLY_SUMMARY_SETTING_KEY = 'ATTENDANCE_BIWEEKLY_SUMMARY_LAST_SENT_DATE';
+export const BIWEEKLY_INTERVAL_DAYS = 14;
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 function escapeHtml(value: string): string {
   return value
@@ -20,15 +25,106 @@ function formatNaira(minor: number | bigint): string {
   }).format(Number(minor) / 100);
 }
 
+function diffCalendarDays(fromYmd: string, toYmd: string): number {
+  const fromMs = Date.parse(`${fromYmd}T00:00:00Z`);
+  const toMs = Date.parse(`${toYmd}T00:00:00Z`);
+  if (Number.isNaN(fromMs) || Number.isNaN(toMs)) return Infinity;
+  return Math.floor((toMs - fromMs) / 86_400_000);
+}
+
+function addCalendarDays(ymd: string, days: number): string {
+  const ms = Date.parse(`${ymd}T00:00:00Z`);
+  if (Number.isNaN(ms)) return ymd;
+  return new Date(ms + days * 86_400_000).toISOString().slice(0, 10);
+}
+
+export interface SendWeeklyStaffDeductionSummariesParams {
+  force?: boolean;
+  date?: string | null;
+  actorId?: string | null;
+}
+
 /**
- * Generates and dispatches the Weekly (every Sunday) Attendance Deduction & Salary Summary
+ * Generates and dispatches the Bi-Weekly (every 2 weeks / 14 days) Attendance Deduction & Salary Summary
  * to all active STAFF members via:
- *  1) In-app SystemNotification (kind: 'WEEKLY_DEDUCTION_SUMMARY') — triggers pop-up in Staff Web App
+ *  1) In-app SystemNotification (kind: 'WEEKLY_DEDUCTION_SUMMARY') — triggers pop-up in Staff Web/Mobile App
  *  2) Transactional Email via Resend (skipping @bems.internal offline placeholder emails)
+ *
+ * Enforces a persistent 14-day cadence via WorkspaceSetting (falling back to the latest historical
+ * summary notification date) so weekly Sunday cron triggers automatically dispatch every two weeks.
  */
-export async function sendWeeklyStaffDeductionSummaries() {
-  const { workDate } = getLagosTime();
+export async function sendWeeklyStaffDeductionSummaries(params: SendWeeklyStaffDeductionSummariesParams = {}) {
+  const force = Boolean(params.force);
+  const workDate = params.date?.trim() || getLagosTime().workDate;
   const monthPrefix = workDate.slice(0, 7);
+
+  const rootOrg = prisma.organization?.findFirst
+    ? await prisma.organization.findFirst({
+        orderBy: { createdAt: 'asc' },
+        select: { id: true },
+      })
+    : null;
+
+  let lastSentDate: string | null = null;
+  if (!force) {
+    if (rootOrg && prisma.workspaceSetting?.findUnique) {
+      const setting = await prisma.workspaceSetting.findUnique({
+        where: {
+          organizationId_key: {
+            organizationId: rootOrg.id,
+            key: BIWEEKLY_SUMMARY_SETTING_KEY,
+          },
+        },
+        select: { value: true },
+      });
+      if (setting?.value && ISO_DATE_RE.test(setting.value.trim())) {
+        lastSentDate = setting.value.trim();
+      }
+    }
+
+    // Fallback to the latest historical summary dispatch so transitioning from weekly -> bi-weekly
+    // immediately respects the last sent Sunday instead of sending back-to-back weeks.
+    if (!lastSentDate && prisma.systemNotification?.findFirst) {
+      const latestNotif = await prisma.systemNotification.findFirst({
+        where: { kind: 'WEEKLY_DEDUCTION_SUMMARY' },
+        orderBy: { createdAt: 'desc' },
+        select: { createdAt: true, metadata: true },
+      });
+      if (latestNotif) {
+        const metaDate =
+          latestNotif.metadata && typeof latestNotif.metadata === 'object'
+            ? (latestNotif.metadata as Record<string, unknown>).asOfDate
+            : null;
+        if (typeof metaDate === 'string' && ISO_DATE_RE.test(metaDate.trim())) {
+          lastSentDate = metaDate.trim();
+        } else if (latestNotif.createdAt) {
+          lastSentDate = getLagosTime(new Date(latestNotif.createdAt)).workDate;
+        }
+      }
+    }
+
+    if (lastSentDate) {
+      const daysSince = diffCalendarDays(lastSentDate, workDate);
+      if (daysSince < BIWEEKLY_INTERVAL_DAYS) {
+        const nextEligibleDate = addCalendarDays(lastSentDate, BIWEEKLY_INTERVAL_DAYS);
+        return {
+          success: true,
+          skipped: true,
+          cadenceDays: BIWEEKLY_INTERVAL_DAYS,
+          reason: `Bi-weekly staff deduction summary is dispatched every ${BIWEEKLY_INTERVAL_DAYS} days (last sent ${lastSentDate}; next eligible ${nextEligibleDate}).`,
+          lastSentDate,
+          nextEligibleDate,
+          daysRemaining: Math.max(1, BIWEEKLY_INTERVAL_DAYS - daysSince),
+          month: monthPrefix,
+          asOfDate: workDate,
+          totalStaff: 0,
+          notificationsCreated: 0,
+          emailsSent: 0,
+          emailsSkipped: 0,
+        };
+      }
+    }
+  }
 
   const staffList = await prisma.employee.findMany({
     where: {
@@ -36,6 +132,9 @@ export async function sendWeeklyStaffDeductionSummaries() {
       role: { in: ['STAFF', 'CUSTOM_ADMIN'] },
     },
     include: {
+      workSchedule: {
+        select: { weeklyOffDays: true },
+      },
       assignments: {
         where: { status: 'ACTIVE' },
         orderBy: [{ isPrimary: 'desc' }, { startsOn: 'desc' }],
@@ -83,6 +182,7 @@ export async function sendWeeklyStaffDeductionSummaries() {
 
     for (const rec of emp.attendanceRecords) {
       if (rec.excuseStatus === 'APPROVED') continue;
+      if (isWeeklyOffDay(emp.workSchedule?.weeklyOffDays, new Date(`${rec.workDate}T12:00:00Z`)).isOffDay) continue;
       if (rec.status === 'LATE' && rec.deductionPercent > 0) lateCount++;
       if (rec.status === 'ABSENT' && rec.deductionPercent > 0) absentCount++;
       if (rec.deductionPercent > 0) totalPercent += rec.deductionPercent;
@@ -94,8 +194,8 @@ export async function sendWeeklyStaffDeductionSummaries() {
 
     const hasDeductions = totalDeductionMinor > 0 || cappedPercent > 0;
     const notifTitle = hasDeductions
-      ? `Weekly Deduction Summary (${monthPrefix}) — ${cappedPercent}%`
-      : `Weekly Salary & Attendance Summary (${monthPrefix}) — Clear`;
+      ? `Bi-Weekly Deduction Summary (${monthPrefix}) — ${cappedPercent}%`
+      : `Bi-Weekly Salary & Attendance Summary (${monthPrefix}) — Clear`;
     const notifBody = hasDeductions
       ? `Month-to-date (${monthPrefix}): ${lateCount} late day(s), ${absentCount} absent day(s). Total deductions: ${formatNaira(totalDeductionMinor)} (${cappedPercent}%). Estimated remaining salary: ${formatNaira(remainingSalaryMinor)} out of ${formatNaira(grossMinor)}.`
       : `Great job! You have ₦0 attendance deductions so far for ${monthPrefix}. Estimated remaining salary: ${formatNaira(remainingSalaryMinor)}.`;
@@ -115,6 +215,7 @@ export async function sendWeeklyStaffDeductionSummaries() {
           metadata: {
             month: monthPrefix,
             asOfDate: workDate,
+            cadenceDays: BIWEEKLY_INTERVAL_DAYS,
             grossMinor,
             deductionMinor: totalDeductionMinor,
             remainingMinor: remainingSalaryMinor,
@@ -143,14 +244,14 @@ export async function sendWeeklyStaffDeductionSummaries() {
     <div style="background:#f8fafc;padding:24px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;">
       <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
         <div style="padding:20px 24px;border-bottom:1px solid #e2e8f0;">
-          <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#ea580c;">BEMS Group · Weekly Deduction Summary</div>
+          <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#ea580c;">BEMS Group · Bi-Weekly Deduction Summary</div>
           <h1 style="margin:6px 0 8px;font-size:19px;font-weight:800;color:#0f172a;">Your Attendance &amp; Deduction Status (${escapeHtml(monthPrefix)})</h1>
           <span style="display:inline-block;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:700;background:${statusBg};color:${statusColor};">${statusText}</span>
         </div>
 
         <div style="padding:20px 24px;font-size:14px;line-height:1.6;color:#334155;">
           <p style="margin:0 0 14px;">Hello <strong>${escapeHtml(emp.legalName)}</strong> (${escapeHtml(emp.employeeNumber)}),</p>
-          <p style="margin:0 0 18px;">Here is your weekly attendance deduction and salary summary as of <strong>${escapeHtml(workDate)}</strong>:</p>
+          <p style="margin:0 0 18px;">Here is your bi-weekly (every 2 weeks) attendance deduction and salary summary as of <strong>${escapeHtml(workDate)}</strong>:</p>
 
           <table style="width:100%;border-collapse:collapse;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
             <tr style="border-bottom:1px solid #e2e8f0;">
@@ -185,7 +286,7 @@ export async function sendWeeklyStaffDeductionSummaries() {
 
     const res = await sendEmail({
       to: email,
-      subject: `BEMS Weekly Deduction Summary — ${monthPrefix} (${cappedPercent}% Deduction)`,
+      subject: `BEMS Bi-Weekly Deduction Summary — ${monthPrefix} (${cappedPercent}% Deduction)`,
       html,
       text: `${notifTitle}\n\n${notifBody}\n\nPortal: https://bemserp.work/staff-app/index.html`,
       eventType: 'WEEKLY_DEDUCTION_SUMMARY',
@@ -193,8 +294,30 @@ export async function sendWeeklyStaffDeductionSummaries() {
     if (res.success) emailsSent++;
   }
 
+  if ((notificationsCreated > 0 || emailsSent > 0) && rootOrg && prisma.workspaceSetting?.upsert) {
+    const updatedById = params.actorId?.trim() || 'SYSTEM';
+    await prisma.workspaceSetting.upsert({
+      where: {
+        organizationId_key: {
+          organizationId: rootOrg.id,
+          key: BIWEEKLY_SUMMARY_SETTING_KEY,
+        },
+      },
+      update: { value: workDate, updatedById },
+      create: {
+        organizationId: rootOrg.id,
+        key: BIWEEKLY_SUMMARY_SETTING_KEY,
+        value: workDate,
+        updatedById,
+      },
+    });
+  }
+
   return {
     success: true,
+    skipped: false,
+    cadenceDays: BIWEEKLY_INTERVAL_DAYS,
+    nextEligibleDate: addCalendarDays(workDate, BIWEEKLY_INTERVAL_DAYS),
     month: monthPrefix,
     asOfDate: workDate,
     totalStaff: staffList.length,

@@ -38,12 +38,14 @@ export async function POST(request: Request) {
     const recipients = Array.isArray(body?.recipients)
       ? body.recipients.filter((e: unknown): e is string => typeof e === 'string' && e.includes('@'))
       : undefined;
+    const force = !isCron && Boolean(body?.force);
 
     const result = await sendDailyAttendanceDigestEmail({
       actor: actor || undefined,
       date,
       subsidiaryId,
       recipients,
+      force,
     });
 
     return NextResponse.json(result, { status: result.success ? 200 : 500 });

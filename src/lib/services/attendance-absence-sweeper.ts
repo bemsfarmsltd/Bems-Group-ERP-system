@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/prisma';
-import { getLagosTime } from '@/lib/attendance/token';
+import { getLagosTime, getWorkDateWeekday } from '@/lib/attendance/token';
 import { sendStaffAttendanceDeductionEmail } from '@/lib/notifications/attendance-deduction-email';
 
 export function computeMonthlyDeductionMinor(
@@ -46,18 +46,18 @@ export async function markDailyAbsences(params: MarkDailyAbsencesParams = {}) {
   const targetDate = params.date?.trim() || todayStr;
   const dryRun = Boolean(params.dryRun);
 
-  const [y, m, d] = targetDate.split('-').map(Number);
-  const targetDateObj = new Date(y, m - 1, d);
-  const dayOfWeek = targetDateObj.getDay();
+  const { dayIndex: dayOfWeek, isWeekend } = getWorkDateWeekday(targetDate);
 
-  // Never mark absences on Sunday
-  if (dayOfWeek === 0) {
+  // Never mark absences or dispatch absence deductions on Saturdays or Sundays
+  if (isWeekend) {
     return {
       success: true,
       date: targetDate,
       dryRun,
       markedCount: 0,
-      skippedSunday: true,
+      skippedWeekend: true,
+      skippedSaturday: dayOfWeek === 6,
+      skippedSunday: dayOfWeek === 0,
       marked: [] as Array<{ employeeId: string; legalName: string; deductionPercent: number; deductionMinor: string }>,
     };
   }

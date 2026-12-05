@@ -2005,7 +2005,7 @@ title: "<Chart Title>"
           .split(',')
           .map((d) => d.trim())
           .filter(Boolean);
-        const isScheduledOff = offDays.includes(todayDow);
+        const isScheduledOff = todayDow === '0' || todayDow === '6' || offDays.includes(todayDow);
 
         if (rec?.status === 'OFF_DAY' || (!rec?.checkInTime && isScheduledOff)) {
           offDay.push(label);

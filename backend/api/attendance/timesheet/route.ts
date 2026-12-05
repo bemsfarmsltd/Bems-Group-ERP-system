@@ -1,7 +1,7 @@
 import { isStaffAccount } from '@/lib/portal-access';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { getLagosTime, serializeAttendanceRecord } from '@/lib/attendance/token';
+import { getLagosTime, getWorkDateWeekday, serializeAttendanceRecord } from '@/lib/attendance/token';
 import { getAuthenticatedEmployee, hasAnyRole } from '@/lib/auth';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter';
 
@@ -90,9 +90,8 @@ export async function GET(request: Request) {
 
       for (let day = 1; day <= totalDaysInMonth; day++) {
         const dateStr = `${yearNum}-${String(monthNum).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-        const dayDate = new Date(yearNum, monthNum - 1, day);
-        const dayOfWeek = dayDate.getDay();
-        const isOffDay = offDayIndices.includes(dayOfWeek);
+        const { dayIndex: dayOfWeek, isWeekend } = getWorkDateWeekday(dateStr);
+        const isOffDay = isWeekend || offDayIndices.includes(dayOfWeek);
         const isFuture = dateStr > todayStr;
         const record = recordMap.get(dateStr) || null;
 
@@ -357,16 +356,15 @@ export async function GET(request: Request) {
     // Daily View
     const attendanceMap = new Map(records.map(r => [r.employeeId, r]));
 
-    // Determine day of week to check off-days
-    const targetDateObj = new Date(`${targetDate}T00:00:00Z`);
-    const { dayOfWeek } = getLagosTime(targetDateObj);
+    // Determine day of week to check off-days (Saturdays & Sundays are skipped globally)
+    const { dayIndex: dayOfWeek, isWeekend } = getWorkDateWeekday(targetDate);
 
     const rows = employees.map(emp => {
       const record = attendanceMap.get(emp.id);
       const offDays = (emp.workSchedule?.weeklyOffDays || '0,6')
         .split(',')
         .map(s => parseInt(s.trim(), 10));
-      const isOffDay = offDays.includes(dayOfWeek);
+      const isOffDay = isWeekend || offDays.includes(dayOfWeek);
 
       let status = 'ABSENT';
       if (record) {

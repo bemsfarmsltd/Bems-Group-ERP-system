@@ -561,7 +561,7 @@ class _StaffMainScreenState extends State<StaffMainScreen> {
                           borderRadius: BorderRadius.circular(999),
                         ),
                         child: Text(
-                          hasDeductions ? 'WEEKLY DEDUCTION SUMMARY' : 'WEEKLY ATTENDANCE CLEAR',
+                          hasDeductions ? 'BI-WEEKLY DEDUCTION SUMMARY' : 'BI-WEEKLY ATTENDANCE CLEAR',
                           style: TextStyle(
                             fontSize: 10,
                             fontWeight: FontWeight.w800,
@@ -580,7 +580,7 @@ class _StaffMainScreenState extends State<StaffMainScreen> {
                   ),
                   const SizedBox(height: 12),
                   const Text(
-                    'Your Weekly Salary & Deduction Status',
+                    'Your Bi-Weekly Salary & Deduction Status',
                     style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
                   ),
                   const SizedBox(height: 6),
