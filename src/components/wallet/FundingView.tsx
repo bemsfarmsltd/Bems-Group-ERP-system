@@ -1524,6 +1524,18 @@ export default function FundingView({
                       <div style={{ fontSize: 10, color: '#94a3b8', fontFamily: 'monospace' }}>
                         Ref: {t.reference} · Acct ending in •••• {t.lastFour}
                       </div>
+                      <div style={{ fontSize: 10, color: '#475569', marginTop: 3, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <span style={{ padding: '1px 6px', borderRadius: 4, background: t.authorizedByName ? '#fff7ed' : '#f1f5f9', color: t.authorizedByName ? '#c2410c' : '#475569', border: `1px solid ${t.authorizedByName ? '#fed7aa' : '#e2e8f0'}`, fontWeight: 700, fontSize: 9.5 }}>
+                          {t.authorizedByName
+                            ? `Authorized by: ${t.authorizedByName}${t.authorizedByRole ? ` (${t.authorizedByRole})` : ''}`
+                            : 'Initiated by: Staff Self-Withdrawal'}
+                        </span>
+                        {t.providerReference && (
+                          <span style={{ fontFamily: 'monospace', fontSize: 9.5, color: '#64748b' }}>
+                            Monnify: {t.providerReference}
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     <div style={{ textAlign: 'right' }}>
@@ -1558,8 +1570,25 @@ export default function FundingView({
                       gap: 6,
                     }}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10 }}>
-                      <strong style={{ color: effectiveBrandColor, fontFamily: 'monospace' }}>{j.kind} · Ref: {j.reference}</strong>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 10 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <strong style={{ color: effectiveBrandColor, fontFamily: 'monospace' }}>{j.kind} · Ref: {j.reference}</strong>
+                        {j.actorName && (
+                          <span
+                            style={{
+                              padding: '1px 7px',
+                              borderRadius: 999,
+                              background: '#fff7ed',
+                              border: '1px solid #fed7aa',
+                              color: '#c2410c',
+                              fontSize: 9.5,
+                              fontWeight: 700,
+                            }}
+                          >
+                            Authorized by: {j.actorName}{j.actorRole ? ` (${j.actorRole})` : ''}
+                          </span>
+                        )}
+                      </div>
                       <span style={{ color: '#94a3b8' }}>{new Date(j.createdAt).toLocaleString()}</span>
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, fontSize: 10, fontFamily: 'monospace' }}>

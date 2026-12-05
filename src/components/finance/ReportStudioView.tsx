@@ -1665,6 +1665,38 @@ export function ReportStudioView({
                   </div>
                 </div>
 
+                {selectedSalaryRow.approvedByName && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      flexWrap: 'wrap',
+                      padding: '9px 12px',
+                      borderRadius: 9,
+                      background: '#fff7ed',
+                      border: '1px solid #fed7aa',
+                      fontSize: 11.5,
+                      color: '#9a3412',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <ShieldCheck size={14} color="#ea580c" />
+                      <span>
+                        Authorized &amp; Released by:{' '}
+                        <strong style={{ color: '#0f172a' }}>{selectedSalaryRow.approvedByName}</strong>
+                        {selectedSalaryRow.approvedByRole ? ` (${selectedSalaryRow.approvedByRole})` : ''}
+                      </span>
+                    </div>
+                    {selectedSalaryRow.approvedAt && (
+                      <span style={{ fontSize: 10.5, fontWeight: 700, color: '#c2410c' }}>
+                        {fmtDateTimeShort(selectedSalaryRow.approvedAt)}
+                      </span>
+                    )}
+                  </div>
+                )}
+
                 <div>
                   <div style={{ fontSize: 11, fontWeight: 800, color: '#475569', letterSpacing: '0.06em', marginBottom: 8 }}>
                     BANK WITHDRAWAL &amp; MONNIFY SETTLEMENT TRAIL ({selectedSalaryRow.transfers.length})

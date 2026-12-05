@@ -117,6 +117,9 @@ export interface SalaryReportRow {
   canNotify: boolean;
   isWithdrawalFrozen?: boolean;
   withdrawalHoldReason?: string | null;
+  approvedByName?: string | null;
+  approvedByRole?: string | null;
+  approvedAt?: string | null;
   transfers: SalaryWithdrawalTransferDetail[];
 }
 

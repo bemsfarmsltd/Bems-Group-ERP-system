@@ -355,6 +355,7 @@ export async function GET(request: Request) {
             prisma.$queryRaw<
               Array<{
                 id: string;
+                proposalId: string;
                 payrollItemId: string;
                 organizationId: string;
                 amountMinor: bigint;
@@ -365,7 +366,7 @@ export async function GET(request: Request) {
                 createdAt: Date;
               }>
             >`
-              SELECT "id", "payrollItemId", "organizationId", "amountMinor", "availableMinor", "heldMinor", "settledMinor", "frozen", "createdAt"
+              SELECT "id", "proposalId", "payrollItemId", "organizationId", "amountMinor", "availableMinor", "heldMinor", "settledMinor", "frozen", "createdAt"
               FROM "WalletCreditLot"
               WHERE "category" = 'SALARY'
                 AND "payrollItemId" = ANY(${scopedItemIds}::text[])
@@ -374,6 +375,7 @@ export async function GET(request: Request) {
               Array<{
                 id: string;
                 employeeId: string;
+                proposalId: string | null;
                 reference: string;
                 status: string;
                 amountMinor: bigint;
@@ -386,7 +388,7 @@ export async function GET(request: Request) {
                 updatedAt: Date;
               }>
             >`
-              SELECT "id", "employeeId", "reference", "status", "amountMinor", "feeMinor", "bankCode", "accountNumber", "accountName", "lastError", "idempotencyKey", "updatedAt"
+              SELECT "id", "employeeId", "proposalId", "reference", "status", "amountMinor", "feeMinor", "bankCode", "accountNumber", "accountName", "lastError", "idempotencyKey", "updatedAt"
               FROM "WalletWithdrawal"
               WHERE "employeeId" = ANY(${scopedEmpIds}::text[])
                 AND "idempotencyKey" LIKE 'payroll:%'
@@ -474,9 +476,39 @@ export async function GET(request: Request) {
         ? await getStaffWithdrawalHoldMap(scopedEmpIds, prisma).catch(() => new Map())
         : new Map();
 
+      const proposalIds = [
+        ...new Set([
+          ...creditLotRows.map((l) => l.proposalId).filter(Boolean),
+          ...offlineWithdrawalRows.map((w) => w.proposalId).filter((v): v is string => Boolean(v)),
+        ]),
+      ];
+      const proposalApproverRows = proposalIds.length
+        ? await prisma.$queryRaw<
+            Array<{
+              proposalId: string;
+              approvedByName: string | null;
+              approvedByRole: string | null;
+              approvedAt: Date | null;
+            }>
+          >`
+            SELECT
+              p."id" AS "proposalId",
+              e."legalName" AS "approvedByName",
+              e."role" AS "approvedByRole",
+              p."approvedAt"
+            FROM "WalletReleaseProposal" p
+            LEFT JOIN "Employee" e ON e."id" = p."approvedById"
+            WHERE p."id" = ANY(${proposalIds}::text[])
+          `.catch(() => [])
+        : [];
+      const approverByProposalId = new Map(proposalApproverRows.map((r) => [r.proposalId, r]));
+
       const now = new Date();
       const salaryRows: SalaryReportRow[] = scopedItems.map((item) => {
         const lot = lotByPayrollItemId.get(item.id) || null;
+        const offlineList = offlineTransfersByItemId.get(item.id) || [];
+        const proposalId = lot?.proposalId || offlineList.find((w) => w.proposalId)?.proposalId || null;
+        const approver = proposalId ? approverByProposalId.get(proposalId) || null : null;
         const empHold = holdMap.get(item.employeeId) || null;
         const isWithdrawalFrozen = Boolean(
           lot?.frozen || (empHold?.held && (empHold.scope === 'ALL' || empHold.scope === 'SALARY'))
@@ -579,6 +611,9 @@ export async function GET(request: Request) {
           canNotify: classified.canNotify,
           isWithdrawalFrozen,
           withdrawalHoldReason,
+          approvedByName: approver?.approvedByName || null,
+          approvedByRole: approver?.approvedByRole || null,
+          approvedAt: approver?.approvedAt instanceof Date ? approver.approvedAt.toISOString() : approver?.approvedAt ? String(approver.approvedAt) : null,
           transfers: linkedTransfers.map((t) => ({
             id: t.id,
             reference: t.reference,
